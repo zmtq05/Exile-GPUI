@@ -1,9 +1,9 @@
 //! 알림 영역 아이콘과 팝업 메뉴는 생성한 UI 스레드에서만 사용한다.
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     io,
-    panic::{AssertUnwindSafe, catch_unwind},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::OnceLock,
 };
 
@@ -187,6 +187,9 @@ struct State {
 
 impl State {
     fn notify(&self, action: NOTIFY_ICON_MESSAGE, tip: [u16; 128]) -> io::Result<()> {
+        if self.hwnd.get().is_invalid() {
+            return Err(io::Error::other("트레이 창이 닫혔습니다"));
+        }
         #[cfg(test)]
         if let Some(notify) = self.notify_hook.borrow().as_ref() {
             return notify(action, tip);
@@ -210,6 +213,15 @@ impl State {
             Ok(())
         } else {
             Err(io::Error::other("Shell_NotifyIconW failed"))
+        }
+    }
+
+    fn remove_icon(&self) {
+        if let Some(tip) = self.tip.take()
+            && self.notify(NIM_DELETE, [0; 128]).is_err()
+            && !self.hwnd.get().is_invalid()
+        {
+            self.tip.set(Some(tip));
         }
     }
 
@@ -241,10 +253,15 @@ impl State {
 
 pub struct TrayIcon(Rc<State>);
 
-// WM_NCCREATE는 CreateWindowExW 안에서 동기 실행된다. 외부 메시지의 포인터를
-// 역참조하지 않고 생성 스레드에서 준비한 창 소유 참조만 가져간다.
 thread_local! {
-    static CREATING: Cell<Option<Rc<State>>> = const { Cell::new(None) };
+    static TRAYS: RefCell<BTreeMap<isize, Weak<State>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+fn state_for(hwnd: HWND) -> Option<Rc<State>> {
+    TRAYS
+        .try_with(|trays| trays.borrow().get(&(hwnd.0 as isize))?.upgrade())
+        .ok()
+        .flatten()
 }
 
 impl TrayIcon {
@@ -293,9 +310,8 @@ impl TrayIcon {
             #[cfg(test)]
             teardown: RefCell::default(),
         });
-        let previous = CREATING.replace(Some(state.clone()));
         // SAFETY: 등록한 클래스에 숨은 최상위 창을 만들어 TaskbarCreated를 받는다.
-        let result = unsafe {
+        let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 CLASS,
@@ -310,21 +326,25 @@ impl TrayIcon {
                 Some(instance),
                 None,
             )
-        };
-        CREATING.set(previous);
-        result?;
-        // SAFETY: 방금 생성한 트레이 창에 등록된 TaskbarCreated 메시지만 허용한다.
-        if let Err(error) = unsafe {
-            ChangeWindowMessageFilterEx(state.hwnd.get(), taskbar_created, MSGFLT_ALLOW, None)
-        } {
+        }?;
+        state.hwnd.set(hwnd);
+        let tray = Self(state);
+        TRAYS.with_borrow_mut(|trays| trays.insert(hwnd.0 as isize, Rc::downgrade(&tray.0)));
+        if let Err(error) =
+            // SAFETY: 방금 생성한 트레이 창에 등록된 TaskbarCreated 메시지만 허용한다.
+            unsafe { ChangeWindowMessageFilterEx(hwnd, taskbar_created, MSGFLT_ALLOW, None) }
+        {
             log::warn!("트레이 창의 TaskbarCreated 메시지 허용 실패: {error}");
         }
-        Ok(Self(state))
+        Ok(tray)
     }
 
     pub fn set_tooltip(&self, text: &str) -> io::Result<()> {
         let tip = tooltip(text);
         self.0.notify(NIM_MODIFY, tip)?;
+        if self.0.hwnd.get().is_invalid() {
+            return Err(io::Error::other("트레이 창이 닫혔습니다"));
+        }
         self.0.tip.set(Some(tip));
         Ok(())
     }
@@ -338,9 +358,7 @@ impl Drop for TrayIcon {
     fn drop(&mut self) {
         let hwnd = self.0.hwnd.get();
         if !hwnd.is_invalid() {
-            if self.0.tip.take().is_some() {
-                let _ = self.0.notify(NIM_DELETE, [0; 128]);
-            }
+            self.0.remove_icon();
             if self.0.hwnd.get() == hwnd {
                 // SAFETY: Rc가 창 생성 스레드에 묶여 있고 재진입으로 닫힌 창은 건너뛴다.
                 unsafe {
@@ -352,62 +370,46 @@ impl Drop for TrayIcon {
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: 창 스레드만 사용자 데이터를 읽고 쓰며 재진입 전에 참조를 복제한다.
-        unsafe {
-            if msg == WM_NCCREATE {
-                let Some(state) = CREATING.take() else {
-                    return LRESULT(0);
-                };
-                state.hwnd.set(hwnd);
-                let ptr = Rc::into_raw(state) as isize;
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr);
-                if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr {
-                    drop(Rc::from_raw(ptr as *const State));
-                    return LRESULT(0);
-                }
-                return LRESULT(1);
-            }
-            if msg == WM_NCDESTROY {
-                let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *const State;
-                if !ptr.is_null() {
-                    let state = Rc::from_raw(ptr);
-                    state.hwnd.set(HWND::default());
+    crate::ffi_callback(|| {
+        if let Some(state) = state_for(hwnd) {
+            match msg {
+                WM_DESTROY => {
+                    state.remove_icon();
                     #[cfg(test)]
                     state
                         .teardown
                         .borrow_mut()
-                        .push((msg, GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0));
+                        .push((msg, state_for(hwnd).is_some()));
                 }
-            } else if msg == WM_CLOSE {
-                return LRESULT(0);
-            } else {
-                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
-                if !ptr.is_null() {
-                    Rc::increment_strong_count(ptr);
-                    let state = Rc::from_raw(ptr);
+                WM_NCDESTROY => {
+                    TRAYS.with_borrow_mut(|trays| trays.remove(&(hwnd.0 as isize)));
+                    state.hwnd.set(HWND::default());
+                    state.tip.set(None);
                     #[cfg(test)]
-                    if msg == WM_DESTROY {
-                        state.teardown.borrow_mut().push((msg, true));
-                    }
-                    if msg == state.taskbar_created {
-                        if let Some(tip) = state.tip.get() {
-                            let _ = state.notify(NIM_ADD, tip);
-                        }
-                        return LRESULT(0);
-                    }
-                    if msg == CALLBACK {
-                        if matches!(lp.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
-                            state.popup(hwnd);
-                        }
-                        return LRESULT(0);
-                    }
+                    state
+                        .teardown
+                        .borrow_mut()
+                        .push((msg, state_for(hwnd).is_some()));
                 }
+                WM_CLOSE => return LRESULT(0),
+                CALLBACK => {
+                    if matches!(lp.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
+                        state.popup(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+                _ if msg == state.taskbar_created => {
+                    if let Some(tip) = state.tip.get() {
+                        let _ = state.notify(NIM_ADD, tip);
+                    }
+                    return LRESULT(0);
+                }
+                _ => {}
             }
-            DefWindowProcW(hwnd, msg, wp, lp)
         }
-    }))
-    .unwrap_or_default()
+        // SAFETY: 처리하지 않은 메시지는 창 프로시저가 받은 인자 그대로 넘긴다.
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    })
 }
 
 #[cfg(test)]
@@ -432,6 +434,100 @@ mod tests {
     fn test_icon() -> Icon {
         // SAFETY: LoadIconW의 공유 핸들은 그대로 두고 복제본만 소유한다.
         unsafe { Icon(CopyIcon(LoadIconW(None, IDI_APPLICATION).unwrap()).unwrap()) }
+    }
+
+    #[test]
+    fn destroy_retries_a_failed_delete_without_registering_again() {
+        let tray = TrayIcon::window(test_icon(), Menu::new().unwrap()).unwrap();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let recorded = calls.clone();
+        *tray.0.notify_hook.borrow_mut() = Some(Box::new(move |action, _| {
+            let mut calls = recorded.borrow_mut();
+            calls.push(action);
+            if action == NIM_DELETE && calls.len() == 2 {
+                return Err(io::Error::other("delete failed"));
+            }
+            Ok(())
+        }));
+        tray.add(tooltip("대기"));
+        drop(tray);
+        assert_eq!(*calls.borrow(), [NIM_ADD, NIM_DELETE, NIM_DELETE]);
+    }
+
+    #[test]
+    fn taskbar_callback_contains_a_panicking_payload_and_keeps_dispatching() {
+        struct PanicsOnDrop;
+        impl Drop for PanicsOnDrop {
+            fn drop(&mut self) {
+                panic!("패닉 값 해제 실패");
+            }
+        }
+
+        let tray = TrayIcon::window(test_icon(), Menu::new().unwrap()).unwrap();
+        let count = Rc::new(Cell::new(0));
+        let received = count.clone();
+        *tray.0.notify_hook.borrow_mut() = Some(Box::new(move |action, _| {
+            if action == NIM_ADD {
+                received.set(received.get() + 1);
+                if received.get() == 2 {
+                    std::panic::panic_any(PanicsOnDrop);
+                }
+            }
+            Ok(())
+        }));
+        tray.add(tooltip("대기"));
+        for _ in 0..2 {
+            // SAFETY: 현재 스레드가 소유한 창에 등록된 메시지를 보낸다.
+            unsafe { SendMessageW(tray.0.hwnd.get(), tray.0.taskbar_created, None, None) };
+        }
+        assert_eq!(count.get(), 3);
+    }
+
+    #[test]
+    fn native_destroy_during_modify_deletes_once_and_rejects_the_stale_tip() {
+        let tray = TrayIcon::window(test_icon(), Menu::new().unwrap()).unwrap();
+        let hwnd = tray.0.hwnd.get();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let recorded = calls.clone();
+        *tray.0.notify_hook.borrow_mut() = Some(Box::new(move |action, _| {
+            recorded.borrow_mut().push(action);
+            if action == NIM_MODIFY {
+                // SAFETY: 이 시험 스레드가 만든 트레이 창을 갱신 도중 한 번만 닫는다.
+                unsafe { DestroyWindow(hwnd) }.unwrap();
+            }
+            Ok(())
+        }));
+        tray.add(tooltip("대기"));
+        let result = tray.set_tooltip("갱신");
+        let state = tray.0.clone();
+        drop(tray);
+        assert_eq!(*calls.borrow(), [NIM_ADD, NIM_MODIFY, NIM_DELETE]);
+        assert!(result.is_err());
+        assert!(state.tip.get().is_none());
+        assert!(state.hwnd.get().is_invalid());
+        assert_eq!(Rc::strong_count(&state), 1);
+    }
+
+    #[test]
+    fn taskbar_recovery_does_not_depend_on_the_user_data_slot() {
+        let tray = TrayIcon::window(test_icon(), Menu::new().unwrap()).unwrap();
+        let calls = Rc::new(Cell::new(0));
+        let recorded = calls.clone();
+        *tray.0.notify_hook.borrow_mut() = Some(Box::new(move |action, _| {
+            if action == NIM_ADD {
+                recorded.set(recorded.get() + 1);
+            }
+            Ok(())
+        }));
+        tray.add(tooltip("대기"));
+        let hwnd = tray.0.hwnd.get();
+        // SAFETY: 이 스레드의 시험 창에서 사용자 데이터를 잠시 비운 뒤 원래 값으로 되돌린다.
+        unsafe {
+            let old = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            SendMessageW(hwnd, tray.0.taskbar_created, None, None);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, old);
+        }
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]
@@ -494,10 +590,8 @@ mod tests {
                 GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0,
                 0
             );
-            assert_eq!(
-                GetWindowLongPtrW(hwnd, GWLP_USERDATA),
-                Rc::as_ptr(&state) as isize
-            );
+            assert_eq!(GetWindowLongPtrW(hwnd, GWLP_USERDATA), 0);
+            assert!(Rc::ptr_eq(&state_for(hwnd).unwrap(), &state));
             assert_ne!(
                 GetMenuState(status.menu.0, status.id.into(), MF_BYCOMMAND) & MF_GRAYED.0,
                 0

@@ -9,7 +9,12 @@ use exile_platform::process::{is_windows_executable, wait_process_exit};
 
 #[test]
 fn executable_type_is_checked_without_launching_the_file() {
-    assert!(is_windows_executable(&std::env::current_exe().unwrap()));
+    let current = std::env::current_exe().unwrap();
+    assert!(is_windows_executable(&current));
+    let mut malformed = current.into_os_string();
+    malformed.push("\0.missing");
+    assert!(!is_windows_executable(std::path::Path::new(&malformed)));
+    assert!(!is_windows_executable(std::path::Path::new("")));
     let dir = tempfile::tempdir().unwrap();
     let exe = dir.path().join("잘못된 앱.exe");
     assert!(!is_windows_executable(&exe));

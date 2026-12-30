@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{BufReader, BufWriter, ErrorKind, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -252,13 +252,11 @@ fn require_gem_colors(path: &Path) -> anyhow::Result<()> {
 
 fn copy_assets(staging: &Path, output: &Path, game: Game) -> anyhow::Result<String> {
     let incomplete = staging.join(assets::INCOMPLETE_FILE);
-    match fs::symlink_metadata(&incomplete) {
-        Ok(_) => bail!("staging 에셋 생성 미완료: {}", incomplete.display()),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error).with_context(|| format!("{} 확인 실패", incomplete.display()));
-        }
-    }
+    ensure!(
+        metadata_if_present(&incomplete)?.is_none(),
+        "staging 에셋 생성 미완료: {}",
+        incomplete.display()
+    );
     let source_patch_file = staging.join(assets::SOURCE_PATCH_FILE);
     let read_error = || {
         format!(
@@ -776,9 +774,7 @@ fn build(
     let json = serde_json::to_string_pretty(&meta)? + "\n";
     fs::write(&meta_path, json)?;
     let pack = DataPack::load(output, cfg.game)?;
-    if cfg.game == Game::Poe1 {
-        crate::check::read_trees(&pack, None)?;
-    }
+    crate::check::read_trees(&pack, None)?;
     crate::check::check_pack_guide(output, &pack)?;
     drop(pack);
     let id = ContentHashes::read(output, &meta.files)?.id();
@@ -803,14 +799,34 @@ fn build(
             format!("{root_name}/{relative}"),
             options.compression_method(method),
         )?;
-        let mut input = BufReader::with_capacity(ZIP_BUFFER_SIZE, fs::File::open(path)?);
-        std::io::copy(&mut input, &mut zip)?;
+        write_zip_data(fs::File::open(path)?, &mut zip)?;
     }
     zip.finish()?.flush()?;
     validate_archive(zip_path, &meta, &file_hash(&meta_path)?)
         .context("데이터 팩 ZIP 설치 검사 실패")?;
     Ok(id)
 }
+
+fn write_zip_data(mut input: impl Read, zip: &mut impl Write) -> std::io::Result<()> {
+    // Deflate 입력을 나누는 위치가 배포 ZIP의 해시를 바꾼다.
+    const BLOCK_BYTES: usize = 65_536;
+    let mut block = Vec::with_capacity(BLOCK_BYTES);
+    loop {
+        block.clear();
+        input
+            .by_ref()
+            .take(BLOCK_BYTES as u64)
+            .read_to_end(&mut block)?;
+        if block.is_empty() {
+            return Ok(());
+        }
+        zip.write_all(&block)?;
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/mutant_kills/zip_stream.rs"]
+mod zip_stream;
 
 #[cfg(test)]
 mod tests {

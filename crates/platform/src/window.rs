@@ -18,8 +18,8 @@ use exile_core::state::safety::SafetyCounts;
 use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{
-    E_ACCESSDENIED, E_FAIL, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError,
-    WIN32_ERROR, WPARAM,
+    E_ACCESSDENIED, E_FAIL, E_INVALIDARG, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT,
+    SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
@@ -29,6 +29,7 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
     MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::Ime::{
     CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
@@ -40,11 +41,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindow, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_NCMBUTTONDOWN, WM_NCRBUTTONDOWN,
-    WM_NCXBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN, WS_CAPTION, WS_EX_CLIENTEDGE,
-    WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
-    WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_LONG_PTR_INDEX, WM_ACTIVATE,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCLBUTTONDOWN,
+    WM_NCMBUTTONDOWN, WM_NCRBUTTONDOWN, WM_NCXBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
+    WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::{Hwnd, PhysicalRect};
@@ -63,20 +65,55 @@ struct Overlay {
     was_shown: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PendingMove {
+    subclass: usize,
+    rect: PhysicalRect,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Showing,
+    Hiding,
+    HideAgain,
+    Cancelled,
+}
+
 thread_local! {
     static OVERLAYS: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
     static COUNTS: RefCell<SafetyCounts> = RefCell::default();
     static LAST_RAISE: Cell<u64> = const { Cell::new(0) };
-    static DEFERRED: RefCell<Vec<(Hwnd, PhysicalRect)>> = const { RefCell::new(Vec::new()) };
+    static LAST_SUBCLASS: Cell<usize> = const { Cell::new(VISIBILITY_SUBCLASS_ID) };
+    static CHANGING: RefCell<Vec<(Hwnd, Visibility)>> = const { RefCell::new(Vec::new()) };
+    static DEFERRED: RefCell<Vec<(Hwnd, PendingMove)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// `SetWindowLongPtrW`의 0 반환은 "이전 값이 0"과 실패 둘 다 될 수 있어서,
-/// 마지막 오류를 먼저 지우고 반환이 0일 때만 오류를 본다.
-fn set_long(
-    hwnd: HWND,
-    index: windows::Win32::UI::WindowsAndMessaging::WINDOW_LONG_PTR_INDEX,
-    value: isize,
-) -> windows::core::Result<()> {
+fn require_window_thread(hwnd: HWND) -> windows::core::Result<()> {
+    // SAFETY: 프로세스 ID 출력은 생략한다. 닫힌 창이면 스레드 ID가 0이다.
+    let owner = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    if owner == 0 {
+        return Err(windows::core::Error::from_thread());
+    }
+    // SAFETY: 현재 스레드의 ID만 읽는다.
+    if owner != unsafe { GetCurrentThreadId() } {
+        return Err(E_ACCESSDENIED.into());
+    }
+    Ok(())
+}
+
+pub(super) fn style(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> windows::core::Result<u32> {
+    // SAFETY: 0은 유효한 스타일일 수 있어 호출 직전과 직후에 같은 스레드의 오류를 확인한다.
+    unsafe {
+        SetLastError(WIN32_ERROR(0));
+        let value = GetWindowLongPtrW(hwnd, index);
+        if value == 0 && GetLastError().0 != 0 {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok(value as u32)
+    }
+}
+
+fn set_long(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX, value: isize) -> windows::core::Result<()> {
     // SAFETY: 스타일 값만 바꾸며 잘못된 창이면 0과 오류 코드를 돌려준다.
     unsafe {
         SetLastError(WIN32_ERROR(0));
@@ -89,40 +126,114 @@ fn set_long(
 
 /// 같은 프로시저와 식별자로 다시 설치하면 기존 서브클래스가 갱신된다.
 const OVERLAY_SUBCLASS_ID: usize = 1;
+const SETTINGS_SUBCLASS_ID: usize = 2;
+const VISIBILITY_SUBCLASS_ID: usize = 3;
 
 unsafe extern "system" fn overlay_subclass_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-    _id: usize,
+    id: usize,
     _data: usize,
 ) -> LRESULT {
-    if message == WM_MOUSEACTIVATE {
+    if message == WM_MOUSEACTIVATE && id == OVERLAY_SUBCLASS_ID {
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if message == WM_NCDESTROY {
         forget(Hwnd(hwnd.0 as isize));
-        let _ =
-            // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
-            unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID) };
     }
     // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
-    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+    if message == WM_NCDESTROY {
+        // 아래 프로시저가 파괴 메시지를 처리하면서 다시 예약한 배치도 지운다.
+        forget(Hwnd(hwnd.0 as isize));
+        let _ =
+            // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
+            unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), id) };
+    }
+    result
 }
 
-fn wrap(hwnd: HWND) -> windows::core::Result<()> {
-    // SAFETY: 이 스레드가 만든 창이다(`adopt`는 창을 만든 스레드에서만 부른다).
-    if unsafe { SetWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID, 0) }
-        .as_bool()
-    {
+fn wrap(hwnd: HWND, id: usize) -> windows::core::Result<()> {
+    // SAFETY: 호출자가 창의 스레드를 확인했다. 포인터를 보관하지 않는다.
+    if unsafe { SetWindowSubclass(hwnd, Some(overlay_subclass_proc), id, 0) }.as_bool() {
         Ok(())
     } else {
         Err(windows::core::Error::new(E_FAIL, "SetWindowSubclass 실패"))
     }
 }
 
-const SETTINGS_SUBCLASS_ID: usize = 2;
+fn detach(hwnd: Hwnd, id: usize) -> bool {
+    let h = to_hwnd(hwnd);
+    require_window_thread(h).is_ok()
+        // SAFETY: 이 스레드의 창에서 설치할 때 쓴 프로시저와 ID만 제거한다.
+        && unsafe { RemoveWindowSubclass(h, Some(overlay_subclass_proc), id) }.as_bool()
+}
+
+fn hiding(hwnd: Hwnd) -> bool {
+    CHANGING.with_borrow(|changes| changes.contains(&(hwnd, Visibility::Hiding)))
+}
+
+// Win32가 동기로 재진입하므로 호출마다 한 칸을 쌓고 반환할 때 뺀다.
+struct VisibilityChange {
+    hwnd: Hwnd,
+    depth: usize,
+}
+
+impl VisibilityChange {
+    fn begin(hwnd: Hwnd, action: Visibility) -> windows::core::Result<Self> {
+        require_window_thread(to_hwnd(hwnd))?;
+        if hiding(hwnd) {
+            return Err(E_FAIL.into());
+        }
+        let installed = wrap(to_hwnd(hwnd), VISIBILITY_SUBCLASS_ID);
+        if action == Visibility::Showing {
+            installed?;
+        }
+        let depth = CHANGING.with_borrow_mut(|changes| {
+            for (h, previous) in changes.iter_mut() {
+                if *h == hwnd && *previous != Visibility::Cancelled {
+                    *previous = if action == Visibility::Hiding {
+                        Visibility::HideAgain
+                    } else {
+                        Visibility::Cancelled
+                    };
+                }
+            }
+            changes.push((hwnd, action));
+            changes.len() - 1
+        });
+        Ok(Self { hwnd, depth })
+    }
+
+    fn check(&self) -> windows::core::Result<()> {
+        let state = CHANGING.with_borrow(|changes| changes[self.depth].1);
+        match state {
+            Visibility::Showing | Visibility::Hiding => Ok(()),
+            Visibility::Cancelled => Err(E_FAIL.into()),
+            Visibility::HideAgain => {
+                // WM_WINDOWPOSCHANGING에서 숨겨도 바깥 ShowWindow가 창을 다시 보일 수 있다.
+                CHANGING.with_borrow_mut(|changes| changes[self.depth].1 = Visibility::Hiding);
+                // SAFETY: 같은 스레드의 창이다. 파괴되거나 새로 표시한 경우에는 Cancelled로 바뀐다.
+                let _ = unsafe { ShowWindow(to_hwnd(self.hwnd), SW_HIDE) };
+                Err(E_FAIL.into())
+            }
+        }
+    }
+}
+
+impl Drop for VisibilityChange {
+    fn drop(&mut self) {
+        let last = CHANGING.with_borrow_mut(|changes| {
+            changes.pop();
+            !changes.iter().any(|&(h, _)| h == self.hwnd)
+        });
+        if last {
+            detach(self.hwnd, VISIBILITY_SUBCLASS_ID);
+        }
+    }
+}
 
 /// 누름과 비활성화를 GPUI가 처리하기 전에 조합 중인 글자를 확정한다.
 ///
@@ -183,18 +294,19 @@ fn commit_composition_on_press(h: HWND) {
 /// 건너뛰어지지 않도록 이 호출들은 그 뒤에 둔다.
 pub fn adopt(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
+    require_window_thread(h)?;
     let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
     let edges = (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE).0;
+    let base = style(h, GWL_STYLE)?;
+    set_long(h, GWL_STYLE, ((base & !frame) | WS_POPUP.0) as isize)?;
+    let ex = style(h, GWL_EXSTYLE)?;
+    set_long(
+        h,
+        GWL_EXSTYLE,
+        ((ex & !edges) | WS_EX_NOACTIVATE.0) as isize,
+    )?;
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe {
-        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
-        set_long(h, GWL_STYLE, ((style & !frame) | WS_POPUP.0) as isize)?;
-        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        set_long(
-            h,
-            GWL_EXSTYLE,
-            ((ex & !edges) | WS_EX_NOACTIVATE.0) as isize,
-        )?;
         SetWindowPos(
             h,
             None,
@@ -205,7 +317,7 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> windows
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         )?;
     }
-    wrap(h)?;
+    wrap(h, OVERLAY_SUBCLASS_ID)?;
     set_mode(hwnd, mode)?;
     square_frame(h);
     OVERLAYS.with_borrow_mut(|windows| {
@@ -250,9 +362,9 @@ fn square_frame(h: HWND) {
 /// 마우스 통과 여부를 바꾼다. `WS_EX_NOACTIVATE`는 그대로 둔다.
 pub fn set_mode(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
+    require_window_thread(h)?;
     let passive = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
-    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
-    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+    let ex = style(h, GWL_EXSTYLE)?;
     let ex = match mode {
         WindowMode::Passive => ex | passive,
         WindowMode::Interactive => ex & !passive,
@@ -266,26 +378,67 @@ pub fn set_mode(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// `rect`(물리 픽셀)로의 이동·크기 변경을 대기열에 넣기만 한다. 창마다 마지막 요청이 이긴다.
+/// 창을 만든 스레드에서만 `rect`(물리 픽셀)로의 이동·크기 변경을 예약한다. 마지막 요청을 쓴다.
 pub fn place(hwnd: Hwnd, rect: PhysicalRect) {
-    DEFERRED.with_borrow_mut(
-        |queue| match queue.iter_mut().find(|(queued, _)| *queued == hwnd) {
-            Some(entry) => entry.1 = rect,
-            None => queue.push((hwnd, rect)),
-        },
-    );
+    let h = to_hwnd(hwnd);
+    if require_window_thread(h).is_err() || hiding(hwnd) {
+        return;
+    }
+    // adopt 이전의 예약도 창 파괴 시 취소하되 일반 창의 활성화는 바꾸지 않는다.
+    let subclass = LAST_SUBCLASS
+        .get()
+        .wrapping_add(1)
+        .max(VISIBILITY_SUBCLASS_ID + 1);
+    LAST_SUBCLASS.set(subclass);
+    if wrap(h, subclass).is_err() {
+        return;
+    }
+    let pending = PendingMove { subclass, rect };
+    let previous = DEFERRED.with_borrow_mut(|queue| {
+        match queue.iter_mut().find(|(queued, _)| *queued == hwnd) {
+            Some(entry) => Some(std::mem::replace(&mut entry.1, pending)),
+            None => {
+                queue.push((hwnd, pending));
+                None
+            }
+        }
+    });
+    if let Some(previous) = previous {
+        detach(hwnd, previous.subclass);
+    }
 }
 
 /// 미룬 배치가 남아 있는지.
 pub fn has_deferred() -> bool {
-    DEFERRED.with_borrow(|queue| !queue.is_empty())
+    // 바깥 서브클래스가 WM_NCDESTROY를 전달하고 돌아와서 새로 예약했을 수 있다.
+    while let Some((hwnd, pending)) = DEFERRED.with_borrow(|queue| queue.last().copied()) {
+        if require_window_thread(to_hwnd(hwnd)).is_ok() {
+            return true;
+        }
+        take_move(hwnd, pending);
+    }
+    false
+}
+
+fn take_move(hwnd: Hwnd, pending: PendingMove) -> bool {
+    DEFERRED.with_borrow_mut(|queue| {
+        let Some(index) = queue.iter().position(|entry| *entry == (hwnd, pending)) else {
+            return false;
+        };
+        queue.remove(index);
+        true
+    })
 }
 
 /// 미룬 배치를 적용한다. GPUI 콜백 밖에서 부른다.
 pub fn flush_deferred() {
-    let queue = DEFERRED.with_borrow_mut(std::mem::take);
-    for (hwnd, rect) in queue {
-        if let Err(error) = place_now(hwnd, rect) {
+    let batch = DEFERRED.with_borrow(Clone::clone);
+    for (hwnd, pending) in batch {
+        // 같은 번호를 새 창이 받아도 이 예약의 서브클래스까지 이어받지는 않는다.
+        if !take_move(hwnd, pending) || !detach(hwnd, pending.subclass) {
+            continue;
+        }
+        if let Err(error) = place_now(hwnd, pending.rect) {
             log::warn!("SetWindowPos({hwnd:?}) failed: {error}");
         }
     }
@@ -293,6 +446,9 @@ pub fn flush_deferred() {
 
 /// App 대여 밖에서 사각형을 한 번 적용하고 Win32 호출 결과를 돌려준다.
 pub fn place_now(hwnd: Hwnd, rect: PhysicalRect) -> windows::core::Result<()> {
+    require_window_thread(to_hwnd(hwnd))?;
+    let width = i32::try_from(rect.width).map_err(|_| E_INVALIDARG)?;
+    let height = i32::try_from(rect.height).map_err(|_| E_INVALIDARG)?;
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe {
         SetWindowPos(
@@ -300,8 +456,8 @@ pub fn place_now(hwnd: Hwnd, rect: PhysicalRect) -> windows::core::Result<()> {
             None,
             rect.x,
             rect.y,
-            rect.width as i32,
-            rect.height as i32,
+            width,
+            height,
             SWP_NOACTIVATE | SWP_NOZORDER,
         )
     }
@@ -309,12 +465,33 @@ pub fn place_now(hwnd: Hwnd, rect: PhysicalRect) -> windows::core::Result<()> {
 
 /// 닫힌 창의 표시 기록과 미처리 배치 요청을 지운다. 뒤이어 온 휠은 이 창에 닿지 않는다.
 pub fn forget(hwnd: Hwnd) {
-    OVERLAYS.with_borrow_mut(|windows| windows.retain(|w| w.hwnd != hwnd));
+    // WM_NCDESTROY는 스레드 로컬 저장소를 해제하는 도중에도 올 수 있다.
+    let _ = OVERLAYS.try_with(|windows| {
+        if let Ok(mut windows) = windows.try_borrow_mut() {
+            windows.retain(|w| w.hwnd != hwnd);
+        }
+    });
     cancel_move(hwnd);
+    let _ = CHANGING.try_with(|changes| {
+        if let Ok(mut changes) = changes.try_borrow_mut() {
+            for (h, state) in changes.iter_mut() {
+                if *h == hwnd {
+                    *state = Visibility::Cancelled;
+                }
+            }
+        }
+    });
 }
 
 fn cancel_move(hwnd: Hwnd) {
-    DEFERRED.with_borrow_mut(|queue| queue.retain(|(queued, _)| *queued != hwnd));
+    let pending = DEFERRED.try_with(|queue| {
+        let mut queue = queue.try_borrow_mut().ok()?;
+        let index = queue.iter().position(|&(queued, _)| queued == hwnd)?;
+        Some(queue.remove(index).1)
+    });
+    if let Ok(Some(pending)) = pending {
+        detach(hwnd, pending.subclass);
+    }
 }
 
 /// 창의 실제 바깥 사각형(화면 물리 좌표). 창이 없거나 읽지 못하면 `None`.
@@ -323,12 +500,7 @@ pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
     let mut rect = RECT::default();
     // SAFETY: `rect`는 호출 동안 쓸 수 있고, 잘못된 창이면 오류를 돌려준다.
     unsafe { GetWindowRect(to_hwnd(hwnd), &mut rect) }.ok()?;
-    Some(PhysicalRect {
-        x: rect.left,
-        y: rect.top,
-        width: (rect.right - rect.left).max(0) as u32,
-        height: (rect.bottom - rect.top).max(0) as u32,
-    })
+    Some(from_rect(rect))
 }
 
 /// 숨긴 창과 닫은 창은 늦게 온 휠도 받지 않는다.
@@ -355,10 +527,12 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
 /// [`surface`]가 말하는 순서와 화면에서 보이는 순서가 같다.
 pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
+    let change = VisibilityChange::begin(hwnd, Visibility::Showing)?;
     // 반환은 이전 가시성이지 오류가 아니다. 프로세스의 첫 호출은 실행기가 STARTUPINFO로 준 값을
     // 따를 수 있으므로, 아래 SWP_SHOWWINDOW가 표시를 보장하고 실패를 알린다.
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
     let was_visible = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) }.as_bool();
+    change.check()?;
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let result = unsafe {
         SetWindowPos(
@@ -371,12 +545,10 @@ pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()>
             SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
         )
     };
+    change.check()?;
     if let Err(error) = result {
         hide(hwnd);
         return Err(error);
-    }
-    if !was_visible {
-        COUNTS.with_borrow_mut(|counts| counts.overlay_shows += 1);
     }
     let opening = LAST_RAISE.with(|last| {
         last.set(last.get() + 1);
@@ -390,6 +562,10 @@ pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()>
                 .is_ok()
         })
         .unwrap_or(opening);
+    change.check()?;
+    if !was_visible {
+        COUNTS.with_borrow_mut(|counts| counts.overlay_shows += 1);
+    }
     OVERLAYS.with_borrow_mut(|windows| {
         let visible = windows.iter().filter(|w| w.shown.is_some());
         let visible: Vec<_> = visible.map(|w| w.kind).collect();
@@ -470,20 +646,21 @@ pub(crate) fn overlay_in_front() -> bool {
 }
 
 fn refuses_focus(h: HWND) -> bool {
-    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 0을 돌려준다.
-    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
-    ex & WS_EX_NOACTIVATE.0 != 0
+    !h.is_invalid() && style(h, GWL_EXSTYLE).is_ok_and(|ex| ex & WS_EX_NOACTIVATE.0 != 0)
 }
 
 /// 창을 1×1로 줄인 뒤 숨긴다. GPUI는 숨은 창에도 창 크기만큼 스왑체인과 텍스처를 쥐고 있다.
 pub fn hide(hwnd: Hwnd) {
     cancel_move(hwnd);
+    let h = to_hwnd(hwnd);
+    let Ok(change) = VisibilityChange::begin(hwnd, Visibility::Hiding) else {
+        return;
+    };
     OVERLAYS.with_borrow_mut(|windows| {
         if let Some(w) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
             w.shown = None;
         }
     });
-    let h = to_hwnd(hwnd);
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let result = unsafe {
         SetWindowPos(
@@ -499,18 +676,25 @@ pub fn hide(hwnd: Hwnd) {
     if let Err(error) = result {
         log::warn!("SetWindowPos(1x1, {hwnd:?}) failed: {error}");
     }
+    if change.check().is_err() {
+        return;
+    }
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
     let _ = unsafe { ShowWindow(h, SW_HIDE) };
 }
 
 /// 설정 창을 크기는 그대로 두고 숨긴다. 다시 보일 때 크기를 정하는 곳이 없어 [`hide`]처럼 줄이면 안 된다.
 pub fn hide_settings_window(hwnd: Hwnd) {
+    if require_window_thread(to_hwnd(hwnd)).is_err() {
+        return;
+    }
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
     let _ = unsafe { ShowWindow(to_hwnd(hwnd), SW_HIDE) };
 }
 
 /// 화면 캡처와 녹화에서 창을 뺀다(`on`) 또는 되돌린다.
 pub fn exclude_from_capture(hwnd: Hwnd, on: bool) -> windows::core::Result<()> {
+    require_window_thread(to_hwnd(hwnd))?;
     let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe { SetWindowDisplayAffinity(to_hwnd(hwnd), affinity) }
@@ -577,12 +761,12 @@ fn monitor_info(monitor: HMONITOR) -> windows::core::Result<MONITORINFO> {
     }
 }
 
-fn from_rect(rect: RECT) -> PhysicalRect {
+pub(super) fn from_rect(rect: RECT) -> PhysicalRect {
     PhysicalRect {
         x: rect.left,
         y: rect.top,
-        width: (rect.right - rect.left).max(0) as u32,
-        height: (rect.bottom - rect.top).max(0) as u32,
+        width: (i64::from(rect.right) - i64::from(rect.left)).max(0) as u32,
+        height: (i64::from(rect.bottom) - i64::from(rect.top)).max(0) as u32,
     }
 }
 
@@ -611,6 +795,7 @@ pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<
 #[expect(clippy::disallowed_methods, reason = "유일한 설정 창 전경 전환 예외")]
 pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
+    require_window_thread(h)?;
     square_frame(h);
     commit_composition_on_press(h);
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
@@ -636,6 +821,9 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
 /// 숨긴 설정 창을 활성화하지 않고 다시 보인다. 사용자가 다른 창으로 옮긴 뒤에는 전경을 빼앗지 않는다.
 pub fn show_settings_window_inactive(hwnd: Hwnd) {
     let h = to_hwnd(hwnd);
+    if require_window_thread(h).is_err() {
+        return;
+    }
     square_frame(h);
     commit_composition_on_press(h);
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
@@ -692,6 +880,9 @@ pub fn flash_until_foreground(hwnd: Hwnd) {
 }
 
 #[cfg(test)]
+pub(crate) use tests::hidden_test_window;
+
+#[cfg(test)]
 mod tests {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE,
@@ -700,9 +891,27 @@ mod tests {
 
     use super::*;
 
-    fn hidden_test_window() -> HWND {
+    pub(crate) struct TestWindow(HWND);
+
+    impl TestWindow {
+        pub(crate) fn hwnd(&self) -> Hwnd {
+            Hwnd(self.0.0 as isize)
+        }
+    }
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            // SAFETY: 이 스레드에서 만든 창을 이 객체만 소유한다.
+            let result = unsafe { DestroyWindow(self.0) };
+            if !std::thread::panicking() {
+                result.unwrap();
+            }
+        }
+    }
+
+    pub(crate) fn hidden_test_window() -> TestWindow {
         // SAFETY: 시스템 클래스와 정적 문자열만 넘긴다.
-        unsafe {
+        let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
@@ -718,14 +927,175 @@ mod tests {
                 None,
             )
         }
-        .expect("숨은 테스트 창을 만들 수 있어야 한다")
+        .expect("숨은 테스트 창을 만들 수 있어야 한다");
+        TestWindow(hwnd)
+    }
+
+    #[test]
+    fn null_and_closed_handles_cannot_be_adopted_or_shown() {
+        let window = hidden_test_window();
+        let closed = window.hwnd();
+        drop(window);
+        for hwnd in [Hwnd(0), closed] {
+            assert!(adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).is_err());
+            assert!(set_mode(hwnd, WindowMode::Interactive).is_err());
+            assert!(try_show(hwnd).is_err());
+            assert!(surface(hwnd).is_none());
+            assert!(!refuses_focus(to_hwnd(hwnd)));
+            place(
+                hwnd,
+                PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+            );
+            assert!(!has_deferred());
+            forget(hwnd);
+            forget(hwnd);
+        }
+    }
+
+    #[test]
+    fn another_thread_cannot_change_the_style_before_subclassing_fails() {
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_NOREMOVE, PeekMessageW};
+
+        let h = hidden_test_window();
+        let hwnd = h.hwnd();
+        let worker = std::thread::spawn(move || adopt(hwnd, WindowMode::Passive, None).is_err());
+        while !worker.is_finished() {
+            // SAFETY: 이 스레드로 동기 전송된 메시지를 처리한다. 출력 버퍼는 호출 동안 유효하다.
+            let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
+            std::thread::yield_now();
+        }
+        let failed = worker.join().unwrap();
+        let changed = refuses_focus(h.0);
+        assert!(failed);
+        assert!(!changed, "다른 스레드가 WS_EX_NOACTIVATE를 설정했다");
+    }
+
+    #[test]
+    fn worker_cannot_keep_a_deferred_move_after_the_owner_destroys_the_window() {
+        let h = hidden_test_window();
+        let hwnd = h.hwnd();
+        adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
+        let rect = outer_rect(hwnd).unwrap();
+        let (placed, registered) = std::sync::mpsc::channel();
+        let (destroyed, closed) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            place(hwnd, rect);
+            placed.send(()).unwrap();
+            closed.recv().unwrap();
+            has_deferred()
+        });
+        registered.recv().unwrap();
+        drop(h);
+        destroyed.send(()).unwrap();
+        assert!(!worker.join().unwrap());
+    }
+
+    #[test]
+    fn worker_cannot_move_or_shrink_a_ui_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_NOREMOVE, PeekMessageW};
+
+        let h = hidden_test_window();
+        let hwnd = h.hwnd();
+        let original = outer_rect(hwnd).unwrap();
+        let worker = std::thread::spawn(move || {
+            let placed = place_now(
+                hwnd,
+                PhysicalRect {
+                    width: 123,
+                    ..original
+                },
+            );
+            hide(hwnd);
+            assert_eq!(try_show(hwnd).unwrap_err().code(), E_ACCESSDENIED);
+            assert_eq!(
+                exclude_from_capture(hwnd, false).unwrap_err().code(),
+                E_ACCESSDENIED
+            );
+            placed
+        });
+        while !worker.is_finished() {
+            // SAFETY: 동기식 창 메시지에 응답한다. 출력 버퍼는 이 호출 중 유효하다.
+            let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
+            std::thread::yield_now();
+        }
+        let placed = worker.join().unwrap();
+        assert_eq!(outer_rect(hwnd), Some(original));
+        assert_eq!(placed.unwrap_err().code(), E_ACCESSDENIED);
+    }
+
+    #[test]
+    fn full_coordinate_range_does_not_wrap() {
+        let rect = from_rect(RECT {
+            left: i32::MIN,
+            top: i32::MAX,
+            right: i32::MAX,
+            bottom: i32::MIN,
+        });
+        assert_eq!((rect.width, rect.height), (u32::MAX, 0));
+    }
+
+    #[test]
+    fn oversized_placement_leaves_the_window_untouched() {
+        let h = hidden_test_window();
+        let hwnd = h.hwnd();
+        let before = outer_rect(hwnd).unwrap();
+        let result = place_now(
+            hwnd,
+            PhysicalRect {
+                width: u32::MAX,
+                ..before
+            },
+        );
+        let after = outer_rect(hwnd);
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(after, Some(before));
+    }
+
+    #[test]
+    fn closing_during_a_move_cancels_the_rest_of_its_batch() {
+        unsafe extern "system" fn on_move(
+            h: HWND,
+            message: u32,
+            w: WPARAM,
+            l: LPARAM,
+            _: usize,
+            next: usize,
+        ) -> LRESULT {
+            if message == windows::Win32::UI::WindowsAndMessaging::WM_WINDOWPOSCHANGED {
+                forget(Hwnd(next as isize));
+            }
+            // SAFETY: 호출받은 인자를 그대로 전달한다.
+            unsafe { DefSubclassProc(h, message, w, l) }
+        }
+        let first = hidden_test_window();
+        let next = hidden_test_window();
+        let a = first.hwnd();
+        let b = next.hwnd();
+        let before = outer_rect(b).unwrap();
+        let target = PhysicalRect {
+            width: 123,
+            ..before
+        };
+        // SAFETY: 콜백에는 같은 스레드에서 만든 두 번째 창의 값만 넘긴다.
+        assert!(unsafe { SetWindowSubclass(first.0, Some(on_move), 3, b.0 as usize) }.as_bool());
+        place(a, target);
+        place(b, target);
+        flush_deferred();
+        let after = (outer_rect(a), outer_rect(b));
+        assert_eq!(after, (Some(target), Some(before)));
+        assert!(!has_deferred());
     }
 
     #[test]
     fn only_the_front_interactive_acquire_keeps_paste_on_click() {
         use exile_core::input::scene::Scene;
         let windows = [hidden_test_window(), hidden_test_window()];
-        let [acquire, alarm] = windows.map(|h| Hwnd(h.0 as isize));
+        let [acquire, alarm] = windows.each_ref().map(TestWindow::hwnd);
         for (hwnd, kind) in [(acquire, SurfaceKind::Acquire), (alarm, SurfaceKind::Alarm)] {
             adopt(hwnd, WindowMode::Interactive, Some(kind)).unwrap();
             try_show(hwnd).unwrap();
@@ -743,11 +1113,6 @@ mod tests {
         set_mode(alarm, WindowMode::Interactive).unwrap();
         try_show(acquire).unwrap();
         let front = click();
-        for h in windows {
-            forget(Hwnd(h.0 as isize));
-            // SAFETY: 이 스레드에서 만든 시험 창을 한 번만 닫는다.
-            unsafe { DestroyWindow(h) }.unwrap();
-        }
         assert!(!covered);
         assert!(through && front);
     }
@@ -757,12 +1122,12 @@ mod tests {
         let game = hidden_test_window();
         let note = hidden_test_window();
         let sheet = hidden_test_window();
-        let a = Hwnd(note.0 as isize);
-        let b = Hwnd(sheet.0 as isize);
+        let a = note.hwnd();
+        let b = sheet.hwnd();
         adopt(a, WindowMode::Passive, Some(SurfaceKind::StickyNote)).unwrap();
         adopt(b, WindowMode::Interactive, Some(SurfaceKind::CheatSheet)).unwrap();
         assert!(surface(a).is_none());
-        try_show(Hwnd(game.0 as isize)).unwrap();
+        try_show(game.hwnd()).unwrap();
         try_show(a).unwrap();
         try_show(b).unwrap();
         let behind = surface(a);
@@ -787,11 +1152,7 @@ mod tests {
         forget(b);
         let closed = surface(b);
         forget(a);
-        forget(Hwnd(game.0 as isize));
-        for h in [sheet, note, game] {
-            // SAFETY: 이 스레드에서 만든 창을 한 번만 닫는다.
-            unsafe { DestroyWindow(h) }.unwrap();
-        }
+        forget(game.hwnd());
         assert!(front.is_some(), "shown cheat sheet missing");
         let (behind, front, raised, shown) = (
             behind.unwrap(),
@@ -836,8 +1197,8 @@ mod tests {
     #[test]
     fn a_window_that_takes_over_a_place_is_really_there() {
         use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow};
-        let native: [HWND; 5] = std::array::from_fn(|_| hidden_test_window());
-        let [back, old, front, top, new] = native.map(|h| Hwnd(h.0 as isize));
+        let native: [TestWindow; 5] = std::array::from_fn(|_| hidden_test_window());
+        let [back, old, front, top, new] = native.each_ref().map(TestWindow::hwnd);
         for hwnd in [back, old, front, top, new] {
             adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Stash)).unwrap();
         }
@@ -854,7 +1215,7 @@ mod tests {
             shown.map(|(_, h)| h)
         };
         // 다른 프로그램의 창이 사이에 있어도 이 시험의 창끼리 순서만 본다.
-        let mut seen: Vec<_> = std::iter::successors(Some(native[3]), |&h| {
+        let mut seen: Vec<_> = std::iter::successors(Some(native[3].0), |&h| {
             // SAFETY: 핸들은 값으로만 넘기며, 그사이 닫힌 창이면 오류를 돌려준다.
             unsafe { GetWindow(h, GW_HWNDNEXT) }.ok()
         })
@@ -863,11 +1224,6 @@ mod tests {
         .filter(|h| recorded.contains(h))
         .collect();
         seen.reverse();
-        for h in native {
-            forget(Hwnd(h.0 as isize));
-            // SAFETY: 이 스레드에서 만든 창을 한 번만 닫는다.
-            unsafe { DestroyWindow(h) }.unwrap();
-        }
         assert_eq!(recorded, [back, new, front, top].map(|h| h.0));
         assert_eq!(seen, recorded, "실제 창 순서");
         assert_eq!(after.raised, before.raised);
@@ -878,7 +1234,7 @@ mod tests {
     fn opens_count_what_the_user_opened_and_not_what_comes_back() {
         std::thread::spawn(|| {
             let native = [(); 6].map(|()| hidden_test_window());
-            let [guide, search, sheet, cut, oils, strip] = native.map(|h| Hwnd(h.0 as isize));
+            let [guide, search, sheet, cut, oils, strip] = native.each_ref().map(TestWindow::hwnd);
             for (hwnd, kind) in [
                 (guide, SurfaceKind::Guide),
                 (search, SurfaceKind::Search),
@@ -899,11 +1255,6 @@ mod tests {
                 try_show(hwnd).unwrap();
             }
             let counts = take_counts();
-            for h in native {
-                forget(Hwnd(h.0 as isize));
-                // SAFETY: 이 스레드에서 만든 창을 한 번만 닫는다.
-                unsafe { DestroyWindow(h) }.unwrap();
-            }
             let opened = [
                 ("Anoints", 1),
                 ("CheatSheet", 1),
@@ -927,28 +1278,23 @@ mod tests {
     #[test]
     fn only_overlays_refuse_focus() {
         let h = hidden_test_window();
-        let settings = refuses_focus(h);
-        adopt(Hwnd(h.0 as isize), WindowMode::Interactive, None).unwrap();
-        let overlay = refuses_focus(h);
-        // SAFETY: 이 스레드가 위에서 만든 창이다.
-        unsafe { DestroyWindow(h) }.unwrap();
+        let settings = refuses_focus(h.0);
+        adopt(h.hwnd(), WindowMode::Interactive, None).unwrap();
+        let overlay = refuses_focus(h.0);
         assert!(!settings && overlay);
     }
 
     #[test]
     fn settings_close_refuses_to_activate_window_owned_by_another_pid() {
         let h = hidden_test_window();
-        let activated =
-            activate_game_after_settings(Hwnd(h.0 as isize), std::process::id().wrapping_add(1));
-        // SAFETY: 이 스레드가 위에서 만든 창이다.
-        unsafe { DestroyWindow(h) }.unwrap();
+        let activated = activate_game_after_settings(h.hwnd(), std::process::id().wrapping_add(1));
         assert!(!activated);
     }
 
     #[test]
     fn a_hidden_settings_window_keeps_its_size() {
         let h = hidden_test_window();
-        let hwnd = Hwnd(h.0 as isize);
+        let hwnd = h.hwnd();
         let rect = PhysicalRect {
             x: 40,
             y: 50,
@@ -958,15 +1304,14 @@ mod tests {
         place_now(hwnd, rect).unwrap();
         hide_settings_window(hwnd);
         let hidden = outer_rect(hwnd);
-        // SAFETY: 이 스레드가 위에서 만든 창이고, 아직 아무도 없애지 않았다.
-        unsafe { DestroyWindow(h) }.unwrap();
         assert_eq!(hidden, Some(rect));
     }
 
     #[test]
     fn hide_discards_deferred_placement() {
         std::thread::spawn(|| {
-            let hwnd = Hwnd(0);
+            let window = hidden_test_window();
+            let hwnd = window.hwnd();
             place(
                 hwnd,
                 PhysicalRect {
@@ -985,9 +1330,225 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_move_cannot_outlive_a_window_without_overlay_styles() {
+        let window = hidden_test_window();
+        let hwnd = window.hwnd();
+        let rect = outer_rect(hwnd).unwrap();
+        // SAFETY: 이 스레드가 만든 창에서 포인터가 없는 메시지의 결과만 비교한다.
+        let activation = || unsafe { SendMessageW(window.0, WM_MOUSEACTIVATE, None, None) };
+        let before = activation();
+        place(hwnd, rect);
+        place(hwnd, rect);
+        assert!(has_deferred());
+        assert_eq!(activation(), before);
+        drop(window);
+        assert!(!has_deferred());
+    }
+
+    thread_local! {
+        static ON_MESSAGE: Cell<Option<fn(Hwnd)>> = const { Cell::new(None) };
+        static ACTION_RAN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn after_message(window: &TestWindow, message: u32, action: fn(Hwnd)) {
+        unsafe extern "system" fn once(
+            hwnd: HWND,
+            message: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            id: usize,
+            expected: usize,
+        ) -> LRESULT {
+            // SAFETY: 같은 서브클래스 체인에 받은 인자를 전달한다.
+            let result = unsafe { DefSubclassProc(hwnd, message, wp, lp) };
+            if message as usize == expected {
+                crate::ffi_callback(|| {
+                    if let Some(action) = ON_MESSAGE.take() {
+                        // SAFETY: 설치할 때 사용한 콜백과 ID로 현재 창에서만 제거한다.
+                        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(once), id) };
+                        action(Hwnd(hwnd.0 as isize));
+                        ACTION_RAN.set(true);
+                    }
+                });
+            }
+            result
+        }
+        ON_MESSAGE.set(Some(action));
+        ACTION_RAN.set(false);
+        // SAFETY: 현재 스레드의 창에 메시지 번호만 저장한다.
+        assert!(unsafe { SetWindowSubclass(window.0, Some(once), 7, message as usize) }.as_bool());
+    }
+
+    fn reschedule(hwnd: Hwnd) {
+        place(
+            hwnd,
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 123,
+                height: 100,
+            },
+        );
+    }
+
+    #[test]
+    fn a_reentrant_move_during_final_destruction_is_discarded() {
+        for installed_last in [false, true] {
+            let window = hidden_test_window();
+            if !installed_last {
+                after_message(&window, WM_NCDESTROY, reschedule);
+            }
+            adopt(window.hwnd(), WindowMode::Passive, None).unwrap();
+            place(window.hwnd(), outer_rect(window.hwnd()).unwrap());
+            if installed_last {
+                after_message(&window, WM_NCDESTROY, reschedule);
+            }
+            drop(window);
+            assert!(ACTION_RAN.get());
+            assert!(!has_deferred(), "installed_last={installed_last}");
+        }
+    }
+
+    #[test]
+    fn a_stale_queue_entry_cannot_move_a_different_window_with_the_same_numeric_handle() {
+        let old = hidden_test_window();
+        let replacement = hidden_test_window();
+        let new = replacement.hwnd();
+        let before = outer_rect(new).unwrap();
+        reschedule(old.hwnd());
+        // 숫자 핸들만 재사용된 상황을 만든다. 새 창에는 옛 예약의 서브클래스가 없다.
+        let (_, pending) = DEFERRED.with_borrow(|queue| queue[0]);
+        drop(old);
+        DEFERRED.with_borrow_mut(|queue| queue.push((new, pending)));
+        flush_deferred();
+        assert_eq!(outer_rect(new), Some(before));
+        assert!(!has_deferred());
+        reschedule(new);
+        flush_deferred();
+        assert_eq!(outer_rect(new).unwrap().width, 123);
+    }
+
+    #[test]
+    fn a_reentrant_move_during_hide_cannot_resize_the_hidden_window() {
+        use windows::Win32::UI::WindowsAndMessaging::WM_WINDOWPOSCHANGED;
+        let window = hidden_test_window();
+        let hwnd = window.hwnd();
+        after_message(&window, WM_WINDOWPOSCHANGED, reschedule);
+        hide(hwnd);
+        assert!(ACTION_RAN.get());
+        assert!(!has_deferred());
+        flush_deferred();
+        assert_eq!(outer_rect(hwnd).unwrap().width, 1);
+        reschedule(hwnd);
+        flush_deferred();
+        assert_eq!(outer_rect(hwnd).unwrap().width, 123);
+    }
+
+    #[test]
+    fn hiding_one_window_cannot_cancel_a_different_windows_pending_move() {
+        use windows::Win32::UI::WindowsAndMessaging::WM_WINDOWPOSCHANGED;
+        let other = hidden_test_window();
+        let window = hidden_test_window();
+        reschedule(other.hwnd());
+        after_message(&window, WM_WINDOWPOSCHANGED, reschedule);
+        hide(window.hwnd());
+        assert!(ACTION_RAN.get());
+        assert!(has_deferred());
+        flush_deferred();
+        assert_eq!(outer_rect(window.hwnd()).unwrap().width, 1);
+        assert_eq!(outer_rect(other.hwnd()).unwrap().width, 123);
+        assert!(!has_deferred());
+    }
+
+    #[test]
+    fn a_reentrant_hide_during_show_cannot_publish_a_hook_surface() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsWindowVisible, WM_SHOWWINDOW, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+        };
+        for message in [WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WM_SHOWWINDOW] {
+            let window = hidden_test_window();
+            let hwnd = window.hwnd();
+            adopt(hwnd, WindowMode::Interactive, Some(SurfaceKind::Search)).unwrap();
+            after_message(&window, message, hide);
+            let result = try_show(hwnd);
+            assert!(ACTION_RAN.get(), "message={message:#x}");
+            assert!(result.is_err(), "{result:?}, surface={:?}", surface(hwnd));
+            assert!(surface(hwnd).is_none());
+            // SAFETY: 이 스레드가 소유한 시험 창의 표시 여부만 확인한다.
+            let visible = unsafe { IsWindowVisible(window.0) }.as_bool();
+            assert!(!visible, "message={message:#x}");
+            try_show(hwnd).unwrap();
+            assert!(surface(hwnd).is_some());
+        }
+    }
+
+    #[test]
+    fn a_new_show_after_a_nested_hide_keeps_its_own_surface() {
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, WM_WINDOWPOSCHANGED};
+        let window = hidden_test_window();
+        let hwnd = window.hwnd();
+        adopt(hwnd, WindowMode::Interactive, Some(SurfaceKind::Search)).unwrap();
+        after_message(&window, WM_WINDOWPOSCHANGED, |hwnd| {
+            hide(hwnd);
+            reschedule(hwnd);
+            try_show(hwnd).unwrap();
+        });
+        let outer = try_show(hwnd);
+        assert!(ACTION_RAN.get());
+        assert!(outer.is_err());
+        // SAFETY: 이 스레드가 소유한 시험 창의 표시 여부만 확인한다.
+        assert!(unsafe { IsWindowVisible(window.0) }.as_bool());
+        flush_deferred();
+        assert_eq!(surface(hwnd).unwrap().rect.width, 123);
+        assert_eq!(take_counts().overlay_shows, 1);
+    }
+
+    #[test]
+    fn native_destroy_can_run_after_the_overlay_queues_have_been_dropped() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        struct LastWindow {
+            window: Option<TestWindow>,
+            result: mpsc::Sender<(bool, bool)>,
+        }
+        impl Drop for LastWindow {
+            fn drop(&mut self) {
+                let gone = OVERLAYS.try_with(|_| ()).is_err() && DEFERRED.try_with(|_| ()).is_err();
+                if let Some(window) = self.window.take() {
+                    let hwnd = window.hwnd();
+                    drop(window);
+                    let _ = self.result.send((gone, outer_rect(hwnd).is_none()));
+                }
+            }
+        }
+        thread_local! {
+            static LAST: RefCell<Option<LastWindow>> = const { RefCell::new(None) };
+        }
+        let (result, observed) = mpsc::channel();
+        std::thread::spawn(move || {
+            let window = hidden_test_window();
+            let hwnd = window.hwnd();
+            LAST.set(Some(LastWindow {
+                window: Some(window),
+                result,
+            }));
+            adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
+            place(hwnd, outer_rect(hwnd).unwrap());
+            assert!(has_deferred());
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            (true, true)
+        );
+    }
+
+    #[test]
     fn native_destroy_forgets_overlay_and_deferred_placement() {
         let h = hidden_test_window();
-        let hwnd = Hwnd(h.0 as isize);
+        let hwnd = h.hwnd();
         adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
         place(hwnd, outer_rect(hwnd).unwrap());
         let registered = || {
@@ -997,8 +1558,7 @@ mod tests {
             )
         };
         assert_eq!(registered(), (true, true));
-        // SAFETY: 이 스레드에서 만든 창을 명시적인 forget 없이 한 번만 닫는다.
-        unsafe { DestroyWindow(h) }.unwrap();
+        drop(h);
         assert_eq!(registered(), (false, false));
     }
 
@@ -1007,16 +1567,15 @@ mod tests {
         std::thread::spawn(|| {
             for _ in 0..2 {
                 let h = hidden_test_window();
-                let hwnd = Hwnd(h.0 as isize);
+                let hwnd = h.hwnd();
                 adopt(hwnd, WindowMode::Interactive, None).unwrap();
                 adopt(hwnd, WindowMode::Interactive, None).unwrap();
+                place(hwnd, outer_rect(hwnd).unwrap());
                 assert_eq!(
                     // SAFETY: 이 스레드가 만든 창이고, 이 메시지는 포인터를 쓰지 않는다.
-                    unsafe { SendMessageW(h, WM_MOUSEACTIVATE, None, None) },
+                    unsafe { SendMessageW(h.0, WM_MOUSEACTIVATE, None, None) },
                     LRESULT(MA_NOACTIVATE as isize),
                 );
-                // SAFETY: 이 스레드가 위에서 만든 창이다.
-                unsafe { DestroyWindow(h) }.unwrap();
             }
         })
         .join()
@@ -1028,14 +1587,13 @@ mod tests {
         std::thread::spawn(|| {
             for _ in 0..2 {
                 let h = hidden_test_window();
-                commit_composition_on_press(h);
-                commit_composition_on_press(h);
+                commit_composition_on_press(h.0);
+                commit_composition_on_press(h.0);
                 // SAFETY: 이 스레드가 만든 창이고, 이 메시지들은 포인터를 쓰지 않는다.
                 unsafe {
                     for message in [WM_LBUTTONDOWN, WM_NCLBUTTONDOWN, WM_ACTIVATE] {
-                        SendMessageW(h, message, None, None);
+                        SendMessageW(h.0, message, None, None);
                     }
-                    DestroyWindow(h).unwrap();
                 }
             }
         })

@@ -53,17 +53,26 @@ struct Document {
     tree_offset: usize,
 }
 
-/// Interpret supported fields without retaining private Import/Items/Notes data.
-/// Every XML error stores only a static reason and a one-based source location.
-pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
+pub(super) fn walk_xml<S: Copy>(
+    xml: &[u8],
+    expected: Option<Game>,
+    root: S,
+    mut child: impl FnMut(&BytesStart<'_>, S, usize) -> FieldResult<S>,
+    mut content: impl FnMut(S, &str),
+) -> Result<Game, PobError> {
     let text = std::str::from_utf8(xml)
         .map_err(|error| xml_error(xml, error.valid_up_to(), "invalid UTF-8"))?;
-    if let Some((offset, _)) = text.char_indices().find(|&(_, ch)| !xml_char(ch)) {
+    let invalid = if text.is_ascii() {
+        text.bytes()
+            .position(|byte| byte < b' ' && !xml_char(char::from(byte)))
+    } else {
+        text.find(|ch| !xml_char(ch))
+    };
+    if let Some(offset) = invalid {
         return Err(xml_error(xml, offset, "invalid XML character"));
     }
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().check_comments = true;
-    let mut document = Document::default();
     let mut stack = Vec::new();
     let mut element_count = 0;
     let mut game = None;
@@ -84,21 +93,21 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
                 }
                 element_count += 1;
                 let scope = if let Some(&parent) = stack.last() {
-                    document.element(&element, parent, pack, offset)
+                    child(&element, parent, offset)
                 } else if game.is_none() {
                     let root_game = match element.name().as_ref() {
                         "PathOfBuilding" => Game::Poe1,
                         "PathOfBuilding2" => Game::Poe2,
                         _ => return Err(xml_error(xml, offset, "expected a PoB root")),
                     };
-                    if root_game != pack.meta.game {
+                    if let Some(expected) = expected.filter(|&game| game != root_game) {
                         return Err(PobError::GameMismatch {
-                            expected: pack.meta.game,
+                            expected,
                             found: root_game,
                         });
                     }
                     game = Some(root_game);
-                    attributes(&element, |_, _| Ok(())).map(|()| Scope::Root)
+                    attributes(&element, |_, _| Ok(())).map(|()| root)
                 } else {
                     Err("expected a single PoB root")
                 }
@@ -119,27 +128,33 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
                 let character = reference
                     .resolve_char_ref()
                     .map_err(|_| xml_error(xml, offset, "invalid character reference"))?;
-                if stack.is_empty()
-                    || match character {
-                        Some(ch) => !xml_char(ch),
-                        None => quick_xml::escape::resolve_predefined_entity(&reference).is_none(),
-                    }
-                {
-                    return Err(xml_error(xml, offset, "custom entity is not allowed"));
-                }
+                let invalid = || xml_error(xml, offset, "custom entity is not allowed");
+                let &scope = stack.last().ok_or_else(invalid)?;
+                let mut bytes = [0; 4];
+                let value: &str = match character {
+                    Some(ch) if xml_char(ch) => ch.encode_utf8(&mut bytes),
+                    Some(_) => return Err(invalid()),
+                    None => quick_xml::escape::resolve_predefined_entity(&reference)
+                        .ok_or_else(invalid)?,
+                };
+                content(scope, value);
             }
             Event::Text(text) => {
-                if stack.is_empty()
-                    && !text
-                        .as_ref()
-                        .bytes()
-                        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+                if let Some(&scope) = stack.last() {
+                    content(scope, text.as_ref());
+                } else if !text
+                    .as_ref()
+                    .bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
                 {
                     return Err(xml_error(xml, offset, "text outside root"));
                 }
             }
-            Event::CData(_) if stack.is_empty() => {
-                return Err(xml_error(xml, offset, "CDATA outside root"));
+            Event::CData(data) => {
+                let &scope = stack
+                    .last()
+                    .ok_or_else(|| xml_error(xml, offset, "CDATA outside root"))?;
+                content(scope, data.as_ref());
             }
             Event::Decl(_) => {
                 if offset != 0 || game.is_some() || declaration_seen {
@@ -148,12 +163,24 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
                 declaration_seen = true;
             }
             Event::Eof => break,
-            Event::CData(_) | Event::Comment(_) | Event::PI(_) => {}
+            Event::Comment(_) | Event::PI(_) => {}
         }
     }
-    let game = game
-        .filter(|_| stack.is_empty())
-        .ok_or_else(|| xml_error(xml, xml.len(), "incomplete document"))?;
+    game.filter(|_| stack.is_empty())
+        .ok_or_else(|| xml_error(xml, xml.len(), "incomplete document"))
+}
+
+/// Interpret supported fields without retaining private Import/Items/Notes data.
+/// Every XML error stores only a static reason and a one-based source location.
+pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
+    let mut document = Document::default();
+    let game = walk_xml(
+        xml,
+        Some(pack.meta.game),
+        Scope::Root,
+        |element, parent, offset| document.element(element, parent, pack, offset),
+        |_, _| {},
+    )?;
     let main_group = document.main_group();
     let (class, ascendancy, bandit) = document
         .build
@@ -512,7 +539,7 @@ fn boolean(input: &str) -> FieldResult<bool> {
     }
 }
 
-fn attributes<'a>(
+pub(super) fn attributes<'a>(
     element: &'a BytesStart<'_>,
     mut visit: impl FnMut(&str, Cow<'a, str>) -> FieldResult<()>,
 ) -> FieldResult<()> {
@@ -521,7 +548,8 @@ fn attributes<'a>(
         let value = attribute
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| "invalid attribute or custom entity")?;
-        if !value.chars().all(xml_char) {
+        // quick-xml can expand numeric references to characters forbidden in XML 1.0.
+        if matches!(value, Cow::Owned(_)) && !value.chars().all(xml_char) {
             return Err("invalid attribute character");
         }
         visit(attribute.key.as_ref(), value)?;

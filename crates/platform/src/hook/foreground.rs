@@ -1,17 +1,16 @@
-use std::panic::catch_unwind;
 use std::sync::atomic::Ordering;
 
 use exile_core::input::Mode;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
-use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_DESKTOPSWITCH, UnhookWindowsHookEx};
+use windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_DESKTOPSWITCH;
 
 use super::dispatch::{HookEvent, KEY_SLOTS, KeySync, ModifierSample};
 use super::keyboard::{async_key_down, drain_missed_keys, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, load_mode, mode_from_token, sync_mode, sync_tree_alt};
 use super::mouse::{mouse_button_down, remove_mouse_hook};
 use super::state::{State, with_state};
-use super::thread::{install_hook, record_key_install, tick_ms};
+use super::thread::{install_hook, record_key_install, release_hook, tick_ms, unhook};
 
 pub(super) fn watchdog(s: &mut State) {
     drain_missed_keys(s, tick_ms());
@@ -78,14 +77,11 @@ pub(super) fn reinstall(
     sync: KeySync,
 ) {
     s.cancel_tap_holds(tick_ms());
-    // 핸들이 남아 있어도 Windows가 훅을 이미 제거했을 수 있다.
-    let had_hook = s.hook.take().is_some_and(|hook| {
-        // SAFETY: 우리가 건 훅이다.
-        unsafe { UnhookWindowsHookEx(hook) }.is_ok()
-    });
     s.last_reinstall_ms = tick_ms();
-    match install_hook() {
-        Ok(hook) => {
+    let result = release_hook(&mut s.hook, unhook)
+        .and_then(|had_hook| install_hook().map(|hook| (hook, had_hook)));
+    match result {
+        Ok((hook, had_hook)) => {
             s.hook = Some(hook);
             s.retry_install = false;
             // 비활성 데스크톱에서도 GetAsyncKeyState가 0을 반환할 수 있다.
@@ -114,7 +110,7 @@ pub(super) unsafe extern "system" fn foreground_proc(
     _thread: u32,
     _time: u32,
 ) {
-    let _ = catch_unwind(|| {
+    crate::ffi_callback(|| {
         // 지연된 WinEvent의 HWND는 이미 갱신한 전경 상태를 되돌릴 수 있다.
         with_state(|s| {
             // 보안 데스크톱에서는 전경 이탈 알림이나 키 뗌을 놓칠 수 있다.

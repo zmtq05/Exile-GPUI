@@ -380,8 +380,15 @@ pub(crate) fn build_tables_for(
     let mut placed = [None::<(u16, u8, &str, Option<Mode>)>;
         CONFIGURED_KEYS + MAX_CHAT_GROUPS + TREE_KEYS.len() + 6];
     let mut placed_len = 0;
+    let resolve_key = |hotkey: &Hotkey| {
+        let key = resolve(hotkey)?;
+        if key.scan > u16::from(u8::MAX) {
+            return Err(format!("스캔 코드가 한 바이트를 넘습니다: {}", key.scan));
+        }
+        Ok(key)
+    };
     let resolve_setting = |setting, hotkey: &Hotkey| {
-        resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
+        resolve_key(hotkey).map_err(|message| BindingError::Resolve { setting, message })
     };
     // `owner`가 `None`이면 세 표에 모두 복제되는 공통 키, `Some(mode)`면 그 모드 표에만 있는 키다.
     let mut insert = |table: &mut Bindings, owner, setting, key: ResolvedKey, action, kind| {
@@ -477,7 +484,7 @@ pub(crate) fn build_tables_for(
         read.passive_tree,
         read.portal,
     ]
-    .map(|hotkey| resolve(&hotkey?).ok());
+    .map(|hotkey| resolve_key(&hotkey?).ok());
     if game == Game::Poe2 {
         if ActionKey::RuneNinjaDebug.enabled_for(settings, game)
             && !reserves_windows_shortcut(hotkeys.omni.key, omni)

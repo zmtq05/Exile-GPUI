@@ -55,12 +55,26 @@ fn native(hwnd: Hwnd) -> HWND {
     HWND(hwnd.0 as *mut _)
 }
 
-fn client_size(hwnd: Hwnd, region: PhysicalRect) -> Result<(u32, u32), CaptureError> {
+fn client_rect(hwnd: Hwnd) -> Result<RECT, CaptureError> {
+    if native(hwnd).is_invalid() {
+        return Err(api_error(windows::core::Error::from_hresult(E_HANDLE)));
+    }
     let mut rect = RECT::default();
     // SAFETY: `rect`는 호출 동안 쓸 수 있고, 잘못된 창이면 오류를 돌려준다.
     unsafe { GetClientRect(native(hwnd), &mut rect) }.map_err(api_error)?;
-    let width = (rect.right - rect.left) as u32;
-    let height = (rect.bottom - rect.top) as u32;
+    Ok(rect)
+}
+
+fn client_size(hwnd: Hwnd, region: PhysicalRect) -> Result<(u32, u32), CaptureError> {
+    checked_region(client_rect(hwnd)?, region)
+}
+
+fn checked_region(rect: RECT, region: PhysicalRect) -> Result<(u32, u32), CaptureError> {
+    let extent = |end, start| {
+        u32::try_from(i64::from(end) - i64::from(start)).map_err(|_| CaptureError::OutOfClient)
+    };
+    let width = extent(rect.right, rect.left)?;
+    let height = extent(rect.bottom, rect.top)?;
     if region.x < 0
         || region.y < 0
         || region.x as u64 + region.width as u64 > width as u64
@@ -81,6 +95,44 @@ fn empty_image(region: PhysicalRect) -> Option<Image> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_reversed_client_rect_and_widens_before_subtraction() {
+        let region = crate::PhysicalRect {
+            x: 0,
+            y: 0,
+            width: u32::MAX,
+            height: 1,
+        };
+        let mut rect = super::RECT {
+            left: i32::MIN,
+            top: 0,
+            right: i32::MAX,
+            bottom: 1,
+        };
+        assert_eq!(super::checked_region(rect, region).unwrap(), (u32::MAX, 1));
+        assert!(super::checked_region(rect, crate::PhysicalRect { x: 1, ..region }).is_err());
+        rect.bottom = -1;
+        assert!(super::checked_region(rect, region).is_err());
+    }
+
+    #[test]
+    fn a_null_window_cannot_select_a_monitor_or_a_client_area() {
+        let hwnd = crate::Hwnd(0);
+        assert!(
+            super::client_size(
+                hwnd,
+                crate::PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 0,
+                    height: 0
+                }
+            )
+            .is_err()
+        );
+        assert!(super::hdr_active(hwnd).is_err());
+    }
+
     use super::*;
     use windows::Win32::Foundation::E_ACCESSDENIED;
 

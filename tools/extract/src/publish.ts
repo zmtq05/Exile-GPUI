@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { atomicWriteFile, isMissing, ownerExited, renameWithRetry, warnCleanup } from "./atomic.ts";
 
 const removeTreeOptions = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
 
-async function exists(file: string): Promise<boolean> {
+async function exists(file: string, kind: "directory" | "file"): Promise<boolean> {
   try {
-    await stat(file);
+    const entry = await lstat(file);
+    if (kind === "directory" && !entry.isDirectory()) throw new Error(`게시 경로가 디렉터리가 아닙니다: ${file}`);
+    if (kind === "file" && !entry.isFile()) throw new Error(`게시 메타데이터가 파일이 아닙니다: ${file}`);
     return true;
   } catch (error) {
     if (!isMissing(error)) throw error;
@@ -46,8 +48,9 @@ async function lockDirectory(root: string, name: string): Promise<() => Promise<
 
 async function claimExclusiveMarker(root: string, prefix: string, ownMarker: string): Promise<void> {
   await writeFile(path.join(root, ownMarker), "", { flag: "wx" });
-  for (const name of await readdir(root)) {
-    if (name === ownMarker || !name.startsWith(prefix)) continue;
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const { name } = entry;
+    if (!entry.isFile() || name === ownMarker || !name.startsWith(prefix)) continue;
     const exited = ownerExited(name.slice(prefix.length));
     if (exited === undefined) continue;
     if (!exited) throw new Error(`다른 추출 작업이 진행 중입니다: ${name}`);
@@ -67,11 +70,12 @@ export async function publishDirectory(
   const pendingMetadata = path.join(stage, "metadata");
 
   async function recoverInterruptedPublish(): Promise<void> {
-    const installedBeforeMetadataCommit = await exists(pendingMetadata) && !await exists(next);
-    if (installedBeforeMetadataCommit && await exists(target)) {
+    if (!await exists(stage, "directory")) return;
+    const installedBeforeMetadataCommit = !await exists(next, "directory") && await exists(pendingMetadata, "file");
+    if (installedBeforeMetadataCommit && await exists(target, "directory")) {
       await renameWithRetry(target, next);
     }
-    if (!await exists(target) && await exists(previous)) await renameWithRetry(previous, target);
+    if (!await exists(target, "directory") && await exists(previous, "directory")) await renameWithRetry(previous, target);
     await rm(pendingMetadata, { force: true });
     await rm(stage, removeTreeOptions);
   }
@@ -79,13 +83,19 @@ export async function publishDirectory(
   await mkdir(root, { recursive: true });
   const release = await lockDirectory(root, name);
   try {
+    await exists(target, "directory");
     if (name === "tables") await recoverLegacyTables(root, target);
     await recoverInterruptedPublish();
     await mkdir(next, { recursive: true });
     try {
       const metadata = await build(next);
-      if (metadata) await atomicWriteFile(pendingMetadata, metadata.contents);
-      if (await exists(target)) await renameWithRetry(target, previous);
+      if (metadata) {
+        if (!metadata.name || /[\\/:\0]/.test(metadata.name) || metadata.name === "." || metadata.name === "..") {
+          throw new Error(`메타데이터 이름에 경로를 쓸 수 없습니다: ${metadata.name}`);
+        }
+        await atomicWriteFile(pendingMetadata, metadata.contents);
+      }
+      if (await exists(target, "directory")) await renameWithRetry(target, previous);
       await renameWithRetry(next, target);
       if (metadata) await renameWithRetry(pendingMetadata, path.join(root, metadata.name));
     } catch (error) {
@@ -103,16 +113,17 @@ export async function publishDirectory(
 }
 
 async function recoverLegacyTables(root: string, target: string): Promise<void> {
-  const names = await readdir(root);
+  const names = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name);
   if (names.includes(".tables-publish")) await rmdir(path.join(root, ".tables-publish"));
   for (const name of names) {
     if (!/^\.tables-[a-zA-Z0-9]{6}-previous$/.test(name)) continue;
     const previous = path.join(root, name);
     const stage = previous.slice(0, -"-previous".length);
-    if (await exists(path.join(stage, "extract-meta.json")) && await exists(target) && !await exists(path.join(stage, "tables"))) {
+    if (names.includes(path.basename(stage)) && await exists(path.join(stage, "extract-meta.json"), "file")
+      && await exists(target, "directory") && !await exists(path.join(stage, "tables"), "directory")) {
       await renameWithRetry(target, path.join(stage, "tables"));
     }
-    if (!await exists(target)) await renameWithRetry(previous, target);
+    if (!await exists(target, "directory")) await renameWithRetry(previous, target);
     else await rm(previous, removeTreeOptions);
   }
   for (const name of names) {
@@ -120,7 +131,7 @@ async function recoverLegacyTables(root: string, target: string): Promise<void> 
     const stage = path.join(root, name);
     const entries = await readdir(stage);
     if (entries.includes("extract-meta.json") && !entries.includes("tables")
-      && !await exists(path.join(root, "extract-meta.json")) && await exists(target)) {
+      && !await exists(path.join(root, "extract-meta.json"), "file") && await exists(target, "directory")) {
       await renameWithRetry(target, path.join(stage, "tables"));
     }
     if (entries.every((entry) => entry === "tables" || entry === "extract-meta.json")) {

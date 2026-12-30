@@ -9,7 +9,7 @@ use windows::Graphics::Capture::{
 };
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{ERROR_RETRY, HMODULE, POINT, RECT, RO_E_CLOSED};
+use windows::Win32::Foundation::{E_POINTER, ERROR_RETRY, HMODULE, POINT, RECT, RO_E_CLOSED};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
@@ -157,7 +157,9 @@ fn mapped_row_bytes(
         .saturating_sub(1)
         .checked_mul(row_pitch)
         .and_then(|offset| offset.checked_add(row_bytes));
-    if mapped_len.is_none_or(|len| len > isize::MAX as usize) {
+    if mapped_len.is_none_or(|len| {
+        len > isize::MAX as usize || mapped.pData.addr().checked_add(len).is_none()
+    }) {
         return Err(CaptureError::Unsupported("mapped BGRA image size"));
     }
     Ok(row_bytes)
@@ -171,12 +173,12 @@ struct FrameSignal {
 
 impl FrameSignal {
     fn notify(&self) {
-        *self.ready.lock().unwrap() = true;
+        *self.ready.lock().unwrap_or_else(|err| err.into_inner()) = true;
         self.changed.notify_one();
     }
 
     fn wait(&self, deadline: Instant) -> bool {
-        let ready = self.ready.lock().unwrap();
+        let ready = self.ready.lock().unwrap_or_else(|err| err.into_inner());
         let (mut ready, _) = self
             .changed
             .wait_timeout_while(
@@ -184,15 +186,26 @@ impl FrameSignal {
                 deadline.saturating_duration_since(Instant::now()),
                 |ready| !*ready,
             )
-            .unwrap();
+            .unwrap_or_else(|err| err.into_inner());
         std::mem::take(&mut *ready)
+    }
+}
+
+struct EventSubscription<T> {
+    source: T,
+    token: i64,
+    remove: fn(&T, i64) -> windows::core::Result<()>,
+}
+
+impl<T> Drop for EventSubscription<T> {
+    fn drop(&mut self) {
+        let _ = (self.remove)(&self.source, self.token);
     }
 }
 
 struct Session {
     hwnd: Hwnd,
-    item: GraphicsCaptureItem,
-    closed_token: i64,
+    item: EventSubscription<GraphicsCaptureItem>,
     closed: Arc<AtomicBool>,
     pool: Direct3D11CaptureFramePool,
     frame_token: Option<i64>,
@@ -205,7 +218,7 @@ struct Session {
 
 impl Session {
     fn wait_for_frame_until(&self, deadline: Instant) -> Result<Option<Frame>, CaptureError> {
-        if self.item.Size().map_err(api_error)? != self.size {
+        if self.item.source.Size().map_err(api_error)? != self.size {
             return Ok(None);
         }
         poll_for_frame(
@@ -236,7 +249,6 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.item.RemoveClosed(self.closed_token);
         if let Some(token) = self.frame_token {
             let _ = self.pool.RemoveFrameArrived(token);
         }
@@ -256,6 +268,32 @@ pub struct WgcCapturer {
     context: ID3D11DeviceContext,
     winrt_device: IDirect3DDevice,
     session: Option<Session>,
+}
+
+impl Drop for WgcCapturer {
+    fn drop(&mut self) {
+        self.session = None;
+        let _ = self.winrt_device.Close();
+    }
+}
+
+fn created<T>(object: Option<T>) -> Result<T, CaptureError> {
+    object.ok_or_else(|| api_error(windows::core::Error::from_hresult(E_POINTER)))
+}
+
+fn check_frame_texture(desc: &D3D11_TEXTURE2D_DESC, size: SizeInt32) -> Result<(), CaptureError> {
+    if size.Width <= 0
+        || size.Height <= 0
+        || desc.Width != size.Width as u32
+        || desc.Height != size.Height as u32
+        || desc.ArraySize != 1
+        || desc.MipLevels != 1
+        || desc.SampleDesc.Count != 1
+        || desc.SampleDesc.Quality != 0
+    {
+        return Err(CaptureError::Unsupported("WGC frame texture layout"));
+    }
+    Ok(())
 }
 
 impl WgcCapturer {
@@ -278,7 +316,8 @@ impl WgcCapturer {
             )
         }
         .map_err(api_error)?;
-        let device = device.unwrap();
+        let device = created(device)?;
+        let context = created(context)?;
         let dxgi: IDXGIDevice = device.cast().map_err(api_error)?;
         // SAFETY: `dxgi`는 방금 얻은 살아 있는 장치다.
         let winrt_device = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
@@ -287,7 +326,7 @@ impl WgcCapturer {
             .map_err(api_error)?;
         Ok(Self {
             device,
-            context: context.unwrap(),
+            context,
             winrt_device,
             session: None,
         })
@@ -306,16 +345,22 @@ impl WgcCapturer {
         let frame_signal = Arc::new(FrameSignal::default());
         let close_signal = Arc::clone(&frame_signal);
         let on_closed = TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
-            closed_flag.store(true, Ordering::Release);
-            close_signal.notify();
+            crate::ffi_callback(|| {
+                closed_flag.store(true, Ordering::Release);
+                close_signal.notify();
+            });
             Ok(())
         });
-        let closed_token = item.Closed(&on_closed).map_err(api_error)?;
-        let size = item.Size().map_err(api_error)?;
+        let item = EventSubscription {
+            token: item.Closed(&on_closed).map_err(api_error)?,
+            source: item,
+            remove: GraphicsCaptureItem::RemoveClosed,
+        };
+        let size = item.source.Size().map_err(api_error)?;
         let pool =
             Direct3D11CaptureFramePool::CreateFreeThreaded(&self.winrt_device, FORMAT, 2, size)
                 .map_err(api_error)?;
-        let session = match pool.CreateCaptureSession(&item) {
+        let session = match pool.CreateCaptureSession(&item.source) {
             Ok(session) => session,
             Err(error) => {
                 let _ = pool.Close();
@@ -325,7 +370,6 @@ impl WgcCapturer {
         let mut session = Session {
             hwnd,
             item,
-            closed_token,
             closed,
             pool,
             frame_token: None,
@@ -337,7 +381,7 @@ impl WgcCapturer {
         };
         let on_frame =
             TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |_, _| {
-                frame_signal.notify();
+                crate::ffi_callback(|| frame_signal.notify());
                 Ok(())
             });
         session.frame_token = Some(session.pool.FrameArrived(&on_frame).map_err(api_error)?);
@@ -404,7 +448,7 @@ impl WgcCapturer {
             let mut frame =
                 select_capture_frame(frames, || session.wait_for_frame_until(deadline))?;
             session.check_open()?;
-            let live_size = session.item.Size().map_err(api_error)?;
+            let live_size = session.item.source.Size().map_err(api_error)?;
             if discard_resized_frame(
                 &mut frame,
                 &mut session.previous,
@@ -443,6 +487,7 @@ impl WgcCapturer {
                         "HDR 출력 형식이라 화면을 읽을 수 없습니다. Windows HDR을 끄고 다시 보정하세요",
                     ));
                 }
+                check_frame_texture(&desc, session.size)?;
                 if session.previous.is_none() {
                     desc.Usage = D3D11_USAGE_DEFAULT;
                     desc.BindFlags = 0;
@@ -456,7 +501,7 @@ impl WgcCapturer {
                     }
                     .map_err(api_error)?;
                     session.previous = Some(CachedFrame {
-                        texture: previous.unwrap(),
+                        texture: created(previous)?,
                         client_size: captured_client_size,
                     });
                 }
@@ -551,7 +596,7 @@ impl WgcCapturer {
             // SAFETY: `desc`와 `staging`이 호출 동안 살아 있고 초기 데이터는 넘기지 않는다.
             unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }
                 .map_err(api_error)?;
-            session.staging = Some((staging.unwrap(), width, height));
+            session.staging = Some((created(staging)?, width, height));
         }
         let staging = &session.staging.as_ref().unwrap().0;
         let area = D3D11_BOX {
@@ -580,7 +625,9 @@ impl WgcCapturer {
         };
         let row_bytes = mapped_row_bytes(&mapped, width, height)?;
         let len = row_bytes * height as usize;
-        let mut bgra = Vec::with_capacity(len);
+        let mut bgra = Vec::new();
+        bgra.try_reserve_exact(len)
+            .map_err(|_| CaptureError::Unsupported("mapped BGRA allocation"))?;
         let row_pitch = mapped.RowPitch as usize;
         if row_pitch == row_bytes {
             // SAFETY: `mapped_row_bytes`가 null·행 간격·전체 길이를 확인했고, `_mapping`이 매핑을 유지한다.
@@ -612,6 +659,66 @@ mod tests {
         select_capture_frame, validate_cached_client_size,
     };
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn failure_before_session_creation_revokes_even_a_zero_token_once() {
+        let removed = Cell::new(0);
+        let prepare = || -> Result<(), CaptureError> {
+            let _registration = super::EventSubscription {
+                source: &removed,
+                token: 0,
+                remove: |count, token| {
+                    assert_eq!(token, 0);
+                    count.set(count.get() + 1);
+                    Err(windows::core::Error::from_hresult(super::RO_E_CLOSED))
+                },
+            };
+            super::created::<()>(None)?;
+            Ok(())
+        };
+        assert!(
+            matches!(prepare(), Err(CaptureError::Api(error)) if error.code() == super::E_POINTER)
+        );
+        assert_eq!(removed.get(), 1);
+        assert_eq!(super::created(Some(7)).unwrap(), 7);
+    }
+
+    #[test]
+    fn texture_copies_require_the_pool_shape_and_one_sample() {
+        let size = SizeInt32 {
+            Width: 3,
+            Height: 5,
+        };
+        let mut desc = super::D3D11_TEXTURE2D_DESC {
+            Width: 3,
+            Height: 5,
+            ArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: super::DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            ..Default::default()
+        };
+        assert!(super::check_frame_texture(&desc, size).is_ok());
+        assert!(super::check_frame_texture(&desc, SizeInt32 { Width: 4, ..size }).is_err());
+        desc.SampleDesc.Count = 2;
+        assert!(super::check_frame_texture(&desc, size).is_err());
+        desc.SampleDesc.Count = 1;
+        desc.ArraySize = 2;
+        assert!(super::check_frame_texture(&desc, size).is_err());
+    }
+
+    #[test]
+    fn frame_callback_can_signal_after_a_waiter_panics() {
+        let signal = FrameSignal::default();
+        let _ = std::panic::catch_unwind(|| {
+            let _locked = signal.ready.lock().unwrap();
+            panic!("waiter failed");
+        });
+        signal.notify();
+        assert!(signal.wait(std::time::Instant::now()));
+    }
 
     #[test]
     fn expired_wait_consumes_a_prior_notification_once() {
@@ -681,6 +788,12 @@ mod tests {
             ..Default::default()
         };
         assert!(mapped_row_bytes(&mapped, 1, u32::MAX).is_err());
+        let wrapped = D3D11_MAPPED_SUBRESOURCE {
+            pData: std::ptr::without_provenance_mut(usize::MAX - 3),
+            RowPitch: 4,
+            ..Default::default()
+        };
+        assert!(mapped_row_bytes(&wrapped, 1, 2).is_err());
     }
 
     #[test]

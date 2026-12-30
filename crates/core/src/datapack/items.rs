@@ -8,7 +8,9 @@ use crate::ids::ItemClassId;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Items {
+    #[serde(deserialize_with = "super::named_table")]
     pub bases: BTreeMap<String, BaseEntry>,
+    #[serde(deserialize_with = "super::named_rows")]
     pub uniques: Vec<NameEntry>,
 }
 

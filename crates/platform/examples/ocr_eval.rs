@@ -3,17 +3,26 @@
 //! 보상 목록 화면을 글꼴·화면 높이별로 그려 앱과 같은 코드로 읽고, 그린 보상과 견준다.
 //!
 //! `cargo run --release -p exile-platform --example ocr_eval -- <PoE2 팩 폴더> [옵션]`
-#![cfg(windows)]
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("이 예제는 Windows에서만 실행할 수 있습니다.");
+}
 
+#[cfg(windows)]
+#[path = "../tests/support/ocr_dib.rs"]
+mod ocr_dib;
+
+#[cfg(windows)]
 use exile_core::{datapack::DataPack, detect::Image, game::Game, rune_ninja::*};
+#[cfg(windows)]
 use exile_platform::ocr::OcrEngineCache;
+#[cfg(windows)]
 use std::{collections::BTreeMap, path::PathBuf, sync::atomic::Ordering::Relaxed, time::Instant};
-use windows::{
-    Win32::{Foundation::SIZE, Graphics::Gdi::*},
-    core::HSTRING,
-};
+#[cfg(windows)]
+use windows::Win32::{Foundation::SIZE, Graphics::Gdi::*};
 
 /// 고치는 동안 보는 글꼴.
+#[cfg(windows)]
 const TUNE_FONTS: &[&str] = &[
     "맑은 고딕",
     "Noto Serif KR",
@@ -25,6 +34,7 @@ const TUNE_FONTS: &[&str] = &[
     "HY엽서M",
 ];
 /// 고치는 동안 보지 않고 마지막에만 재는 글꼴.
+#[cfg(windows)]
 const HELD_OUT_FONTS: &[&str] = &[
     "Pretendard JP",
     "Noto Sans CJK TC",
@@ -35,9 +45,12 @@ const HELD_OUT_FONTS: &[&str] = &[
     "휴먼편지체",
     "휴먼모음T",
 ];
+#[cfg(windows)]
 const COUNTS: [u32; 16] = [1, 1, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20];
 
+#[cfg(windows)]
 struct Rng(u64);
+#[cfg(windows)]
 impl Rng {
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
@@ -50,68 +63,51 @@ impl Rng {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn rejected_font_does_not_leak_selected_objects() {
+    use windows::Win32::System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources};
+    // SAFETY: 현재 프로세스의 의사 핸들로 GDI 개수만 조회한다.
+    let count = || unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
+    assert_eq!(coverage("A", "Arial", 16, 24, 24).len(), 24 * 24);
+    let before = count();
+    assert!(std::panic::catch_unwind(|| coverage("A", "exile-missing-font", 16, 24, 24)).is_err());
+    assert_eq!(count(), before);
+}
+
 /// 글자가 덮은 정도(0~255). `width * height`개.
+#[cfg(windows)]
 fn coverage(text: &str, font: &str, px: i32, width: i32, height: i32) -> Vec<u8> {
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
     let text: Vec<_> = text.encode_utf16().collect();
-    let mut bits = std::ptr::null_mut();
-    // SAFETY: DC와 선택한 객체는 이 함수 안에서만 쓰고, DIB 포인터는 비트맵을 지우기 전에 복사한다.
-    unsafe {
-        let dc = CreateCompatibleDC(None);
-        let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
-        assert!(!dc.is_invalid() && !bits.is_null());
-        let font_handle = CreateFontW(
-            -px,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
-            0,
-            &HSTRING::from(font),
-        );
-        let old_bitmap = SelectObject(dc, bitmap.into());
-        let old_font = SelectObject(dc, font_handle.into());
+    let bytes = ocr_dib::draw(width, height, font, px, |dc| {
         let mut face = [0u16; 64];
-        let len = GetTextFaceW(dc, Some(&mut face)) as usize;
-        let face = String::from_utf16_lossy(&face[..len.saturating_sub(1)]);
-        assert_eq!(face, font, "글꼴이 설치되어 있지 않다");
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, windows::Win32::Foundation::COLORREF(0xff_ffff));
-        let mut size = SIZE::default();
-        assert!(GetTextExtentPoint32W(dc, &text, &mut size).as_bool());
-        assert!(TextOutW(dc, 0, (height - size.cy) / 2, &text).as_bool());
-        GdiFlush().ok().unwrap();
-        let out = std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), (width * height) as usize)
-            .iter()
-            .map(|p| p[1])
-            .collect();
-        SelectObject(dc, old_font);
-        SelectObject(dc, old_bitmap);
-        let _ = DeleteObject(font_handle.into());
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(dc);
-        out
-    }
+        // SAFETY: DC와 선택한 객체는 draw가 소유하고 버퍼 크기는 슬라이스가 전달한다.
+        unsafe {
+            let len = usize::try_from(GetTextFaceW(dc, Some(&mut face))).unwrap();
+            let name = face
+                .get(..len)
+                .and_then(|s| s.strip_suffix(&[0]))
+                .expect("글꼴 이름 조회 실패");
+            assert_eq!(
+                String::from_utf16_lossy(name),
+                font,
+                "글꼴이 설치되어 있지 않다"
+            );
+            assert_ne!(SetBkMode(dc, TRANSPARENT), 0);
+            assert_ne!(
+                SetTextColor(dc, windows::Win32::Foundation::COLORREF(0xff_ffff)).0,
+                CLR_INVALID
+            );
+            let mut size = SIZE::default();
+            assert!(GetTextExtentPoint32W(dc, &text, &mut size).as_bool());
+            assert!(TextOutW(dc, 0, (height - size.cy) / 2, &text).as_bool());
+        }
+    });
+    bytes.as_chunks::<4>().0.iter().map(|p| p[1]).collect()
 }
 
 #[derive(Clone)]
+#[cfg(windows)]
 struct Reward {
     text: String,
     two_line: bool,
@@ -120,6 +116,7 @@ struct Reward {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+#[cfg(windows)]
 enum Scene {
     List,
     /// 셋째 줄에 커서를 올려 금색 테두리의 빛이 번진다.
@@ -129,6 +126,7 @@ enum Scene {
 }
 
 /// 화면 높이 2160에서 잰 배치로 목록을 그린다. 들어간 보상 수를 함께 돌려준다.
+#[cfg(windows)]
 fn draw_list(
     rewards: &[Reward],
     icons: &BTreeMap<String, image::RgbaImage>,
@@ -138,7 +136,15 @@ fn draw_list(
     scene: Scene,
 ) -> (Image, usize) {
     let s = |px: f64| px * f64::from(h) / 2160.;
-    let rect = RuneshapeGeometry::capture_rect((h * 16 / 9, h), scene == Scene::Controller);
+    let display_width = u32::try_from(u64::from(h) * 16 / 9).expect("화면 너비가 너무 큽니다");
+    let rect = RuneshapeGeometry::capture_rect((display_width, h), scene == Scene::Controller);
+    let bytes = rect
+        .width
+        .checked_mul(rect.height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .filter(|&bytes| bytes <= u32::MAX - 54 && bytes as usize <= isize::MAX as usize)
+        .expect("비트맵이 너무 큽니다") as usize;
+    assert!(s(56.) >= 1., "룬을 그리기에 화면 높이가 너무 작습니다");
     let (w, height) = (rect.width as usize, rect.height as usize);
     let mut rng = Rng(seed | 1);
     // 종이의 큰 얼룩과 잔무늬.
@@ -156,8 +162,8 @@ fn draw_list(
         (at(gx, gy) * (1. - fx) + at(gx + 1, gy) * fx) * (1. - fy)
             + (at(gx, gy + 1) * (1. - fx) + at(gx + 1, gy + 1) * fx) * fy
     };
-    let mut light = vec![0.32; w * height];
-    let mut ink = vec![0u8; w * height];
+    let mut light = vec![0.32; bytes / 4];
+    let mut ink = vec![0u8; bytes / 4];
     let mut tiles = Vec::new();
     let mut top = s(9.);
     let mut drawn = 0;
@@ -233,7 +239,7 @@ fn draw_list(
         top += step;
         drawn += 1;
     }
-    let mut bgra = Vec::with_capacity(w * height * 4);
+    let mut bgra = Vec::with_capacity(bytes);
     for y in 0..height {
         for x in 0..w {
             let i = y * w + x;
@@ -265,11 +271,12 @@ fn draw_list(
     (Image::new(w as u32, height as u32, bgra).unwrap(), drawn)
 }
 
+#[cfg(windows)]
 fn write_bmp(path: &std::path::Path, image: &Image) {
-    let size = image.bgra.len() as u32;
+    let size = u32::try_from(image.bgra.len()).expect("비트맵이 너무 큽니다");
     let mut out = b"BM".to_vec();
     for v in [
-        54 + size,
+        size.checked_add(54).expect("BMP 파일이 너무 큽니다"),
         0,
         54,
         40,
@@ -287,6 +294,7 @@ fn write_bmp(path: &std::path::Path, image: &Image) {
 }
 
 #[derive(Default, Clone)]
+#[cfg(windows)]
 struct Tally {
     rows: u32,
     /// 다른 보상이나 다른 수량으로 보여 준 줄.
@@ -296,6 +304,7 @@ struct Tally {
     /// `???`이거나 줄을 찾지 못한 것.
     unread: u32,
 }
+#[cfg(windows)]
 impl Tally {
     fn add(&mut self, other: &Tally) {
         self.rows += other.rows;
@@ -304,6 +313,7 @@ impl Tally {
         self.unread += other.unread;
     }
 }
+#[cfg(windows)]
 impl std::fmt::Display for Tally {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let errors = self.wrong + self.no_count + self.unread;
@@ -319,6 +329,7 @@ impl std::fmt::Display for Tally {
     }
 }
 
+#[cfg(windows)]
 fn main() {
     let mut pack = None;
     let mut fonts: Vec<String> = Vec::new();

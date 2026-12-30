@@ -99,8 +99,9 @@ fn check_layouts(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<()> {
         image::open(entry.path()).with_context(|| {
             format!("지역 배치 그림 JPEG 검사 실패: {}", entry.path().display())
         })?;
-        if !known.contains(&file.zone.to_ascii_lowercase()) {
-            unknown.insert(file.zone.to_owned());
+        let zone = file.zone.to_ascii_lowercase();
+        if !known.contains(&zone) {
+            unknown.insert(zone);
         }
     }
     if !unknown.is_empty() {

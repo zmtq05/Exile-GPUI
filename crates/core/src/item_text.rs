@@ -170,6 +170,9 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     } else {
         strip(strip(name, synthesised), quality)
     };
+    if name.trim().is_empty() {
+        return Err(NotParsed::Unresolved);
+    }
     let unidentified_label = client_string("ItemPopupUnidentified");
     let item_level_label = client_string("ItemDisplayStringItemLevel");
     let reward_label = client_string("ItemDisplayCompletionReward");
@@ -247,7 +250,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let uncut = |kind| {
         Some(GemItem::Uncut {
             kind,
-            level: uncut_rank(clip, name),
+            level: uncut_rank(clip, name, pack),
         })
     };
     let gem = match (pack.meta.game, class_id) {
@@ -279,27 +282,43 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     })
 }
 
-fn required_level(clip: &str, pack: &DataPack) -> Option<u32> {
-    let labels = |key| {
-        pack.names
-            .client_strings
-            .get(key)
-            .into_iter()
-            .flat_map(|entry| {
-                [&entry.ko, &entry.en].map(|label| {
-                    label
-                        .split("{0}")
-                        .next()
-                        .unwrap_or("")
-                        .trim_end_matches([':', ' '])
-                })
+fn labels<'a>(pack: &'a DataPack, key: &str) -> impl Iterator<Item = &'a str> + Clone {
+    pack.names
+        .client_strings
+        .get(key)
+        .into_iter()
+        .flat_map(|entry| {
+            [&entry.ko, &entry.en].map(|label| {
+                label
+                    .split("{0}")
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches([':', ' '])
             })
-            .filter(|label| !label.is_empty())
-    };
-    let headings = labels("ItemPopupRequirements")
-        .chain(labels("ItemRequirementsLabel"))
-        .chain(["요구사항", "요구 사항", "Requirements"]);
-    let levels = labels("Level").chain(["레벨", "Level"]);
+        })
+        .filter(|label| !label.is_empty())
+}
+
+fn requirement_headings(pack: &DataPack) -> impl Iterator<Item = &str> + Clone {
+    labels(pack, "ItemPopupRequirements")
+        .chain(labels(pack, "ItemRequirementsLabel"))
+        .chain(["요구사항", "요구 사항", "Requirements"])
+}
+
+fn after_heading<'a>(line: &'a str, label: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(label)?;
+    if rest.is_empty() {
+        Some(rest)
+    } else {
+        rest.trim_start()
+            .strip_prefix(':')
+            .or_else(|| rest.strip_prefix(char::is_whitespace))
+    }
+}
+
+fn required_level(clip: &str, pack: &DataPack) -> Option<u32> {
+    let headings = requirement_headings(pack);
+    let levels = labels(pack, "Level").chain(["레벨", "Level"]);
     let parse_level = |line: &str| {
         levels.clone().find_map(|label| {
             let value = line.strip_prefix(label)?;
@@ -322,16 +341,10 @@ fn required_level(clip: &str, pack: &DataPack) -> Option<u32> {
     {
         if line == "--------" {
             in_requirements = false;
-        } else if let Some(rest) = headings.clone().find_map(|label| {
-            let rest = line.strip_prefix(label)?;
-            if rest.is_empty() {
-                Some(rest)
-            } else {
-                rest.trim_start()
-                    .strip_prefix(':')
-                    .or_else(|| rest.strip_prefix(char::is_whitespace))
-            }
-        }) {
+        } else if let Some(rest) = headings
+            .clone()
+            .find_map(|label| after_heading(line, label))
+        {
             in_requirements = rest.trim().is_empty();
             if let Some(level) = rest.split(',').find_map(|part| parse_level(part.trim())) {
                 return Some(level);
@@ -343,17 +356,18 @@ fn required_level(clip: &str, pack: &DataPack) -> Option<u32> {
     None
 }
 
-fn uncut_rank(clip: &str, name: &str) -> Option<u32> {
+fn uncut_rank(clip: &str, name: &str, pack: &DataPack) -> Option<u32> {
     let positive_rank = |text: &str| text.trim().parse::<u32>().ok().filter(|&rank| rank > 0);
+    let headings = requirement_headings(pack);
     let mut in_requirements = false;
     let mut generic = None;
     for line in clip.lines().map(str::trim) {
         if line == "--------" {
             in_requirements = false;
-        } else if matches!(
-            line.split_once(':').map_or(line, |(label, _)| label),
-            "요구 사항" | "Requirements"
-        ) {
+        } else if headings
+            .clone()
+            .any(|label| after_heading(line, label).is_some())
+        {
             in_requirements = true;
         } else if !in_requirements {
             if let Some(rank) = ["젬 레벨", "Gem Level", "티어", "Tier"]

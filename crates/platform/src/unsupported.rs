@@ -65,11 +65,13 @@ pub mod capture {
 pub mod clipboard {
     pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
-    pub struct FineTimer;
+    pub struct FineTimer {
+        _private: (),
+    }
 
     impl FineTimer {
         pub fn begin() -> Self {
-            Self
+            Self { _private: () }
         }
     }
 

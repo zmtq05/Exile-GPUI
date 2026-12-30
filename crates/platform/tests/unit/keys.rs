@@ -80,6 +80,7 @@ fn key_name_param_packs_scan_code_and_extended_bit() {
     assert_eq!(key_name_param(0x11D), 0x011D_0000);
 }
 
+#[cfg(windows)]
 #[test]
 fn recorded_index_becomes_the_windows_key_name() {
     assert_eq!(input_key_name(0x3E), "F4");
@@ -95,4 +96,18 @@ fn unnamed_index_falls_back_to_hex_index() {
     assert_eq!(input_key_label("", 0x3A), "0x3A");
     assert_eq!(input_key_label("", 0x11D), "0x11D");
     assert_eq!(input_key_label("F4", 0x3E), "F4");
+}
+
+#[test]
+fn invalid_index_does_not_alias_a_valid_scan_code() {
+    assert_eq!(input_key_name(0x23e), "0x23E");
+    assert_eq!(input_key_name(u16::MAX), "0xFFFF");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn key_names_without_windows_use_the_hex_index() {
+    assert_eq!(input_key_name(0x3e), "0x3E");
+    assert!(!exile_platform::keys::numpad_down("0"));
+    assert_eq!(exile_platform::keys::last_input_age(), None);
 }

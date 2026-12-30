@@ -757,12 +757,8 @@ impl Coordinator {
         });
         let game_started = process::start_time(current.game.pid);
         let (tx, rx) = async_channel::bounded(1024);
-        let reader = match self.app_state.game {
-            GameKind::Poe1 => {
-                LogReader::spawn_for_game(log_path.clone(), game_started, current.game.pid, tx)
-            }
-            GameKind::Poe2 => LogReader::spawn(log_path.clone(), game_started, tx),
-        };
+        let reader =
+            LogReader::spawn_for_game(log_path.clone(), game_started, current.game.pid, tx);
         match reader {
             Ok(reader) => {
                 reader.set_paused(self.log_paused(cx));

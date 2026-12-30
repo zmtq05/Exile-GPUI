@@ -3,8 +3,7 @@
 //! 일시 정지는 읽는 위치를 계속 옮기되 완성된 줄과 긴 줄 알림을 버리고 막힌 전송을 깨운다.
 //! 채널은 호출자가 `async_channel::bounded(1024)`로 만든다.
 //! 멈춤 요청은 채널을 닫아 막힌 전송도 깨운다. 이미 큐에 든 메시지는 받을 수 있다.
-//! 핸들도 Sender를 소유하므로 스레드가 스스로 끝난 경우 마지막 핸들이 해제되거나
-//! `join`으로 소비될 때 채널이 닫힌다(호출자가 별도 Sender를 보관하지 않은 경우).
+//! 핸들을 버려도 멈춤을 요청한다. 종료를 기다릴 때는 request_stop 뒤에 join을 부른다.
 //! 시작 파일의 열기·읽기 실패는 재시도하고, NotFound일 때만 첫 파일을 처음부터 읽는다.
 
 use std::fs::{File, Metadata};
@@ -23,7 +22,7 @@ use exile_core::log::tail::{
     FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, scan_startup_with_lines,
 };
 use exile_core::log::{LogEvent, LogTime, is_stale_log, parse_line, parse_log_time};
-use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, SYSTEMTIME};
 
 use crate::file_id::{identity, open_shared};
 
@@ -53,7 +52,7 @@ pub struct LogReaderHandle {
     resume: Arc<Mutex<Option<io::Result<ResumePoint>>>>,
     pause_generation: Arc<AtomicU64>,
     tx: Sender<LogMessage>,
-    join: JoinHandle<()>,
+    join: Option<JoinHandle<()>>,
 }
 
 impl LogReader {
@@ -105,7 +104,7 @@ impl LogReader {
             resume,
             pause_generation,
             tx: handle_tx,
-            join,
+            join: Some(join),
         })
     }
 }
@@ -117,25 +116,45 @@ fn is_paused(generation: u64) -> bool {
 impl LogReaderHandle {
     /// 재개할 때 파일 끝을 확인하므로 재개 요청은 백그라운드에서 실행한다.
     pub fn set_paused(&self, on: bool) {
-        if is_paused(self.pause_generation.load(Ordering::Relaxed)) == on {
+        if self.tx.is_closed() || is_paused(self.pause_generation.load(Ordering::Relaxed)) == on {
             return;
         }
         let point = (!on).then(|| ResumePoint::capture(&self.path));
         let mut resume = self.resume.lock().unwrap();
-        if is_paused(self.pause_generation.load(Ordering::Relaxed)) != on {
+        if !self.tx.is_closed() && is_paused(self.pause_generation.load(Ordering::Relaxed)) != on {
             *resume = point;
             self.pause_generation.fetch_add(1, Ordering::Relaxed);
-            self.join.thread().unpark();
+            self.wake();
         }
     }
 
     pub fn request_stop(&self) {
         self.tx.close();
-        self.join.thread().unpark();
+        self.wake();
+        let point = self
+            .resume
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .take();
+        drop(point);
     }
 
-    pub fn join(self) -> thread::Result<()> {
-        self.join.join()
+    fn wake(&self) {
+        if let Some(worker) = &self.join {
+            worker.thread().unpark();
+        }
+    }
+
+    pub fn join(mut self) -> thread::Result<()> {
+        self.join.take().expect("reader owns its worker").join()
+    }
+}
+
+impl Drop for LogReaderHandle {
+    fn drop(&mut self) {
+        if self.join.is_some() {
+            self.request_stop();
+        }
     }
 }
 
@@ -353,10 +372,28 @@ fn report_and_dispatch(
 }
 
 fn local_start(started: SystemTime) -> Option<String> {
-    use windows::Win32::Foundation::SYSTEMTIME;
     use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
 
-    let (year, month, day, hour, minute, second) = exile_core::state::store::utc_civil(started);
+    local_start_with(started, |utc, local| {
+        // SAFETY: 두 구조체는 호출 동안 유효하고, None은 시스템 시간대를 지정한다.
+        unsafe { SystemTimeToTzSpecificLocalTime(None, utc, local) }
+    })
+}
+
+fn local_start_with(
+    started: SystemTime,
+    convert: impl FnOnce(&SYSTEMTIME, &mut SYSTEMTIME) -> windows::core::Result<()>,
+) -> Option<String> {
+    // utc_civil_secs가 9999년 말로 포화시키기 전에 로그의 네 자리 연도 범위를 확인한다.
+    let seconds = started
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    if seconds >= 253_402_300_800 {
+        return None;
+    }
+    let (year, month, day, hour, minute, second) =
+        exile_core::state::store::utc_civil_secs(seconds);
     let utc = SYSTEMTIME {
         wYear: year as u16,
         wMonth: month as u16,
@@ -367,12 +404,15 @@ fn local_start(started: SystemTime) -> Option<String> {
         ..Default::default()
     };
     let mut local = SYSTEMTIME::default();
-    // SAFETY: 두 구조체는 호출 동안 유효하고, None은 시스템 시간대를 지정한다.
-    unsafe { SystemTimeToTzSpecificLocalTime(None, &utc, &mut local) }.ok()?;
-    Some(format!(
+    convert(&utc, &mut local).ok()?;
+    if !(1601..=9999).contains(&local.wYear) {
+        return None;
+    }
+    let stamp = format!(
         "{:04}/{:02}/{:02} {:02}:{:02}:{:02}",
         local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond
-    ))
+    );
+    parse_log_time(&stamp).map(|_| stamp)
 }
 
 fn startup_event(bytes: &[u8], pid: u32) -> Option<LogEvent> {
@@ -658,6 +698,38 @@ fn run(
 mod tests {
     use super::*;
 
+    #[test]
+    fn invalid_or_partial_local_start_is_not_a_log_boundary() {
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert!(local_start(epoch - Duration::from_secs(1)).is_none());
+        assert!(local_start(epoch + Duration::from_secs(253_402_300_800)).is_none());
+        assert!(
+            local_start_with(epoch, |_, out| {
+                out.wYear = 2026;
+                Err(windows::Win32::Foundation::E_FAIL.into())
+            })
+            .is_none()
+        );
+        for year in [0, 10000, u16::MAX] {
+            assert!(
+                local_start_with(epoch, |utc, out| {
+                    *out = *utc;
+                    out.wYear = year;
+                    Ok(())
+                })
+                .is_none()
+            );
+        }
+        assert_eq!(
+            local_start_with(epoch, |utc, out| {
+                *out = *utc;
+                Ok(())
+            })
+            .as_deref(),
+            Some("1970/01/01 00:00:00")
+        );
+    }
+
     fn initial_messages(history: &str, pid: u32, started: Option<SystemTime>) -> Vec<LogMessage> {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         io::Write::write_all(&mut file, history.as_bytes()).unwrap();
@@ -867,12 +939,11 @@ mod tests {
             resume: Arc::default(),
             pause_generation,
             tx,
-            join,
+            join: Some(join),
         };
         read.recv().unwrap();
         handle.set_paused(true);
         handle.set_paused(false);
-        drop(handle.tx);
         assert!(matches!(
             rx.recv_blocking().unwrap(),
             LogMessage::Status(LogStatus::Unreadable { .. })
@@ -889,7 +960,7 @@ mod tests {
                 seed: Some(1),
             })
         );
-        handle.join.join().unwrap();
+        handle.join().unwrap();
         assert!(rx.is_empty());
     }
 }

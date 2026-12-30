@@ -83,6 +83,55 @@ fn poe1_guide_waits_for_an_area_after_each_login_and_log_attachment() {
 }
 
 #[test]
+fn poe2_guide_waits_again_after_login_and_respects_the_saved_toggle() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/app.json");
+    let (pack, guide) = poe2_app_fixtures();
+    let restore = || {
+        restore_startup_session(
+            dir.path(),
+            &path,
+            pack.clone(),
+            guide.clone(),
+            &Settings::default(),
+        )
+        .unwrap()
+    };
+    let (mut state, mut session) = restore();
+    session.attach_log();
+    assert!(!state.guide_visible(&session));
+    session.restore_guide_area(&"G1_town".into());
+    assert!(state.guide_visible(&session));
+    assert_eq!(session.area_generation(), 0);
+    session.apply_log(&LogEvent::LoginServerConnected, 1);
+    assert!(!state.guide_visible(&session));
+    sample_area(&mut session, "G3_10", 1);
+    assert!(!state.guide_visible(&session));
+    assert!(session.toggle_guide_peek());
+    assert!(state.guide_visible(&session));
+    session.apply_log(&LogEvent::LoginServerConnected, 2);
+    assert!(!state.guide_visible(&session));
+    assert!(!session.guide_peeking());
+    sample_area(&mut session, "G1_town", 2);
+    assert!(state.guide_visible(&session));
+    let (done, results) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    state
+        .toggle_window(
+            SavedWindow::Guide,
+            session.active_slot(),
+            &path,
+            Some(&queue),
+        )
+        .unwrap();
+    queue.shutdown();
+    results.recv_blocking().unwrap().result.unwrap();
+    let (saved, mut resumed) = restore();
+    resumed.restore_guide_area(&"G1_town".into());
+    assert!(!saved.guide_visible(&resumed));
+}
+
+#[test]
 fn poe1_guide_fade_starts_when_the_character_enters_an_area() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state/app.json");
