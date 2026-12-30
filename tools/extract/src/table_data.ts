@@ -53,7 +53,7 @@ function readString(dat: DatFile, start: number): string {
   const data = dat.readerVariable;
   if (start >= 8) {
     for (let end = start; end + 4 <= data.byteLength; end += 2) {
-      if (data.getUint32(end, true) === 0) return utf16.decode(dat.dataVariable.subarray(start, end));
+      if (data.getUint32(end, true) === 0) return end === start ? "" : utf16.decode(dat.dataVariable.subarray(start, end));
     }
   }
   throw new Error(`잘못된 문자열 위치 또는 종료 문자 누락: ${start}`);
@@ -152,9 +152,10 @@ export async function writeTable(
       } else if (Object.hasOwn(rows[0], "Id")) {
         for (const row of rows) keys.push(row.Id);
       }
-      // 각 묶음의 여는 '['와 닫는 '\n]'만 떼어 한 배열로 잇는다. 기존 들여쓰기와 바이트를 유지한다.
-      const body = JSON.stringify(rows, null, 2).slice(1, -2);
-      yield Buffer.from((count ? "," : "[") + body);
+      // UTF-8 변환 후 첫 묶음만 '['를 남기고 나머지는 ','로 바꾼다. 닫는 '\n]'는 마지막에 한 번만 쓴다.
+      const body = Buffer.from(JSON.stringify(rows, null, 2));
+      if (count) body[0] = ",".charCodeAt(0);
+      yield body.subarray(0, -2);
       count += rows.length;
     }
     yield Buffer.from(count ? "\n]" : "[]");

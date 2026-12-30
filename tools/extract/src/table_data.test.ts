@@ -57,6 +57,14 @@ test("empty DATs need a real variable section and a matching row layout when non
   assert.throws(() => readTable("poe1", { ...schema, name: "Mods" }, dat(1, u32(1))), /Mods.*Id.*StatsKey1/);
 });
 
+test("empty strings still require both UTF-16 terminators and leave the next BOM independent", () => {
+  const schema = table(column("Name", "string"));
+  const values = Buffer.from("\0\0\ufeff한글🎯\0\0", "utf16le");
+  const rows = readTable("poe1", schema, dat(3, u32(8, 0, 12, 0, 8, 0), values));
+  assert.deepEqual(rows.map(row => row.Name), ["", "한글🎯", ""]);
+  assert.throws(() => readTable("poe1", schema, dat(1, u32(8, 0), Buffer.alloc(2))), /Name\[0\]/);
+});
+
 test("out-of-bounds pointers, invalid UTF-16 and unterminated strings stop at the offending row", () => {
   const schema = table(column("Name", "string"));
   for (const bytes of [
