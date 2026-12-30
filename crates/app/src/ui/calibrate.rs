@@ -51,7 +51,6 @@ fn selection_hint(dragging: bool, selection: Option<PhysicalRect>) -> SelectionH
     }
 }
 
-/// 어디를 감쌀지 보여 주는 그림. 출처는 `THIRD_PARTY_NOTICES.md`의 Exile-UI 항목.
 fn reference_picture(id: &str) -> Option<Arc<gpui::Image>> {
     let bytes: &[u8] = match id {
         PASSIVE_TREE_ID => include_bytes!("../../assets/screen-checks/passive-tree.jpg"),
