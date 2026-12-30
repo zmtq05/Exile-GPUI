@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2793ff6aad85d701db6688dfb21cfdd6",
+  "request_id": "cf4596f39c11bf3d91c876a6e4eccd8b",
   "pr_number": 441,
-  "head_sha": "24d28aa839856695dc28f9d8593605ac12955098",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `24d28aa`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 회귀 테스트의 검증 조건을 확인했으며, 변이 테스트 결과 자체는 독립 재현하지 않았습니다.",
+  "head_sha": "14b195c126fab253a1f4ef7b974cbca4b5638f7c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `14b195c`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 이전 Windows CI 실패 원인에 해당하는 테스트가 수정됐으며, 최신 Windows 실행 결과는 아직 확인되지 않았습니다.",
   "comments": []
 }
