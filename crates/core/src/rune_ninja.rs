@@ -305,21 +305,32 @@ fn try_upscale_2x(image: &Image) -> Option<Image> {
         .bgra
         .try_reserve_exact(image.bgra.len().checked_mul(4)?)
         .ok()?;
+    // 각 채널의 최댓값은 반올림까지 16 * 255 + 8이라 16비트씩 띄우면 서로 섞이지 않는다.
+    fn channels([b, g, r, a]: [u8; 4]) -> u64 {
+        u64::from_le_bytes([b, 0, g, 0, r, 0, a, 0])
+    }
+    fn rounded(sum: u64) -> [u8; 4] {
+        let [b, _, g, _, r, _, a, _] = ((sum + 0x0008_0008_0008_0008) >> 4).to_le_bytes();
+        [b, g, r, a]
+    }
     let w = image.width as usize;
     let h = image.height as usize;
+    let pixels = image.bgra.as_chunks::<4>().0;
+    let row = |y: usize| &pixels[y * w..][..w];
     for y in 0..2 * h {
-        let ny = neighbor(y, h);
-        for x in 0..2 * w {
-            let nx = neighbor(x, w);
-            for c in 0..4 {
-                let pixel = |x: usize, y: usize| u16::from(image.bgra[(y * w + x) * 4 + c]);
-                let value = 9 * pixel(x / 2, y / 2)
-                    + 3 * pixel(nx, y / 2)
-                    + 3 * pixel(x / 2, ny)
-                    + pixel(nx, ny);
-                scaled.bgra.push(((value + 8) / 16) as u8);
-            }
+        // 세로로 섞은 값은 가로 이웃과 공유한다. 양 끝은 가장자리 픽셀을 반복한다.
+        let mut vertical = row(y / 2)
+            .iter()
+            .zip(row(neighbor(y, h)))
+            .map(|(&a, &b)| 3 * channels(a) + channels(b));
+        let mut left = vertical.next()?;
+        scaled.bgra.extend_from_slice(&rounded(4 * left));
+        for right in vertical {
+            scaled.bgra.extend_from_slice(&rounded(3 * left + right));
+            scaled.bgra.extend_from_slice(&rounded(left + 3 * right));
+            left = right;
         }
+        scaled.bgra.extend_from_slice(&rounded(4 * left));
     }
     Some(scaled)
 }

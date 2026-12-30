@@ -47,6 +47,28 @@ fn rotate_half_turn(frame: &Image) -> Image {
     Image::new(frame.width, frame.height, pixels).unwrap()
 }
 
+fn assert_bilinear(source: &Image, doubled: &Image) {
+    // Map output pixel centers back to the source and round only the final channel.
+    let axis = |i: u32, size: u32| {
+        let pos = (i as f32 * 0.5 - 0.25).clamp(0., (size - 1) as f32);
+        let lo = pos as u32;
+        (lo, (lo + 1).min(size - 1), pos.fract())
+    };
+    for y in 0..doubled.height {
+        let (top, bottom, dy) = axis(y, source.height);
+        for x in 0..doubled.width {
+            let (left, right, dx) = axis(x, source.width);
+            for c in 0..4 {
+                let at = |x, y| f32::from(source.bgra[((y * source.width + x) * 4 + c) as usize]);
+                let row = |y| at(left, y) * (1. - dx) + at(right, y) * dx;
+                let value = row(top) * (1. - dy) + row(bottom) * dy;
+                let actual = doubled.bgra[((y * doubled.width + x) * 4 + c) as usize];
+                assert_eq!(actual, value.round() as u8, "({x}, {y}) channel {c}");
+            }
+        }
+    }
+}
+
 #[test]
 fn ocr_interpolation_preserves_corners_and_is_symmetric_in_all_channels() {
     check(0x8e02, |rng| {
@@ -57,6 +79,7 @@ fn ocr_interpolation_preserves_corners_and_is_symmetric_in_all_channels() {
         let doubled = upscale_2x(&image);
         assert_eq!((doubled.width, doubled.height), (2 * w, 2 * h));
         assert_eq!(doubled.bgra.len(), image.bgra.len() * 4);
+        assert_bilinear(&image, &doubled);
         assert_eq!(
             upscale_2x(&rotate_half_turn(&image)),
             rotate_half_turn(&doubled)
