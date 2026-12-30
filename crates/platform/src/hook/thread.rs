@@ -275,9 +275,16 @@ impl HookHandle {
         self.post(WM_SYNC_MENUS, WPARAM(0));
     }
 
-    /// `None`은 대기, `Some(false)`는 해당 창의 설치 실패다.
+    /// `None`은 대기, `Some(false)`는 설치 실패 또는 훅 종료다.
     pub fn item_menu_mouse_prepared(&self, id: u64) -> Option<bool> {
-        self.controls.item_menu.prepared(id)
+        self.menu_mouse_prepared(&self.controls.item_menu, id)
+    }
+
+    fn menu_mouse_prepared(&self, menu: &MenuWatch, id: u64) -> Option<bool> {
+        let Some(_running) = self.stop.while_running() else {
+            return Some(false);
+        };
+        menu.prepared(id)
     }
 
     /// 설치 확인과 숨겨진 창의 배치를 끝낸 뒤, 표시 직전에 관찰을 켠다.
@@ -308,7 +315,7 @@ impl HookHandle {
     }
 
     pub fn escape_menu_mouse_prepared(&self, id: u64) -> Option<bool> {
-        self.controls.escape_menu.prepared(id)
+        self.menu_mouse_prepared(&self.controls.escape_menu, id)
     }
 
     pub fn activate_escape_menu(&self, id: u64, rect: PhysicalRect) {
@@ -614,10 +621,16 @@ fn run(stop: &StopSignal) {
         loop {
             // SAFETY: `msg`는 쓸 수 있는 자리다. 훅 콜백은 대기/이 호출 안에서 실행된다.
             let have_message = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool();
-            if !stop.stopping.load(Ordering::Acquire) {
-                retry_key_releases(&mut releases, Instant::now(), replay_key_up_once);
-                replay_key_taps(&mut releases);
+            if (have_message && msg.message == WM_QUIT) || stop.stopping.load(Ordering::Acquire) {
+                break 'pump;
             }
+            retry_key_releases(&mut releases, Instant::now(), replay_key_up_once);
+            replay_key_taps(
+                &mut releases,
+                &stop.stopping,
+                queued_key_tap,
+                replay_key_tap_once,
+            );
             if !have_message {
                 break;
             }
@@ -649,7 +662,6 @@ fn run(stop: &StopSignal) {
                     publish_mouse_state(s);
                     s.retry_install = false;
                 }),
-                WM_QUIT => break 'pump,
                 _ => {
                     // SAFETY: `PeekMessageW`가 채운 메시지다.
                     unsafe { DispatchMessageW(&msg) };
@@ -657,12 +669,19 @@ fn run(stop: &StopSignal) {
             }
         }
     }
+    finish_key_releases(&mut releases, replay_key_up_once);
+}
+
+fn finish_key_releases(
+    releases: &mut Vec<PendingKeyRelease>,
+    send_up: impl FnMut(u16) -> Result<(), SendFailure>,
+) {
     let now = Instant::now();
-    for release in &mut releases {
+    for release in releases.iter_mut() {
         release.due = now;
         release.attempts_left = 1;
     }
-    retry_key_releases(&mut releases, now, replay_key_up_once);
+    retry_key_releases(releases, now, send_up);
 }
 
 struct HookCleanup<'a>(&'a StopSignal);
@@ -797,24 +816,36 @@ pub(super) fn next_key_tap(
     None
 }
 
-fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
-    while releases.len() < KEY_TAP_CAPACITY {
-        let mut index = None;
-        with_state(|s| {
-            if s.pending_key_taps.is_empty() {
-                return;
-            }
-            if !s.game_foreground || (s.foreground_pid)() != Some(s.target_pid) {
-                s.pending_key_taps.clear();
-                return;
-            }
-            let physical = modifier_bits_from_sides(physical_modifier_sides().reported);
-            index = next_key_tap(s, physical, async_key_down, |scan| {
-                releases.iter().any(|release| release.index == scan)
-            });
+fn queued_key_tap(releases: &[PendingKeyRelease]) -> Option<u16> {
+    let mut index = None;
+    with_state(|s| {
+        if s.pending_key_taps.is_empty() {
+            return;
+        }
+        if !s.game_foreground || (s.foreground_pid)() != Some(s.target_pid) {
+            s.pending_key_taps.clear();
+            return;
+        }
+        let physical = modifier_bits_from_sides(physical_modifier_sides().reported);
+        index = next_key_tap(s, physical, async_key_down, |scan| {
+            releases.iter().any(|release| release.index == scan)
         });
-        let Some(index) = index else { break };
-        match replay_key_tap_once(index) {
+    });
+    index
+}
+
+fn replay_key_taps(
+    releases: &mut Vec<PendingKeyRelease>,
+    stopping: &AtomicBool,
+    mut next: impl FnMut(&[PendingKeyRelease]) -> Option<u16>,
+    mut send: impl FnMut(u16) -> TapOutcome,
+) {
+    while releases.len() < KEY_TAP_CAPACITY && !stopping.load(Ordering::Acquire) {
+        let Some(index) = next(releases) else { break };
+        if stopping.load(Ordering::Acquire) {
+            break;
+        }
+        match send(index) {
             TapOutcome::Complete => {}
             TapOutcome::NotSent { blocked } => {
                 log::warn!("키 {index:#05x} 재생 입력을 보내지 못했습니다 (blocked={blocked})");
@@ -919,6 +950,15 @@ mod tests {
         .unwrap()
     }
 
+    fn wait_for_hook_exit(handle: &HookHandle, inbox: &HookInbox) {
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while !handle.thread.as_ref().unwrap().is_finished() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(inbox.events.is_closed() && inbox.records.is_closed());
+    }
+
     #[test]
     #[ignore = "대화형 데스크톱 필요"]
     fn unexpected_quit_revokes_pending_mode_changes_without_masking_the_exit() {
@@ -927,12 +967,7 @@ mod tests {
         let active = handle.mode_guard(ticket);
         assert!(active());
         handle.post(WM_QUIT, WPARAM(0));
-        let deadline = Instant::now() + std::time::Duration::from_secs(2);
-        while !handle.thread.as_ref().unwrap().is_finished() {
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
-        assert!(inbox.events.is_closed() && inbox.records.is_closed());
+        wait_for_hook_exit(&handle, &inbox);
         assert!(!handle.stop_requested());
         assert!(!active());
         assert!(handle.enter_wheel(ticket).is_none());
@@ -940,6 +975,34 @@ mod tests {
         handle.set_mode(Mode::Tree);
         assert_eq!(handle.mode(), Mode::Default);
         handle.join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "대화형 데스크톱 필요"]
+    fn stopped_hook_cannot_leave_a_hidden_menu_waiting_for_a_mouse_hook() {
+        for unexpected in [false, true] {
+            let (handle, inbox) = start_hook();
+            assert_eq!(handle.item_menu_mouse_prepared(1), None);
+            assert_eq!(handle.escape_menu_mouse_prepared(2), None);
+            handle.prepare_item_menu(1);
+            handle.prepare_escape_menu(2);
+            if unexpected {
+                handle.post(WM_QUIT, WPARAM(0));
+            } else {
+                handle.request_stop();
+                assert_eq!(handle.item_menu_mouse_prepared(1), Some(false));
+                assert_eq!(handle.escape_menu_mouse_prepared(2), Some(false));
+            }
+            wait_for_hook_exit(&handle, &inbox);
+            assert_eq!(handle.stop_requested(), !unexpected);
+            handle.prepare_item_menu(3);
+            handle.prepare_escape_menu(4);
+            for id in [1, 3] {
+                assert_eq!(handle.item_menu_mouse_prepared(id), Some(false));
+                assert_eq!(handle.escape_menu_mouse_prepared(id + 1), Some(false));
+            }
+            handle.join().unwrap();
+        }
     }
 
     #[test]
@@ -1038,6 +1101,66 @@ mod tests {
             watchdog_period(HWINEVENTHOOK(std::ptr::dangling_mut())),
             1000
         );
+    }
+
+    #[test]
+    fn stopping_during_replay_allows_only_releases_of_already_sent_keys() {
+        for stop_in_selection in [false, true] {
+            let stopping = AtomicBool::new(false);
+            let mut queued = [0x14b, 0x14d, 0x14b].into_iter();
+            let mut presses = Vec::new();
+            let mut releases = Vec::new();
+            replay_key_taps(
+                &mut releases,
+                &stopping,
+                |_| {
+                    if stop_in_selection {
+                        stopping.store(true, Ordering::Release);
+                    }
+                    queued.next()
+                },
+                |scan| {
+                    presses.push(scan);
+                    stopping.store(true, Ordering::Release);
+                    TapOutcome::ReleaseUnconfirmed { blocked: false }
+                },
+            );
+            let expected = if stop_in_selection {
+                &[][..]
+            } else {
+                &[0x14b][..]
+            };
+            assert_eq!(presses, expected);
+            assert_eq!(queued.len(), 2, "종료 뒤 다음 키까지 꺼냈다");
+            let mut retries = Vec::new();
+            finish_key_releases(&mut releases, |scan| {
+                retries.push(scan);
+                Ok(())
+            });
+            assert_eq!(retries, expected);
+            assert!(releases.is_empty());
+        }
+    }
+
+    #[test]
+    fn shutdown_attempts_each_pending_release_once_even_when_the_first_is_blocked() {
+        let later = Instant::now() + std::time::Duration::from_secs(60);
+        let mut releases = vec![
+            PendingKeyRelease::new(0x14b, false, later),
+            PendingKeyRelease::new(0x14d, true, later),
+        ];
+        let mut attempts = Vec::new();
+        finish_key_releases(&mut releases, |scan| {
+            attempts.push(scan);
+            if scan == 0x14b {
+                Err(SendFailure::blocked_for_test())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(attempts, [0x14b, 0x14d]);
+        assert!(releases.is_empty());
+        finish_key_releases(&mut releases, |_| panic!("double release"));
     }
 
     #[test]
