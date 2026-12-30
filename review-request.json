@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2b18f56e9830a63d733c581150b3e154",
-  "pr_number": 438,
-  "head_sha": "dbdf30566650eaf99e741d900679f0c44eb8d159",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `dbdf305`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "a057db084db4bcfc842a06b16c682c59",
+  "pr_number": 439,
+  "head_sha": "7ffacb0a9361f079d7456594e68c433d1f897b87",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7ffacb0`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 벤치마크 결과는 독립 재현하지 않았습니다.",
+  "comments": [
+    {
+      "path": "tools/essences/test_repoe_tables.py",
+      "line": 17,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  신규 Python 회귀 테스트가 필수 CI에서 실행되지 않습니다**\n\n기존 출력 보존과 임시 파일 정리를 확인하는 이 테스트를 비롯해 에센스·지도 모드·추출 벤치마크의 신규 Python 테스트 네 모듈이 CI 및 로컬 PR 검증 대상에 포함되지 않습니다. 이후 해당 테스트에서 회귀가 발생해도 필수 CI가 통과할 수 있습니다."
+    }
+  ]
 }
