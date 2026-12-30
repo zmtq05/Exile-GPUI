@@ -69,7 +69,7 @@ try {
         Invoke-Check { cargo fmt --all --check }
         Invoke-Check { cargo clippy --workspace --all-targets -- -D warnings }
         Invoke-Check { cargo test --workspace --no-fail-fast }
-        Invoke-Check { python tools/datapack/check_core.py --ignored }
+        Invoke-Check { python tools/datapack/check_core.py --pack-only }
     }
 } finally {
     Pop-Location

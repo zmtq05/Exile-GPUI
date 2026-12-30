@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -34,14 +35,31 @@ class ApprovedPackTest(unittest.TestCase):
     def test_local_pack_skips_download_and_propagates_cargo_failure(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, EXILE_APPROVED_PACK_DIR=tmp):
             (Path(tmp) / "meta.json").touch()
-            for args, flag in [([], "--include-ignored"), (["--ignored"], "--ignored")]:
+            for args in ([], ["--pack-only"], ["--ignored"]):
                 with (
-                    self.subTest(flag=flag),
+                    self.subTest(args=args),
                     patch("check_core.download_pack") as download,
-                    patch("subprocess.call", return_value=101) as cargo,
+                    patch("subprocess.run", return_value=subprocess.CompletedProcess([], 101, "")) as cargo,
                 ):
                     self.assertEqual(check_core.main(args), 101)
                     download.assert_not_called()
-                    self.assertEqual(cargo.call_args.args[0][-2:], ["--", flag])
+                    selection = ["--test", "core", "--", "--exact", check_core.PACK_TEST] if args else []
+                    command = ["cargo", "test", "--locked", "-p", "exile-core", *selection]
+                    self.assertEqual(cargo.call_args.args[0], command)
                     env = cargo.call_args.kwargs["env"]
                     self.assertEqual(env["EXILE_APPROVED_PACK_DIR"], str(Path(tmp).resolve()))
+
+    def test_pack_only_requires_one_passing_test(self):
+        with (
+            TemporaryDirectory() as tmp,
+            patch.dict(os.environ, EXILE_APPROVED_PACK_DIR=tmp),
+            patch("subprocess.run") as cargo,
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            (Path(tmp) / "meta.json").touch()
+            for count in [0, 11]:
+                cargo.return_value = subprocess.CompletedProcess([], 0, f"test result: ok. {count} passed; 0 failed")
+                with self.subTest(count=count), self.assertRaisesRegex(SystemExit, "did not run"):
+                    check_core.main(["--pack-only"])
+            cargo.return_value = subprocess.CompletedProcess([], 0, "test result: ok. 1 passed; 0 failed")
+            self.assertEqual(check_core.main(["--pack-only"]), 0)
