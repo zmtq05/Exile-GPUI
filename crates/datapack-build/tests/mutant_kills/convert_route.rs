@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use datapack_build::convert_route::{LineKind, RouteJson, RouteLine, convert_act};
 use datapack_build::exceptions::Exceptions;
@@ -7,7 +9,7 @@ use exile_core::datapack::DataPack;
 use exile_core::guide::{Step, parse_file};
 use serde_json::{Value, json};
 
-use super::{config, mini_pack, staging, write_tables};
+use super::{PATCH, config, mini_pack, staging, write_tables};
 
 fn convert(
     parts: Vec<Value>,
@@ -39,14 +41,18 @@ fn convert(
 
 #[test]
 fn three_destinations_keep_their_numbered_placeholders_and_targets() {
-    let parts = vec![
+    let repo = routes_with_parts(&[
         json!({"type": "area", "areaId": "1_1_town"}),
         json!(" / "),
         json!({"type": "area", "areaId": "1_1_2"}),
         json!(" / "),
         json!({"type": "area", "areaId": "1_1_3"}),
-    ];
-    let (step, _) = convert(parts, &mini_pack(), &Exceptions::default()).unwrap();
+    ]);
+    publish_with_timeout(repo.path());
+
+    let path = repo.path().join("tools/datapack/converted/act-1.toml");
+    let guide = parse_file(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    let step = &guide.sections[0].pages[0].steps[0];
     assert_eq!(step.text, "{area} / {area2} / {area3}");
     assert_eq!(step.refs["area"], "area:1_1_town");
     assert_eq!(step.refs["area2"], "area:1_1_2");
@@ -132,6 +138,10 @@ fn a_known_offer_from_another_quest_cannot_be_attached_to_the_step() {
 }
 
 fn routes() -> tempfile::TempDir {
+    routes_with_parts(&[json!({"type": "kill", "value": "Unlisted Boss"})])
+}
+
+fn routes_with_parts(parts: &[Value]) -> tempfile::TempDir {
     let repo = tempfile::tempdir().unwrap();
     let stage = staging(repo.path());
     write_tables(&stage, &mini_pack());
@@ -144,7 +154,7 @@ fn routes() -> tempfile::TempDir {
             "act": act, "commit": "",
             "lines": [{
                 "kind": "step", "line": 1, "area_after": "1_1_1",
-                "parts": [{"type": "kill", "value": "Unlisted Boss"}]
+                "parts": parts
             }]
         });
         fs::write(routes.join(format!("act-{act}.json")), route.to_string()).unwrap();
@@ -154,6 +164,39 @@ fn routes() -> tempfile::TempDir {
 
 fn publish(root: &Path) -> anyhow::Result<()> {
     datapack_build::convert_route::run(&root.join("build"), root, &config(), &Exceptions::default())
+}
+
+// 참조 번호가 멈춰도 변환기만 종료하고 나머지 테스트를 계속한다.
+fn publish_with_timeout(root: &Path) {
+    let dir = root.join("tools/datapack");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("build.toml"),
+        "tree_leagues = 0\nclient_strings = []\n",
+    )
+    .unwrap();
+    fs::write(dir.join("exceptions.toml"), "").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .current_dir(root)
+        .args(["--patch", PATCH, "convert-route"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let timeout = Duration::from_secs(10);
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "convert-route exited with {status}");
+            return;
+        }
+        if start.elapsed() >= timeout {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("convert-route did not finish within {timeout:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
