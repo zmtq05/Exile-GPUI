@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "60c9aca1473b9a0d62464a1cd30494be",
+  "request_id": "567145d5d2aa242b701954c5dc427a6d",
   "pr_number": 442,
-  "head_sha": "a94c2d7ef1d422556ee815a62fb6c2b26c544268",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a94c2d7`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 오버레이 교체 전후의 입력 대상 식별과 기존 입력 처리 동작의 보존을 확인했습니다.",
+  "head_sha": "5e2ee0cea9758b59dff8517a3c8cff4ed63c6b05",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5e2ee0c`\n\n검증 기록만 변경됐으며 기존 코드와 테스트의 보존을 확인했습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
