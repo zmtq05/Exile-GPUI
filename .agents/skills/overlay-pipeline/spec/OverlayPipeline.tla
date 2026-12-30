@@ -19,7 +19,9 @@ Init ==
             latest |-> 0, scheduled |-> FALSE, batch |-> 0,
             generation |-> 1, moved |-> 0, retryShow |-> FALSE,
             tooltip |-> ShownKey, failed |-> <<>>, asked |-> <<>>,
-            called |-> FALSE, succeeded |-> FALSE, early |-> FALSE]
+            called |-> FALSE, succeeded |-> FALSE, early |-> FALSE,
+            toast |-> [id |-> 1, active |-> TRUE, window |-> 0, visible |-> FALSE,
+                       peer |-> FALSE, failures |-> 0, arms |-> 0, first |-> FALSE]]
 
 \* All product paths create hidden. An adopt error closes the transient or
 \* aborts fixed-panel startup before a coordinator can show it.
@@ -195,7 +197,95 @@ Done ==
        \/ /\ profile = "Deferred" /\ s.phase \in {"closed", "reused"} /\ ~s.scheduled
     /\ UNCHANGED vars
 
+\* One queue key with two possible NoticeIds. The peer is an earlier
+\* placement in this batch. Count 5 denotes every count at or above the cap.
+ToastProfile == profile \in {"ToastTimed", "ToastPrompt"}
+Timed == profile = "ToastTimed"
+toast == s.toast
+ToastBusy == ToastProfile /\ s.phase # "ready"
+ToastPublish ==
+    /\ s.phase = "ready" /\ toast.id = 1
+    /\ s' = [s EXCEPT !.toast.id = 2, !.toast.active = TRUE,
+             !.toast.failures = 0, !.toast.arms = 0]
+ToastRemove ==
+    /\ s.phase = "ready" /\ toast.active
+    /\ s' = [s EXCEPT !.toast.active = FALSE]
+ToastChoose ==
+    /\ s.phase = "ready"
+    /\ \E id \in 1..toast.id, listed \in BOOLEAN:
+        LET shown == toast.window = id /\ toast.visible
+            take == shown /\ toast.active /\ id = toast.id /\ listed
+        IN s' = [s EXCEPT !.phase = "toastClicked", !.asked = <<id, listed>>,
+                 !.toast.active = @ /\ ~take]
+
+\* Split sync at the Instant::now sample. No dispatch between the
+\* sample and expiry, including when the deadline is exactly now.
+ToastSample ==
+    /\ s.phase = "ready"
+    /\ \E time \in IF toast.active /\ toast.arms = 1 THEN {"before", "at", "after"} ELSE {"none"},
+          resize, eligible \in BOOLEAN:
+        s' = [s EXCEPT !.phase = "toastSync", !.asked = <<time, resize, eligible>>]
+
+ToastSync ==
+    /\ s.phase = "toastSync"
+    /\ LET keep == toast.active /\ s.asked[1] \in {"none", "before"}
+           close == ~keep \/ s.asked[2] \/ toast.window # toast.id
+       IN s' = [s EXCEPT !.phase = IF keep /\ s.asked[3] THEN "toastOpen" ELSE "toastHide",
+                !.toast.active = keep, !.toast.window = IF close THEN 0 ELSE @,
+                !.toast.visible = @ /\ ~close, !.toast.peer = @ /\ ~s.asked[2]]
+ToastOpen ==
+    /\ s.phase = "toastOpen"
+    /\ \E ok \in IF toast.window = 0 THEN BOOLEAN ELSE {TRUE}:
+        s' = [s EXCEPT !.phase = IF ok THEN "toastLayout" ELSE "toastFailed",
+                 !.toast.window = IF ok THEN toast.id ELSE 0, !.asked = <<>>]
+ToastLayout ==
+    /\ s.phase = "toastLayout"
+    /\ \E place \in {"lost", "omitted", "place"}:
+        s' = [s EXCEPT !.phase = CASE place = "lost" -> "toastHide"
+                                    [] place = "omitted" -> "toastReturn"
+                                    [] OTHER -> "toastPlace",
+                 !.toast.peer = place # "lost", !.toast.visible = @ /\ place # "omitted"]
+\* A visible window remains Shown even when remeasurement fails. A hidden
+\* one needs a measured match, foreground and a successful native call.
+ToastPlace ==
+    /\ s.phase = "toastPlace"
+    /\ \E visible \in IF toast.visible THEN {TRUE} ELSE BOOLEAN:
+        s' = [s EXCEPT !.phase = "toastPost", !.toast.visible = visible,
+                 !.toast.first = visible /\ ~toast.visible]
+ToastPost ==
+    /\ s.phase = "toastPost"
+    /\ \E live \in BOOLEAN, raiseFailed \in IF toast.visible /\ ~toast.first THEN BOOLEAN ELSE {FALSE}:
+        s' = [s EXCEPT !.phase = CASE ~live -> "toastHide"
+                                    [] toast.first -> "toastShown"
+                                    [] ~toast.visible /\ toast.arms = 0 -> "toastFailed"
+                                    [] OTHER -> "toastReturn",
+                 !.toast.visible = @ /\ ~(live /\ ~toast.first /\ raiseFailed),
+                 !.toast.first = FALSE, !.live = live, !.asked = <<raiseFailed>>]
+ToastHide ==
+    /\ s.phase = "toastHide"
+    /\ s' = [s EXCEPT !.phase = "toastReturn", !.toast.visible = FALSE,
+             !.toast.peer = FALSE, !.asked = <<>>]
+ToastShown ==
+    /\ s.phase = "toastShown"
+    /\ s' = [s EXCEPT !.phase = "toastReturn",
+             !.toast.arms = IF Timed /\ toast.arms = 0 THEN @ + 1 ELSE @]
+ToastFailed ==
+    /\ s.phase = "toastFailed"
+    /\ LET count == IF toast.failures < 5 THEN toast.failures + 1 ELSE 5
+           drop == Timed /\ count = 5
+       IN s' = [s EXCEPT !.phase = "toastReturn", !.toast.active = ~drop,
+                !.toast.window = IF drop THEN 0 ELSE @, !.toast.failures = count]
+ToastReturn ==
+    /\ s.phase \in {"toastReturn", "toastClicked"}
+    /\ s' = [s EXCEPT !.phase = "ready", !.live = TRUE, !.asked = <<>>]
+ToastStep ==
+    /\ ToastProfile /\ UNCHANGED profile
+    /\ (ToastPublish \/ ToastRemove \/ ToastChoose \/ ToastSample \/ ToastSync \/ ToastOpen
+        \/ ToastLayout \/ ToastPlace \/ ToastPost \/ ToastHide \/ ToastShown
+        \/ ToastFailed \/ ToastReturn)
+
 Next ==
+    \/ ToastStep
     \/ CreateHidden \/ Adopt \/ LoseForeground \/ QueuePlacement
     \/ FlushFirst \/ FlushRetry \/ SkipShow \/ Show \/ ReconcileTray
     \/ NextTick \/ FixedMove \/ Reposition \/ RepeatRequest
@@ -260,4 +350,66 @@ PlacementProgress ==
     WF_vars(Next) =>
         /\ (s.phase = "firstMiss" ~> s.phase = "measured")
         /\ ((s.scheduled \/ s.phase = "taken") ~> s.phase = "applied")
+ToastState ==
+    ToastProfile =>
+        /\ toast.failures \in 0..5 /\ toast.window \in 0..toast.id
+        /\ toast.arms \in IF Timed THEN 0..1 ELSE {0}
+        /\ (toast.first => s.phase = "toastPost" /\ toast.visible)
+        /\ (toast.visible => toast.window # 0)
+        /\ (toast.active /\ Timed => toast.failures < 5)
+        /\ (s.phase = "toastOpen" => toast.active /\ toast.window \in {0, toast.id})
+        /\ (s.phase = "toastFailed" => ~toast.visible /\ (toast.window = 0 \/ toast.arms = 0))
+        /\ (s.phase \in {"toastLayout", "toastPlace", "toastPost", "toastShown"} =>
+            toast.active /\ toast.window = toast.id)
+        /\ (s.phase = "toastShown" => toast.visible)
+        /\ (s.phase = "ready" /\ toast.active =>
+            \A time \in IF toast.arms = 1 THEN {"before", "at", "after"} ELSE {"none"}:
+                ENABLED (Next /\ s'.phase = "toastSync" /\ s'.asked = <<time, FALSE, TRUE>>))
+        /\ (s.phase = "toastSync" =>
+            ENABLED (Next /\ s'.phase =
+                IF toast.active /\ s.asked[1] \notin {"at", "after"} /\ s.asked[3]
+                THEN "toastOpen" ELSE "toastHide"))
+        /\ (s.phase = "toastReturn" /\ toast.visible /\ Timed => toast.arms = 1)
+        /\ (s.phase = "toastReturn" /\ ~toast.active => toast.window = 0)
+        /\ (s.phase = "toastPost" =>
+            /\ ENABLED (Next /\ ~s'.live)
+            /\ ENABLED (Next /\ s'.live))
+ToastQueuePolicy ==
+    [][ToastProfile =>
+        /\ (toast.id # toast'.id =>
+            toast'.active /\ toast'.failures = 0 /\ toast'.arms = 0)
+        /\ (s'.phase = "toastClicked" =>
+            LET valid == toast.visible /\ toast.window = toast.id
+                         /\ s'.asked = <<toast.id, TRUE>>
+            IN toast'.active = (toast.active /\ ~valid))
+        /\ (s'.phase = "toastSync" => UNCHANGED s.toast)
+        /\ (s.phase = "toastSync" =>
+            /\ toast'.active = (toast.active /\ s.asked[1] \notin {"at", "after"})
+            /\ ((~toast'.active \/ s.asked[2] \/ toast.window # toast.id) => toast'.window = 0))
+        /\ (s.phase = "toastFailed" =>
+            /\ toast'.active = (~Timed \/ toast.failures < 4)
+            /\ toast'.failures = (IF toast.failures = 5 THEN 5 ELSE toast.failures + 1))]_vars
+ToastPresentationPolicy ==
+    [][ToastProfile =>
+        /\ (s.phase = "toastHide" => ~toast'.visible /\ ~toast'.peer)
+        /\ (s.phase = "toastPost" =>
+            /\ (s'.phase = "toastHide" <=> ~s'.live)
+            /\ (s'.live /\ toast.visible => toast'.visible = ~s'.asked[1]))
+        /\ (s.phase = "toastPost" /\ s'.phase # "toastHide" =>
+             /\ (s'.phase = "toastShown" <=> toast.first)
+             /\ (s'.phase = "toastFailed" <=> ~toast.visible /\ toast.arms = 0))
+        /\ (toast.id = toast'.id =>
+            /\ (s.phase # "toastShown" => toast'.arms = toast.arms)
+            /\ (s.phase # "toastFailed" => toast'.failures = toast.failures))]_vars
+ToastReturns ==
+    WF_vars(ToastBusy /\ Next) => (ToastBusy ~> s.phase = "ready")
+ToastExpires ==
+    WF_vars(ToastBusy /\ Next) =>
+        ((ToastProfile /\ s.phase = "toastSync" /\ s.asked[1] \in {"at", "after"})
+            ~> (s.phase = "ready" /\ ~toast.active /\ toast.window = 0))
+\* No assumption that focus returns or wall time advances. Repeated
+\* chargeable attempts must settle even if native operations always fail.
+ToastResolves ==
+    (WF_vars(ToastBusy /\ Next) /\ []<>(s.phase \in {"toastFailed", "toastShown"})) =>
+        ((Timed /\ toast.active /\ toast.arms = 0) ~> (~toast.active \/ toast.arms = 1))
 =============================================================================
