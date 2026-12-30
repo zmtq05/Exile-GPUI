@@ -43,6 +43,48 @@ class ReplayTests(unittest.TestCase):
                     self.assertEqual({entry["fetched_at"] for entry in group.values()}, {stamp})
         self.assertEqual({path: path.read_bytes() for path in self.previous.iterdir()}, self.prior)
 
+    def test_replays_only_the_first_four_leagues_and_handles_old_index_times(self):
+        index = json.dumps({"economyLeagues": [
+            {"name": str(i), "displayName": f"리그 {i}"} for i in range(5)
+        ]})
+        for path, raw in self.prior.items():
+            old = json.loads(raw)
+            old.pop("index_fetched_at")
+            entries = old["leagues"]["A & B"]
+            old["index_state"] = index
+            entries["Retired"] = next(iter(entries.values()))
+            old["leagues"] = {str(i): entries for i in range(5)}
+            mirror.write_mirror(path, old)
+        for mode in ("refresh", "offline"):
+            with self.subTest(mode=mode), redirect_stdout(StringIO()):
+                replies, expected, now, feeds = replay.workload(self.previous, mode)
+                total = sum(map(len, mirror.FETCH_TYPES.values()))
+                self.assertEqual(len(replies), 2 + 4 * total)
+                self.assertEqual(len(feeds), 4 * (total - 2))
+                _, files = replay.trial(mirror, self.previous, mode == "offline", replies, expected, now)
+                for game, raw in files.items():
+                    data = json.loads(raw)
+                    self.assertEqual(list(data["leagues"]), ["0", "1", "2", "3"])
+                    self.assertEqual(data["index_fetched_at"], 42 if mode == "offline" else 43)
+                    for group in data["leagues"].values():
+                        self.assertEqual(set(group), set(mirror.FETCH_TYPES[game]) - {"Currency"})
+
+    def test_rejects_invalid_metadata_and_a_game_without_replayable_feeds(self):
+        path = self.previous / "poe1.json"
+        for override in (
+            {"game": "poe2"}, {"format_version": True}, {"generated_at": -1},
+            {"index_fetched_at": 1.5}, {"generated_at": 2**64 - 1},
+        ):
+            with self.subTest(override=override):
+                mirror.write_mirror(path, json.loads(self.prior[path]) | override)
+                with self.assertRaisesRegex(ValueError, "metadata|timestamp"):
+                    replay.workload(self.previous, "refresh")
+        old = json.loads(self.prior[path])
+        old["leagues"]["retired"] = old["leagues"].pop("A & B")
+        mirror.write_mirror(path, old)
+        with self.assertRaisesRegex(ValueError, "poe1: empty snapshot"):
+            replay.workload(self.previous, "validate")
+
     def test_incomplete_work_and_stale_timestamps_fail_the_benchmark(self):
         with redirect_stdout(StringIO()):
             replies, expected, now, _ = replay.workload(self.previous, "refresh")

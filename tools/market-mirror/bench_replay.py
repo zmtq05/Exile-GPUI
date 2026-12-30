@@ -27,39 +27,58 @@ REPEATS = 5
 
 
 def workload(previous, mode):
-    expected = {}
+    snapshots = {}
     for game in build_mirror.FETCH_TYPES:
         with (previous / f"{game}.json").open("rb") as f:
-            expected[game] = json.loads(
+            snapshot = json.loads(
                 build_mirror.read_limited(f, game), object_pairs_hook=build_mirror.unique_fields,
                 parse_constant=build_mirror.invalid_number,
             )
-    now = max(mirror["generated_at"] for mirror in expected.values()) + 1
+        if (
+            not isinstance(snapshot, dict) or snapshot.get("game") != game
+            or type(snapshot.get("format_version")) is not int or snapshot["format_version"] != 1
+            or not build_mirror.valid_timestamp(snapshot.get("generated_at"))
+            or not build_mirror.valid_timestamp(snapshot.get("index_fetched_at", snapshot["generated_at"]))
+        ):
+            raise ValueError(f"{game}: invalid snapshot metadata")
+        build_mirror.check_groups(game, snapshot.get("leagues"))
+        snapshots[game] = snapshot
+    now = max(mirror["generated_at"] for mirror in snapshots.values()) + 1
+    if not build_mirror.valid_timestamp(now):
+        raise ValueError("replay timestamp out of range")
+    expected = {}
     replies = {}
     feeds = []
     lines = 0
-    for game, mirror in expected.items():
-        build_mirror.check_groups(game, mirror["leagues"])
+    for game, mirror in snapshots.items():
         base = f"https://poe.ninja/{game}/api"
+        names = build_mirror.league_names(mirror.get("index_state"))
         replies[f"{base}/data/index-state"] = mirror["index_state"].encode()
-        mirror["generated_at"] = now
-        if mode == "refresh":
-            mirror["index_fetched_at"] = now
-        for league in build_mirror.league_names(mirror["index_state"])[:4]:
+        groups = {}
+        for league in names[:4]:
             entries = mirror["leagues"].get(league, {})
+            used = {}
             for kind in build_mirror.FETCH_TYPES[game]:
                 query = urlencode({"league": league, "type": kind})
                 entry = entries.get(kind)
                 body = None
                 if entry:
-                    if mode == "refresh":
-                        entry["fetched_at"] = now
+                    used[kind] = {
+                        "fetched_at": now if mode == "refresh" else entry["fetched_at"], "body": entry["body"],
+                    }
                     body = entry["body"].encode()
                     feeds.append((game, entry["body"]))
                     lines += len(json.loads(body)["lines"])
                 replies[f"{base}/economy/exchange/current/overview?{query}"] = body
-    if not lines:
-        raise ValueError("empty snapshot")
+            if used:
+                groups[league] = used
+        if not groups:
+            raise ValueError(f"{game}: empty snapshot in the first four leagues")
+        index_time = mirror.get("index_fetched_at", mirror["generated_at"])
+        expected[game] = {
+            "game": game, "format_version": 1, "generated_at": now, "index_state": mirror["index_state"],
+            "index_fetched_at": now if mode == "refresh" else index_time, "leagues": groups,
+        }
     print(f"{mode} requests={0 if mode == 'validate' else len(replies)} feeds={len(feeds)} lines={lines}")
     return replies, expected, now, feeds
 
