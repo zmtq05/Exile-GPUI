@@ -253,8 +253,11 @@ export function parseRoute(
       );
   }
 
-  let firstStep = route.sections[0].steps[0];
-  if (firstStep.type === "fragment_step") {
+  const error = logger.logs.find((log) => log.type === "error");
+  if (error) throw new Error(error.msg);
+
+  const firstStep = route.sections[0]?.steps[0];
+  if (firstStep?.type === "fragment_step") {
     firstStep.edgeIndex = 0;
   }
 
