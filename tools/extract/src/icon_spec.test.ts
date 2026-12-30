@@ -103,13 +103,17 @@ test("a missing file source fails extraction with its patch and game path", asyn
   await assert.rejects(collectIconAssets(patch, spec, readFiles({})), { patch, path });
 });
 
-test("a missing optional file source is skipped and the rest is still extracted", async () => {
+test("a missing optional file source warns once and the rest is still extracted", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
   const path = "Art/2DItems/Currency/CurrencyRerollRare.dds";
   const spec = {
     item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", optional: true },
     currency_chaos: { file: path },
   } as const;
   const result = await collectIconAssets(patch, spec, readFiles({ [path]: ddsHeader(78, 64) }));
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments), [
+    [`::warning::패치 ${patch}에 ${spec.item_oil.file}이(가) 없다. item_oil 그림 없이 만든다.`],
+  ]);
   assert.deepEqual(result.manifest.icons.map((icon) => icon.kind), ["currency_chaos"]);
 });
 
