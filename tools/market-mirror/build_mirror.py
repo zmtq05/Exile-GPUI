@@ -39,11 +39,17 @@ def invalid_number(token):
     raise ValueError(f"잘못된 JSON 숫자: {token}")
 
 
+# 응답의 숫자는 정수 표기도 float로 읽는다. 이전 파일의 시각과 버전은 정수로 따로 읽는다.
+RESPONSE_DECODER = json.JSONDecoder(
+    parse_int=float, parse_constant=invalid_number, object_pairs_hook=unique_fields,
+)
+
+
 def response_object(body: str) -> dict:
     if not isinstance(body, str) or (not body.isascii() and SURROGATE.search(body)):
         raise ValueError("응답 본문은 UTF-8 문자열이어야 합니다")
     try:
-        data = json.loads(body, parse_int=float, parse_constant=invalid_number, object_pairs_hook=unique_fields)
+        data = RESPONSE_DECODER.decode(body)
     except RecursionError as error:
         raise ValueError("JSON 중첩이 너무 깊습니다") from error
     if not isinstance(data, dict):
@@ -65,8 +71,8 @@ def league_names(body: str) -> list[str]:
     return list(dict.fromkeys(league["name"] for league in leagues))
 
 
-def check_number(value, *, signed=False) -> None:
-    if type(value) not in (int, float) or not math.isfinite(value) or (not signed and value < 0):
+def check_number(value) -> None:
+    if type(value) is not float or not math.isfinite(value) or value < 0:
         raise ValueError("잘못된 시세 값")
 
 
@@ -121,8 +127,8 @@ def check_overview(body: str, game: str | None = None) -> None:
         if not isinstance(trend, list):
             raise ValueError("잘못된 추세")
         for value in trend:
-            if value is not None:
-                check_number(value, signed=True)
+            if value is not None and (type(value) is not float or not math.isfinite(value)):
+                raise ValueError("잘못된 시세 값")
 
 
 def valid_timestamp(value) -> bool:
@@ -255,11 +261,12 @@ def write_mirror(path: Path, mirror: dict) -> None:
     temp = Path(output.name)
     try:
         with output:
+            game = path.stem
             size = 0
             for part in encoder.iterencode(mirror):
                 chunk = part.encode("utf-8")
                 size += len(chunk)
-                check_size(path.stem, size)
+                check_size(game, size)
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())

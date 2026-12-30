@@ -86,6 +86,24 @@ class MirrorTests(unittest.TestCase):
             body["lines"] = [{"id": "exalted", "primaryValue": 0, "sparkline": sparkline}]
             check_overview(json.dumps(body))
 
+    def test_numeric_tokens_are_strict_after_failed_decodes(self):
+        template = BODY.replace('"primary":', '"rates":{"divine":%(rate)s},"primary":')
+        template = template.replace(":2", ':%(price)s,"sparkline":{"data":[null,-1,%(trend)s]}')
+        values = {"rate": "2", "price": "1.25", "trend": "-3e2"}
+        good = template % values
+        for field in values:
+            invalid = ["true", "false", '"1"', "[]", "NaN", "Infinity", "-1e999", "1e999"]
+            if field != "trend":
+                invalid.extend(["-1", "null"])
+            for token in invalid:
+                with self.subTest(field=field, token=token), self.assertRaises(ValueError):
+                    check_overview(template % (values | {field: token}))
+                check_overview(good)
+        for bad in [good[:-1], good.replace('"data":', r'"d\u0061ta":[],"data":'), "\ufeff" + good]:
+            with self.subTest(body=bad), self.assertRaises(ValueError):
+                check_overview(bad)
+            check_overview(good)
+
     def test_quote_needs_a_unit_usable_by_that_game(self):
         for game, primary, rates, usable in [
             ("poe1", "exalted", {}, False), ("poe2", "exalted", {}, True),
