@@ -94,6 +94,44 @@ class ReplayTest(CliTestCase):
         self.assertEqual([n for n, t in branches.items() if t["checked_probe"]], [21])
         self.assertEqual(result["tlc_trials"], 12)
 
+    def test_prefix_keeps_the_first_generation_until_a_notice_or_departure(self):
+        self.names.write_bytes(names_file([
+            ("MapA", "가짜 A", False), ("MapB", "가짜 B", False),
+        ]))
+        x, y, a, b = [generate("Map" + k, i) for i, k in enumerate("XYAB", 1)]
+        na = enter("가짜 A")
+        data = self.analyze(log(
+            x, y, a, LOGIN, b, na, LOGIN,
+            x, y, enter("가짜 X"), a, LOGIN, b, na, LOGIN,
+            a, LOGIN, b, na,
+        ), "--names", self.names)
+        self.assertFalse(data["events"][9]["renamed"])
+        result = self.replay(shell=True)
+        pending, consumed, empty = result["results"]
+        self.assertEqual([h["violated"] for h in pending["hypotheses"]], [False, False])
+        self.assertEqual(pending["restored"], {
+            "armed_at": 1, "awaiting_before": 1, "awaiting_after_first": 1,
+        })
+        self.assertEqual(result["tlc_trials"], 6)
+        self.assertEqual(result["isolated_trials"], 2)
+        for case, run in ((pending, 3), (consumed, 7), (empty, 9)):
+            first, current = case["hypotheses"]
+            self.assertEqual(first["assumed"]["origin_runs"], [run])
+            self.assertEqual(first["origin_matches_pack"], [True])
+            self.assertEqual(first["model_name_from"], run)
+            self.assertEqual(case["observed"]["renamed"], [True])
+            self.assertTrue(first["isolated_violated"])
+            self.assertFalse(current["isolated_violated"])
+            self.assertFalse(current["violated"])
+            self.assertEqual(first["verdict_changed"], case is pending)
+            self.assertFalse(current["verdict_changed"])
+            if case is not pending:
+                self.assertIsNone(case["restored"]["awaiting_before"])
+                self.assertIsNone(case["restored"]["armed_at"])
+                self.assertEqual(case["restored"]["awaiting_after_first"], run)
+                self.assertTrue(first["violated"])
+        self.assertEqual(self.replay("--candidate", "1")["results"], [pending])
+
     def test_no_probe_and_repeated_unseeded_anchor(self):
         u = generate("MapU")
         self.analyze(log(u, u, LOGIN, u))
@@ -151,7 +189,9 @@ class ReplayTest(CliTestCase):
                 for branch in item["hypotheses"]:
                     self.assertEqual(branch["origin_matches_pack"],
                                      [True if with_table else None])
-                self.assertEqual([b["violated"] for b in item["hypotheses"]], [True, False])
+                self.assertEqual([b["violated"] for b in item["hypotheses"]], [False, False])
+                self.assertEqual([b["isolated_violated"] for b in item["hypotheses"]],
+                                 [True, False])
 
     def test_two_on_time_notices_can_match_the_third_order(self):
         self.names.write_bytes(names_file([

@@ -48,6 +48,8 @@ def check_events(report):
     opening_level = None
     in_map = False
     labels = {}
+    awaiting = None
+    before = []
     for n, event in enumerate(report["events"], 1):
         require(type(event) is dict)
         kind = event.get("kind")
@@ -92,6 +94,15 @@ def check_events(report):
         number(event["run"], optional=True)
         require(event["n"] == n and event["run"] == active,
                 f"inconsistent event or run number at event {n}")
+        # MapTracker::on_log keeps the oldest unanswered fresh generation.
+        # All other v1 events clear it, even an unchanged or blank notice.
+        before.append(awaiting)
+        if event.get("fresh"):
+            if awaiting is None:
+                awaiting = event
+        else:
+            awaiting = None
+    return before
 
 
 def compare(entered, earlier, current):
@@ -171,9 +182,17 @@ class Window:
     candidate: int | None
     match: dict
     span: list
-    prior_pending: bool
+    pending: dict | None
     probe: dict | None
     extra_finish: int = 0
+
+    @property
+    def awaiting_run(self):
+        return self.pending["run"] if self.pending else None
+
+    @property
+    def compare_isolated(self):
+        return self.pending is not None and self.match["rule"] in (EXIT, THIRD)
 
 
 def read_report(source, candidate=None, finish_after=None):
@@ -186,7 +205,7 @@ def read_report(source, candidate=None, finish_after=None):
     require(type(data["oversized_lines"]) is int and 0 <= data["oversized_lines"] < 2**64)
     events = data["events"]
     require(type(events) is list and len(events) <= LIMIT)
-    check_events(data)
+    before = check_events(data)
     matches = list(candidates(events))
     # Python equality alone conflates true with 1 and false with 0.
     require(json.dumps(matches, sort_keys=True) == json.dumps(data["order_matches"], sort_keys=True),
@@ -204,7 +223,7 @@ def read_report(source, candidate=None, finish_after=None):
         start, end = match["events"][0], match["events"][-1]
         windows.append(Window(
             index, match, events[start - 1:end],
-            start > 1 and events[start - 2].get("fresh", False),
+            before[start - 1],
             data["finish_probe"] if pair == match["events"] else None,
         ))
     if finish_after is not None:

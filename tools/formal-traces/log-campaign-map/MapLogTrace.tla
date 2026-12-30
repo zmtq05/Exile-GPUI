@@ -3,8 +3,10 @@ EXTENDS LogCampaignMap, MapLogWindows, TLC
 
 \* The file provides observations only. The first two entries of each trial
 \* are hypothetical local notice origins. The third is a click AFTER event n.
-VARIABLES windowNo, trial, pos, clicked
-allVars == <<vars, windowNo, trial, pos, clicked>>
+VARIABLES windowNo, trial, pos, clicked, prior, emptyMap
+allVars == <<vars, windowNo, trial, pos, clicked, prior, emptyMap>>
+\* Reuse the original initial record, overriding only the window boundary.
+Base == INSTANCE LogCampaignMap WITH map <- emptyMap
 W == Windows[windowNo]
 Rows == W.events
 First == Rows[1]
@@ -18,11 +20,41 @@ Trials ==
       [] W.kind = "third" -> {<<1,2,0>>, <<1,3,0>>, <<2,1,0>>, <<2,3,0>>}
       [] OTHER -> {<<0,0,n>> : n \in {0, First.n, Last.n, W.probeAt, W.extra}}
 
+PairKey == IF W.kind = "unseeded" THEN "U" ELSE "A"
+
+\* Keep local run numbers 1..3 for the original diagnostics. An older
+\* owner is tagged with its negative report number so it cannot alias A.
+Owner(r) == IF r = First.run THEN 1 ELSE -r
+BoundaryMap ==
+    LET retained == ~First.fresh
+        inside == retained \/ prior # 0
+    IN [emptyMap EXCEPT
+        !.run = IF retained THEN 1 ELSE 0,
+        !.key = IF retained THEN PairKey ELSE IF inside THEN "previous" ELSE "",
+        !.location = IF inside THEN "map" ELSE "outside",
+        !.running = inside, !.primed = inside, !.awaiting = Owner(prior)]
+
 TraceInit ==
-    /\ Init
+    /\ Base!Init
     /\ windowNo \in DOMAIN Windows
     /\ trial \in Trials
+    /\ prior \in IF NamesWindow THEN {W.awaitingRun, 0} ELSE {W.awaitingRun}
+    /\ map = BoundaryMap
     /\ pos = 0 /\ clicked = FALSE
+
+\* Between the arming row and the boundary every v1 row must be a new run.
+\* Check the run independently from its distance, then check both sides of
+\* the first Generate, before any hypothetical click.
+LatchRestored ==
+    LET previousRun == IF First.fresh THEN First.run - 1 ELSE First.run
+        restored == IF map.awaiting <= 0 THEN -map.awaiting ELSE First.run - 1 + map.awaiting
+        after == IF ~First.fresh THEN 0 ELSE IF prior = 0 THEN First.run ELSE prior
+    IN /\ IF W.armedAt = 0 THEN W.awaitingRun = 0
+          ELSE /\ W.armedAt < First.n /\ W.awaitingRun > 0
+               /\ previousRun - W.awaitingRun = First.n - W.armedAt - 1
+       /\ (pos = 0 => restored = prior)
+       /\ (pos = 0 /\ prior # 0 => Active(map) = previousRun)
+       /\ (pos = 1 /\ ~clicked => restored = after)
 
 SameKey(a,b) ==
     /\ a.area = b.area /\ a.seed = b.seed
@@ -59,16 +91,16 @@ Notice(e) ==
         ELSE /\ EnterName(IF map.run = 2 THEN trial[1] ELSE trial[2])
              /\ DisplayChange(e, map'.nameFrom # map.nameFrom, Rows[pos].expected)
     ELSE
-        \* The identity lanes have no EnterName. Only the first row can arm
-        \* a matching latch and only its immediate successor may rename it.
+        \* Identity lanes have no EnterName. Only the immediate successor
+        \* can use a live latch belonging to the retained generation.
         /\ Done
-        /\ ~clicked => DisplayChange(e, pos = 1 /\ First.fresh /\ ~W.pending, First.expected)
+        /\ ~clicked => DisplayChange(e, pos = 1 /\ map.awaiting = map.run, First.expected)
 
 ObservedStep(e) ==
     /\ e.n = First.n + pos
     /\ CASE e.kind = "map" ->
               Generate(IF NamesWindow THEN <<"A","B","C">>[map.run+1]
-                       ELSE IF W.kind = "unseeded" THEN "U" ELSE "A")
+                       ELSE PairKey)
           [] e.kind = "login" -> ConnectLogin
           [] e.kind \in {"town","hideout","other"} ->
               IF map.location = "outside" THEN Done ELSE LeaveMap
@@ -105,20 +137,15 @@ DiagnosticMask ==
     + (IF FinishedUnseededInstanceNeverReopens THEN 0 ELSE 4)
 
 TraceNext ==
-    /\ UNCHANGED <<windowNo, trial>>
+    /\ UNCHANGED <<windowNo, trial, prior, emptyMap>>
     /\ CASE lane = "start" -> Choose(LocalLane) /\ UNCHANGED <<pos, clicked>>
-          \* A repeated pair can itself start at a re-entry. Prime only its
-          \* retained key, without claiming another observed generation.
-          [] lane # "start" /\ map.run = 0 /\ ~First.fresh ->
-                /\ Generate(IF W.kind = "unseeded" THEN "U" ELSE "A")
-                /\ UNCHANGED <<pos, clicked>>
           [] ClickDue ->
                 /\ map.key # "" /\ Active(map) = First.run
                 /\ FinishRequest(map.run) /\ map'.key = ""
                 /\ clicked' = TRUE /\ UNCHANGED pos
           [] Complete ->
                 /\ Done /\ UNCHANGED <<pos, clicked>>
-                /\ PrintT(<<"result", windowNo, trial[1], trial[2], trial[3],
+                /\ PrintT(<<"result", windowNo, prior, trial[1], trial[2], trial[3],
                             DiagnosticMask, Active(map), map.nameFrom>>)
           [] OTHER ->
                 /\ ObservedStep(Rows[pos+1])

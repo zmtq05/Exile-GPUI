@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 KINDS = {EXIT: "exit", THIRD: "third", UNSEEDED: "unseeded", SEEDED: "seeded"}
 MASKS = {EXIT: 1, THIRD: 2, UNSEEDED: 4, SEEDED: 0}
-TERMINAL = re.compile(r'^<<"result",\s*' + r'(\d+),\s*' * 6 + r'(\d+)>>$', re.M)
+TERMINAL = re.compile(r'^<<"result",\s*' + r'(\d+),\s*' * 7 + r'(\d+)>>$', re.M)
 
 
 def tla(value):
@@ -43,7 +43,8 @@ def encode(window):
                  seed=e.get("seed_id"), expected=e.get("expected_name_id"),
                  label=e.get("name_id"), renamed=e.get("renamed", False))
             for e in window.span]
-    return dict(kind=KINDS[window.match["rule"]], events=rows, pending=window.prior_pending,
+    return dict(kind=KINDS[window.match["rule"]], events=rows,
+                armedAt=window.pending and window.pending["n"], awaitingRun=window.awaiting_run,
                 probeAt=window.probe and window.probe["after"],
                 probeRun=window.probe and window.probe["next_map"]["run"],
                 extra=window.extra_finish)
@@ -106,17 +107,22 @@ def run_tlc(work, windows):
         reason = "model check failed"
         if "Deadlock reached" in log:
             reason = "deadlock" + deadlock_location(log, windows)
-        for rule in (*KINDS, "AssumptionsApplied"):
-            if f"Invariant {rule} is violated." in log:
+        for rule in (*KINDS, "AssumptionsApplied", "LatchRestored"):
+            if f"Invariant {rule} is violated" in log:
                 reason = f"invariant {rule} violated"
         raise Invalid(f"TLC {reason} (exit {result.returncode})")
     reached = {}
     for marker in TERMINAL.findall(log):
-        index, first, second, after, mask, active, origin = map(int, marker)
-        key = (index, first, second, after)
+        index, prior, first, second, after, mask, active, origin = map(int, marker)
+        key = (index, prior, first, second, after)
         outcome = mask, active, origin
         require(reached.setdefault(key, outcome) == outcome, "ambiguous TLC terminal")
-    expected = {(i, *branch) for i, w in enumerate(windows, 1) for branch in trials(w)}
+    expected = set()
+    for i, window in enumerate(windows, 1):
+        starts = {window.awaiting_run or 0}
+        if window.compare_isolated:
+            starts.add(0)
+        expected.update((i, prior, *branch) for prior in starts for branch in trials(window))
     require(reached.keys() == expected, "TLC did not complete exactly the requested hypotheses")
     return reached
 
@@ -136,20 +142,30 @@ def summarize(index, window, reached):
                     renamed=[e["renamed"] for e in notices])
     outcomes = []
     for a, b, after in trials(window):
-        mask, active, origin = reached[index, a, b, after]
-        require(mask in (0, MASKS[rule]), "unexpected diagnostic in TLC window")
+        mask, active, origin = reached[index, window.awaiting_run or 0, a, b, after]
+        isolated = reached[index, 0, a, b, after][0] if window.compare_isolated else mask
+        require({mask, isolated} <= {0, MASKS[rule]}, "unexpected diagnostic in TLC window")
         origins = [base + r for r in (a, b) if r]
         evidence = [None if expected[r] is None else expected[r] == e["name_id"]
                     for r, e in zip(origins, notices, strict=True)]
-        outcomes.append({
+        outcome = {
             "assumed": {"origin_runs": origins, "finish_after": after or None},
             "origin_matches_pack": evidence,
             "checked_probe": bool(window.probe and window.probe["after"] == after),
             "violated": mask != 0, "active_run": active or None,
             "model_name_from": base + origin if origin else None,
-        })
+        }
+        if rule in (EXIT, THIRD):
+            outcome.update(isolated_violated=isolated != 0, verdict_changed=mask != isolated)
+        outcomes.append(outcome)
+    restored = {
+        "armed_at": window.pending and window.pending["n"],
+        "awaiting_before": window.awaiting_run,
+        "awaiting_after_first": (window.awaiting_run or rows[0]["run"]) if rows[0]["fresh"] else None,
+    }
     return {"candidate": window.candidate, "rule": rule, "observed": observed,
-            "prior_notice_pending": window.prior_pending, "hypotheses": outcomes}
+            "prior_notice_pending": window.pending is not None, "restored": restored,
+            "hypotheses": outcomes}
 
 
 def replay(source, candidate=None, finish_after=None):
@@ -167,6 +183,7 @@ def replay(source, candidate=None, finish_after=None):
         "version": 1, "game": data["game"], "order_match_count": len(data["order_matches"]),
         "oversized_lines": data["oversized_lines"], "trailing_partial": data["trailing_partial"],
         "tlc_trials": sum(len(r["hypotheses"]) for r in results),
+        "isolated_trials": sum(len(trials(w)) for w in windows if w.compare_isolated),
         "counterfactual_probe": data["finish_probe"], "results": results,
     }
 
