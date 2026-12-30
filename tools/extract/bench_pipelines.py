@@ -125,13 +125,17 @@ def prepare(base, inputs):
                 shutil.copytree(inputs["CACHE"] / part, dest / ".cache" / part)
 
 
+def wait_for_usage(proc):
+    _, status, usage = os.wait4(proc.pid, 0)
+    return os.waitstatus_to_exitcode(status), usage
+
+
 def measure(command, cwd, log, env=None):
     with log.open("wb") as out:
         start = time.monotonic_ns()
         proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT)
-        _, status, usage = os.wait4(proc.pid, 0)
+        proc.returncode, usage = wait_for_usage(proc)
         elapsed = (time.monotonic_ns() - start) / 1e6
-        proc.returncode = os.waitstatus_to_exitcode(status)
     if proc.returncode:
         raise RuntimeError(f"{command[0]} exited with {proc.returncode}, see {log}")
     cpu = (usage.ru_utime + usage.ru_stime) * 1000
@@ -347,8 +351,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cold", action="store_true", help="also replay CDN requests with empty caches")
     args = parser.parse_args()
-    if not sys.platform.startswith("linux"):
-        parser.error("Linux is required for wait4 RSS in KiB")
     if not __debug__:
         parser.error("verification requires assertions")
     if os.getenv("DIRECT", "0") not in ("0", "1"):
@@ -359,6 +361,8 @@ def main():
         jobs = select(inputs, direct, args.cold)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
+    if not sys.platform.startswith("linux"):
+        parser.error("Linux is required for wait4 RSS in KiB")
     base = Path(tempfile.mkdtemp(prefix="exile-bench-")).resolve()
     print(f"work={base}", flush=True)
     print("jobs", jobs, flush=True)

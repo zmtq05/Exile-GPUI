@@ -3,7 +3,6 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -18,6 +17,7 @@ class PipelineBenchTests(unittest.TestCase):
         temp = TemporaryDirectory(prefix="pipeline bench ")
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
+        self.enterContext(patch.object(os, "getloadavg", return_value=(0, 0, 0), create=True))
 
     def test_invalid_selection_fails_before_installing_or_running_anything(self):
         env = os.environ.copy()
@@ -144,12 +144,13 @@ class PipelineBenchTests(unittest.TestCase):
                     sample()
 
     def test_failed_process_preserves_diagnostics_and_does_not_return_a_timing(self):
+        if not hasattr(os, "wait4"):
+            self.enterContext(patch.object(bench, "wait_for_usage", lambda proc: (proc.wait(), None)))
         log = self.base / "cli.log"
         with self.assertRaisesRegex(RuntimeError, "exited with 3"):
             bench.measure([sys.executable, "-c", "print('incomplete'); raise SystemExit(3)"], self.base, log)
         self.assertEqual(log.read_text().strip(), "incomplete")
 
-    @unittest.skipUnless(shutil.which("node"), "Node is used only by the local CDN replay")
     def test_cdn_replays_exact_local_bytes_once_and_rejects_unexpected_requests(self):
         (self.base / "a%40b@c.bin").write_bytes(bytes(range(256)))
         hook = Path(bench.__file__).with_name("bench_cache.mjs").as_uri()
