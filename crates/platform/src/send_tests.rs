@@ -508,6 +508,70 @@ fn reentrant_release_cannot_take_over_a_pending_press() {
 }
 
 #[test]
+fn physical_takeover_during_send_cannot_acknowledge_a_late_rune_press() {
+    assert!(hold_lcontrol_with(|_| {
+        set_lcontrol_release_pending(false);
+        assert!(!release_lcontrol_with(|_| panic!("press still in flight")));
+        set_lcontrol_release_pending(true);
+        Ok(())
+    }));
+    assert!(!hold_lcontrol_with(|_| panic!("already pressed")));
+    let mut releases = 0;
+    assert!(release_lcontrol_with(|_| {
+        releases += 1;
+        Ok(())
+    }));
+    assert_eq!(releases, 1);
+}
+
+#[test]
+fn manual_takeover_blocks_copy_until_physical_ctrl_is_up() {
+    reset(None, None);
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    set_lcontrol_release_pending(false);
+    for down in [true, false] {
+        assert_eq!(
+            run_copy_with(
+                &copy_steps(),
+                &AtomicBool::new(false),
+                || true,
+                |key| down && key == VK_LCONTROL,
+                capture,
+            ),
+            !down
+        );
+        if down {
+            CAPTURE.with_borrow(|s| assert!(s.keys.is_empty()));
+        }
+    }
+}
+
+#[test]
+fn manual_takeover_finishes_rune_release_between_paste_chords() {
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    set_lcontrol_release_pending(false);
+    reset(None, None);
+    let mut checked = false;
+    let before_down = || {
+        if CAPTURE.with_borrow(|s| s.keys.last() == Some(&(VK_CONTROL.0, true, false))) {
+            assert!(release_lcontrol_with(|_| panic!("already released")));
+            checked = true;
+        }
+        true
+    };
+    assert_eq!(
+        run_with(
+            &paste_steps(0),
+            &AtomicBool::new(false),
+            before_down,
+            capture
+        ),
+        SendRun::Done
+    );
+    assert!(checked);
+}
+
+#[test]
 fn a_failed_duplicate_press_does_not_lose_the_first_hold() {
     assert!(hold_lcontrol_with(|_| Ok(())));
     assert!(!hold_lcontrol_with(
@@ -654,6 +718,9 @@ fn after_a_panicking_sender_only_the_uncertain_release_is_retried() {
     assert!(release_lcontrol_with(|_| Ok(())));
     assert!(!owns_modifier(VK_LCONTROL));
     assert!(release_lcontrol_with(|_| panic!("already released")));
+    with_test_key_held(VK_DELETE, || {
+        assert!(release_lcontrol_with(|_| panic!("already released")));
+    });
 }
 
 #[test]

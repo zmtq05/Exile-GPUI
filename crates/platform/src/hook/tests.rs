@@ -2625,6 +2625,29 @@ fn ctrl_released_after_sampling_is_not_seeded_as_a_physical_press() {
 }
 
 #[test]
+fn manual_left_ctrl_recovery_unblocks_shortcuts_without_another_release_retry() {
+    use crate::send::{
+        SendFailure, hold_lcontrol_with, owns_modifier, release_lcontrol_with, with_test_key_held,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_LCONTROL};
+
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    for _ in 0..=5 {
+        assert!(!release_lcontrol_with(|_| Err(
+            SendFailure::blocked_for_test()
+        )));
+    }
+    assert!(owns_modifier(VK_LCONTROL));
+    let ctrl = u32::from(VK_LCONTROL.0);
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 1, 0));
+    assert!(!virtual_key_input(ctrl, 0x1d, false, 2, 0));
+
+    with_test_key_held(VK_CONTROL, || assert!(owns_modifier(VK_LCONTROL)));
+    assert!(!owns_modifier(VK_LCONTROL));
+    assert!(release_lcontrol_with(|_| panic!("duplicate Ctrl up")));
+}
+
+#[test]
 fn only_physical_left_ctrl_takes_over_a_rune_hold() {
     use crate::send::{
         SendFailure, hold_lcontrol_with, lcontrol_release_pending, owns_modifier,

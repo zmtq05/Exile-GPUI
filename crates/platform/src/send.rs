@@ -122,14 +122,14 @@ pub fn retry_right_release(blocked: bool) -> bool {
 pub(crate) fn set_lcontrol_release_pending(pending: bool) {
     with_modifiers(|mods| {
         if !pending || !mods.sequence_owns_ctrl() {
-            mods.release_pending.store(pending, Ordering::Release);
+            mods.rune_ctrl.store(pending, Ordering::SeqCst);
         }
     });
 }
 
 #[cfg(test)]
 pub(crate) fn lcontrol_release_pending() -> bool {
-    with_modifiers(|mods| mods.release_pending.load(Ordering::Acquire))
+    with_modifiers(|mods| mods.rune_ctrl.load(Ordering::SeqCst))
 }
 
 pub fn hold_lcontrol(pid: u32) -> bool {
@@ -194,16 +194,24 @@ const MODIFIERS: [VIRTUAL_KEY; 8] = [
 
 struct SyntheticModifiers {
     rune_ctrl: AtomicBool,
-    release_pending: AtomicBool,
+    pressing_rune_ctrl: AtomicBool,
     keyboard_send: Mutex<()>,
     counts: [AtomicU32; MODIFIERS.len()],
+}
+
+struct RunePress<'a>(&'a AtomicBool);
+
+impl Drop for RunePress<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl SyntheticModifiers {
     const fn new() -> Self {
         Self {
             rune_ctrl: AtomicBool::new(false),
-            release_pending: AtomicBool::new(false),
+            pressing_rune_ctrl: AtomicBool::new(false),
             keyboard_send: Mutex::new(()),
             counts: [const { AtomicU32::new(0) }; MODIFIERS.len()],
         }
@@ -228,26 +236,28 @@ impl SyntheticModifiers {
         send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
     ) -> bool {
         let Some(_guard) = self.try_send() else {
+            // 물리 Ctrl이 먼저 눌려도 송신 중인 룬 누름이 뒤늦게 도착할 수 있다.
             return up
-                && !self.rune_ctrl.load(Ordering::SeqCst)
-                && !self.release_pending.load(Ordering::Acquire);
+                && !self.pressing_rune_ctrl.load(Ordering::SeqCst)
+                && !self.rune_ctrl.load(Ordering::SeqCst);
         };
         if up {
-            if self.release_pending.load(Ordering::Acquire)
-                && send(&[key_input(VK_LCONTROL.0, true)]).is_err()
-            {
+            if !self.rune_ctrl.load(Ordering::SeqCst) {
+                return true;
+            }
+            if send(&[key_input(VK_LCONTROL.0, true)]).is_err() {
                 return false;
             }
         } else {
+            self.pressing_rune_ctrl.store(true, Ordering::SeqCst);
+            let _press = RunePress(&self.pressing_rune_ctrl);
             if self.rune_ctrl.swap(true, Ordering::SeqCst) {
                 return false;
             }
-            self.release_pending.store(true, Ordering::Release);
             if send(&[key_input(VK_LCONTROL.0, false)]).is_ok() {
                 return true;
             }
         }
-        self.release_pending.store(false, Ordering::Release);
         self.rune_ctrl.store(false, Ordering::SeqCst);
         up
     }
