@@ -45,6 +45,16 @@ async fn held_buttons_do_not_start_or_delete_a_timer_replaced_by_a_delayed_paste
             },
         ));
     });
+    for redraw in [true, false] {
+        race_timer_edit(app, &release, redraw).await;
+    }
+}
+
+async fn race_timer_edit(
+    app: &mut TestAppContext,
+    release: &async_channel::Sender<()>,
+    redraw: bool,
+) {
     let model = app.new(|_| {
         let mut model = QolModel::default();
         model.notes.timers.clear();
@@ -72,8 +82,16 @@ async fn held_buttons_do_not_start_or_delete_a_timer_replaced_by_a_delayed_paste
         first.try_send(()).unwrap();
     });
     app.background_executor().simulate_random_delay().await;
+    if !redraw {
+        alarm.run_until_parked();
+    }
     let saved_before_release = model.read_with(app, |m, _| m.notes.timers[0].total_secs == 120);
-    alarm.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+    if redraw {
+        alarm.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+    } else {
+        assert!(saved_before_release);
+        release_left(&mut alarm, button);
+    }
     paste.await;
     alarm.run_until_parked_with_frame();
     model.read_with(app, |m, _| {
@@ -105,44 +123,42 @@ async fn held_buttons_do_not_start_or_delete_a_timer_replaced_by_a_delayed_paste
         );
         running.at
     });
-    for redraw in [false, true] {
-        settings.run_until_parked_with_frame();
+    settings.run_until_parked_with_frame();
+    alarm.run_until_parked_with_frame();
+    let button = alarm.debug_bounds("alarm-timer-지도").unwrap().center();
+    let delete = settings
+        .debug_bounds("qol-delete-timer-지도")
+        .unwrap()
+        .center();
+    alarm.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    settings.simulate_click(delete, Modifiers::default());
+    assert!(model.read_with(app, |m, _| m.clock.active().is_empty()));
+    if redraw {
         alarm.run_until_parked_with_frame();
-        let button = alarm.debug_bounds("alarm-timer-지도").unwrap().center();
-        let delete = settings
-            .debug_bounds("qol-delete-timer-지도")
-            .unwrap()
-            .center();
-        alarm.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
-        settings.simulate_click(delete, Modifiers::default());
-        assert!(model.read_with(app, |m, _| m.clock.active().is_empty()));
-        if redraw {
-            alarm.run_until_parked_with_frame();
-            assert!(
-                alarm
-                    .debug_bounds("alarm-timer-보스")
-                    .unwrap()
-                    .contains(&button)
-            );
-        }
-        release_left(&mut alarm, button);
-        model.read_with(app, |m, _| {
-            assert_eq!(
-                m.clock.active().first().map(|alarm| &alarm.label),
-                None,
-                "redraw={redraw}"
-            );
-            assert!(m.notes.alarms.is_empty());
-        });
-        settings.run_until_parked_with_frame();
-        click(&mut settings, "settings-undo");
-        model.read_with(app, |m, _| {
-            assert_eq!(m.clock.active().len(), 1);
-            assert!(m.clock.runs_timer("지도"));
-            assert_eq!(m.clock.active()[0].at, end);
-            assert_eq!(m.notes.alarms.len(), 1);
-        });
+        assert!(
+            alarm
+                .debug_bounds("alarm-timer-보스")
+                .unwrap()
+                .contains(&button)
+        );
     }
+    release_left(&mut alarm, button);
+    model.read_with(app, |m, _| {
+        assert_eq!(
+            m.clock.active().first().map(|alarm| &alarm.label),
+            None,
+            "redraw={redraw}"
+        );
+        assert!(m.notes.alarms.is_empty());
+    });
+    settings.run_until_parked_with_frame();
+    click(&mut settings, "settings-undo");
+    model.read_with(app, |m, _| {
+        assert_eq!(m.clock.active().len(), 1);
+        assert!(m.clock.runs_timer("지도"));
+        assert_eq!(m.clock.active()[0].at, end);
+        assert_eq!(m.notes.alarms.len(), 1);
+    });
 
     queue_timer(&mut settings, "3");
     let delete = settings
@@ -155,7 +171,11 @@ async fn held_buttons_do_not_start_or_delete_a_timer_replaced_by_a_delayed_paste
         120
     );
     release.try_send(()).unwrap();
-    settings.run_until_parked_with_frame();
+    if redraw {
+        settings.run_until_parked_with_frame();
+    } else {
+        settings.run_until_parked();
+    }
     assert_eq!(
         model.read_with(app, |m, _| m.notes.timers[0].total_secs),
         180
@@ -166,14 +186,16 @@ async fn held_buttons_do_not_start_or_delete_a_timer_replaced_by_a_delayed_paste
             .unwrap()
             .contains(&delete)
     );
-    settings.simulate_mouse_up(delete, MouseButton::Left, Modifiers::default());
+    release_left(&mut settings, delete);
     model.read_with(app, |m, _| {
         assert_eq!(
             m.notes.timers[0].name, "지도",
             "붙여넣기로 갱신된 타이머가 삭제됨"
         );
-        assert_eq!(m.notes.timers[0].total_secs, 180);
+        assert_eq!(m.notes.timers[0].total_secs, 180, "redraw={redraw}");
         assert_eq!(m.notes.alarms.len(), 1);
         assert_eq!(m.clock.active()[0].at, end);
     });
+    settings.update(|window, _| window.remove_window());
+    alarm.update(|window, _| window.remove_window());
 }
