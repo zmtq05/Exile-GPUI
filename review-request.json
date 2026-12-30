@@ -1,22 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d78427b8a27f52d6074b89c4b3f2160d",
+  "request_id": "20b2af0a8cb4e7590c4b121aa8c90f98",
   "pr_number": 445,
-  "head_sha": "f396dc39019ac499d3af896e7854de227a202422",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f396dc3`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
-  "comments": [
-    {
-      "path": "crates/platform/src/send.rs",
-      "line": 430,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  저장 가능한 채팅 명령이 실행할 때만 거부됩니다**\n\n탭 등의 제어 문자가 포함된 한 줄 채팅 명령은 기존 설정 검증을 통과해 저장되지만, 새 전송 경로에서는 거부됩니다. 사용자는 설정 단계에서 문제를 알 수 없고 실행할 때 일반 키 전송 오류만 받게 됩니다."
-    },
-    {
-      "path": "crates/platform/src/send.rs",
-      "line": 65,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  기존 채팅 형식 검증이 실제 전송 경로와 일치하지 않습니다**\n\n채팅 전송이 UTF-16 직접 입력으로 바뀌었지만, 기존 ClipboardTransactions 모델과 검증 문서는 여전히 클립보드 쓰기·붙여넣기·복원 경로를 검사 대상으로 설명합니다. 현재 형식 검증을 통과하더라도 변경된 채팅 입력 동작이 검증됐다는 근거가 되지 않습니다."
-    }
-  ]
+  "head_sha": "5bfafe23571e51bcf552799087cacc449417d478",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5bfafe2`\n\n이전 지적 2건이 남아 있습니다. 독립 리뷰어 두 명이 재검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
