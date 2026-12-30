@@ -604,24 +604,6 @@ fn chat_macros_default_and_group_parsing() {
 }
 
 #[test]
-fn chat_macros_load_legacy_controls_without_losing_other_settings() {
-    let settings = Settings::parse(
-        Path::new("settings.toml"),
-        r#"[hotkeys]
-guide_next = 'F8'
-[chat_macros]
-groups = [{ name = "a", key = "F9", commands = ["\t/dnd\t거래 중\t", "/hideout", "a\u001bb"] }]
-"#,
-    )
-    .unwrap();
-    assert_eq!(settings.hotkeys.guide_next, Hotkey::parse("F8").unwrap());
-    assert_eq!(
-        settings.chat_macros.groups[0].commands,
-        ["\t/dnd\t거래 중\t", "/hideout", "a\u{1b}b"]
-    );
-}
-
-#[test]
 fn chat_macros_reject_invalid_groups_and_commands() {
     let ten_groups = (0..10)
         .map(|i| format!("{{ name = 'g{i}', key = '', commands = [] }}"))
@@ -2243,32 +2225,6 @@ fn appending_chat_group_preserves_existing_entry_verbatim() {
     pending.chat_macros.groups[1].name = "Second".into();
     save_settings(&file, &appended, &pending, resolve).unwrap();
     check(&pending);
-}
-
-#[test]
-fn chat_macros_keep_metadata_when_removing_a_legacy_tab_group() {
-    let dir = TestDir::new();
-    let file = dir.file();
-    let before = r#"[chat_macros]
-groups = [
-  { name = "a", key = "", commands = ["/dnd\t거래 중"], owner = "first" }, # first
-  { name = "a", key = "", commands = ["/dnd 거래 중"], owner = "second" }, # second
-]
-"#;
-    for (removed, kept, deleted) in [(0, "second", "first"), (1, "first", "second")] {
-        fs::write(&file, before).unwrap();
-        let base = Settings::parse(&file, before).unwrap();
-        let mut pending = base.clone();
-        pending.chat_macros.groups.remove(removed);
-        assert_eq!(
-            save_settings(&file, &base, &pending, resolve).unwrap(),
-            pending
-        );
-        let saved = fs::read_to_string(&file).unwrap();
-        let original = before.lines().find(|line| line.contains(kept)).unwrap();
-        assert!(saved.contains(original.trim()), "{saved}");
-        assert!(!saved.contains(deleted), "{saved}");
-    }
 }
 
 #[test]

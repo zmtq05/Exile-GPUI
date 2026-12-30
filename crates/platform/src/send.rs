@@ -427,12 +427,14 @@ fn run_chat_with(
     is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> (ChatRun, SendRun) {
-    let Ok(text) = exile_core::chat_macros::command_for_input(text) else {
+    if text.chars().any(char::is_control)
+        || exile_core::chat_macros::normalize_command(text).is_err()
+    {
         return (ChatRun::Untouched, SendRun::Stopped);
-    };
+    }
     let mut progress = ChatRun::Untouched;
     let result = run_inputs(
-        chat_inputs(&text, delay),
+        chat_inputs(text, delay),
         cancel,
         still_ok,
         is_down,

@@ -989,36 +989,16 @@ fn chat_releases_ctrl_before_typing_and_submits_after_all_utf16_units() {
 }
 
 #[test]
-fn chat_types_legacy_tabs_as_spaces_without_sending_control_keys() {
-    reset(None, None);
-    assert_eq!(
-        CANCEL.with(|cancel| run_chat_with(
-            "/a\t\t가\u{1b}\u{7f}",
-            0,
-            cancel,
-            || true,
-            |_| false,
-            capture
-        )),
-        (ChatRun::Sent, SendRun::Done)
-    );
-    CAPTURE.with_borrow(|state| {
-        let expected: Vec<_> = "/a  가��"
-            .encode_utf16()
-            .flat_map(|unit| [unit; 2])
-            .collect();
-        assert_eq!(&state.scans[6..state.scans.len() - 2], expected);
-    });
-}
-
-#[test]
-fn chat_rejects_empty_or_multiline_text_before_opening() {
+fn chat_rejects_empty_or_control_text_before_opening() {
     for text in [
         "",
         " ",
         "a\0",
         "a\n",
         "a\r",
+        "a\t",
+        "a\u{1b}",
+        "a\u{7f}",
         "a\u{85}",
         "a\u{2028}",
         "a\u{2029}",
