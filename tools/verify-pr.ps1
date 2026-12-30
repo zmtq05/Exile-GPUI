@@ -47,6 +47,7 @@ try {
     Invoke-Check { python -m unittest discover -s tools/essences }
     Invoke-Check { python -m unittest discover -s tools/map-mods }
     Invoke-Check { python -m unittest discover -s tools/extract }
+    Invoke-Check { python -m unittest discover -s tools/datapack }
     if (!$SkipFormal -and !$Fast) {
         Invoke-Check { python .github/scripts/formal_coverage.py check }
         Invoke-Check { bash tools/check-formal-models.sh }
@@ -68,6 +69,7 @@ try {
         Invoke-Check { cargo fmt --all --check }
         Invoke-Check { cargo clippy --workspace --all-targets -- -D warnings }
         Invoke-Check { cargo test --workspace --no-fail-fast }
+        Invoke-Check { python tools/datapack/check_core.py --ignored }
     }
 } finally {
     Pop-Location

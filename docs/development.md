@@ -21,6 +21,20 @@ cargo test --workspace
 cargo build -p exile-app --release
 ```
 
+### 승인된 PoE1 팩으로 코어 테스트 실행
+
+Ubuntu CI와 같은 검사를 클라우드에서 실행하려면 저장소 루트에서 Python 3.11 이상과 curl을 사용합니다.
+
+```sh
+python3 tools/datapack/check_core.py
+```
+
+[검사 도구](../tools/datapack/check_core.py)는 공개한 PoE1 팩 `3.30.0.9.2`를 임시 폴더에 받고 크기와 SHA-256을 확인한 뒤 압축을 풉니다. `cargo test -p exile-core`가 기본으로 건너뛰는 6막 릴리 판매 젬 검사까지 실행합니다. 이 검사만 다시 실행하려면 `--ignored`를 붙입니다. Windows의 `tools/verify-pr.ps1`도 워크스페이스 테스트를 마친 뒤 이 검사만 추가로 실행합니다.
+
+승인 팩이 이미 있다면 `EXILE_APPROVED_PACK_DIR`에 `meta.json`이 있는 폴더를 지정합니다. 이때는 ZIP을 받지 않고 지정한 폴더를 그대로 사용합니다. 팩을 받거나 검사하지 못하면 명령이 실패합니다.
+
+배포 자산을 정리할 때는 CI에서 쓰는 ZIP을 남겨 둡니다. 검사할 버전을 바꿀 때는 `datapack` 릴리스의 `manifest.json`에서 PoE1 항목을 찾아 검사 도구의 파일명, 크기와 SHA-256을 함께 바꿉니다.
+
 ### 커밋 전 개인정보 검사
 
 Python 3.8 이상이 필요합니다. 새 작업 트리에서 아래 명령으로 훅을 켭니다. 기존 `core.hooksPath` 설정이 있다면 먼저 확인하세요.

@@ -62,6 +62,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/essences
       - run: python3 -m unittest discover -s tools/map-mods
       - run: python3 -m unittest discover -s tools/extract
+      - run: python3 -m unittest discover -s tools/datapack
       - name: Test datapack publication
         if: steps.filter.outputs.publish == 'true'
         run: pwsh -NoProfile -File tools/tests/publish-datapack.ps1
@@ -167,7 +168,8 @@ jobs:
         run: cargo fmt --check
       - if: needs.changes.outputs.app != 'true'
         run: cargo clippy -p exile-core -p datapack-build --all-targets -- -D warnings
-      - run: cargo test -p exile-core
+      - name: Test exile-core including the approved PoE1 pack
+        run: python3 tools/datapack/check_core.py
       - run: cargo test -p datapack-build
       - name: Replay Rust traces with TLC and test anonymous map logs
         run: bash tools/formal-traces/run.sh --check

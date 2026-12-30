@@ -166,17 +166,20 @@ class CiPolicyTest(unittest.TestCase):
         changes = re.split(r"\n  \S", ci.split("\n  changes:\n", 1)[1], maxsplit=1)[0]
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         fast = local.split("if (!$SkipFormal", 1)[0]
-        for suite in ("essences", "map-mods", "extract"):
+        for suite in ("essences", "map-mods", "extract", "datapack"):
             command = f"-m unittest discover -s tools/{suite}"
             self.assertIn(f"      - run: python3 {command}", changes.splitlines())
             self.assertIn(f"    Invoke-Check {{ python {command} }}", fast.splitlines())
 
-    def test_trace_replay_runs_in_required_ubuntu_and_full_local_checks(self):
+    def test_core_checks_run_in_required_ubuntu_and_full_local_checks(self):
         ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         ubuntu = re.split(r"\n  \S", ci.split("\n  ubuntu:\n", 1)[1], maxsplit=1)[0]
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         command = "bash tools/formal-traces/run.sh --check"
         self.assertIn(f"        run: {command}", ubuntu.splitlines())
+        self.assertIn("        run: python3 tools/datapack/check_core.py", ubuntu.splitlines())
+        rust = local.split("if (!$SkipRust -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("Invoke-Check { python tools/datapack/check_core.py --ignored }", rust)
         formal = local.split("if (!$SkipFormal -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
         self.assertIn(f"if (!$SkipRust) {{\n            Invoke-Check {{ {command} }}", formal)
 
@@ -297,6 +300,7 @@ class CiPolicyTest(unittest.TestCase):
             (["crates/core/src/stash_ninja/tab.rs"], {"rust", "app", "market"}),
             (["crates/core/src/stash_ninja/view.rs"], {"rust", "app"}),
             (["tools/datapack/build.toml"], {"rust"}),
+            (["tools/datapack/check_core.py"], {"rust"}),
             (["tools/datapack/rune-rewards-poe2.txt"], {"rust", "app"}),
             ([".github/workflows/datapack.yml"], {"python", "publish"}),
             ([".agents/skills/gpui-test/SKILL.md"], {"docs", "links"}),
