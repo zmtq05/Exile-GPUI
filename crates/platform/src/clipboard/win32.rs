@@ -419,23 +419,51 @@ mod tests {
 
     #[test]
     #[ignore = "실제 클립보드 잠금이 필요하다. 내용은 읽거나 바꾸지 않는다"]
-    fn failed_reopen_preserves_a_new_lock_on_the_same_thread() {
+    fn reentrant_open_cannot_close_the_outer_clipboard() {
         use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
 
-        let mut first = Clipboard::open().unwrap();
-        let mut next = None;
-        let result = first.reopen_with(|_| {
-            next = Some(Clipboard::open().unwrap());
-            Err(ClipboardError::Open)
-        });
-        assert!(matches!(result, Err(ClipboardError::PublishedWrite)));
-        drop(first);
-        let mut next = next.unwrap();
-        // SAFETY: 첫 창을 파괴한 뒤 잠금을 보유한 창의 핸들 값만 조회한다.
-        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
-        next.reopen_with(Clipboard::recover_lock).unwrap();
-        // SAFETY: 다시 연 클립보드의 핸들 값만 조회한다.
-        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
+        let outer = Clipboard::open().unwrap();
+        let nested = Clipboard::open();
+        assert!(matches!(nested, Err(ClipboardError::Open)));
+        // SAFETY: 중첩 호출이 실패한 뒤 잠금 창의 핸들만 확인한다.
+        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), outer.hwnd);
+        drop(outer);
+        drop(Clipboard::open().unwrap());
+    }
+
+    #[test]
+    #[ignore = "실제 클립보드 잠금이 필요하다. 내용은 읽거나 바꾸지 않는다"]
+    fn failed_reopen_preserves_a_new_lock_on_the_same_thread() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
+        use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+        for unwind in [false, true] {
+            let mut next = None;
+            let mut retired = HWND::default();
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let mut first = Clipboard::open().unwrap();
+                retired = first.hwnd;
+                first.reopen_with(|_| {
+                    next = Some(Clipboard::open().unwrap());
+                    assert!(!unwind, "재잠금 도중 주입한 패닉");
+                    Err(ClipboardError::Open)
+                })
+            }));
+            if unwind {
+                assert!(result.is_err());
+            } else {
+                assert!(matches!(result, Ok(Err(ClipboardError::PublishedWrite))));
+            }
+            let mut next = next.unwrap();
+            // SAFETY: 첫 창이 파괴됐는지 핸들 값으로만 확인한다.
+            assert!(!unsafe { IsWindow(Some(retired)) }.as_bool());
+            // SAFETY: 첫 창이 사라져도 새로 잠근 창이 그대로인지 조회한다.
+            assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
+            next.reopen_with(Clipboard::recover_lock).unwrap();
+            // SAFETY: 다시 연 클립보드의 핸들 값만 조회한다.
+            assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
+        }
     }
 
     #[test]

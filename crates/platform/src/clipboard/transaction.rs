@@ -475,10 +475,24 @@ mod tests {
 
     #[test]
     fn restore_attempts_every_prepared_format_after_a_publish_failure() {
-        for fail in [1, 2] {
-            let mut board = FakeBoard::failing(&[fail]);
-            let result = restore_prepared(&mut board, [(101, ()), (102, ()), (13, ())]);
-            assert!(matches!(result, Err(ClipboardError::Write)));
+        let formats = [(101, ()), (102, ()), (13, ())];
+        let mut blocked = FakeBoard::failing(&[0]);
+        assert!(matches!(
+            restore_prepared(&mut blocked, formats),
+            Err(ClipboardError::Write)
+        ));
+        assert_eq!(blocked.ops, [Op::Empty]);
+        for mask in 0..8 {
+            let fail: Vec<_> = (1..=3)
+                .filter(|step| mask & (1 << (step - 1)) != 0)
+                .collect();
+            let mut board = FakeBoard::failing(&fail);
+            let result = restore_prepared(&mut board, formats);
+            if mask == 0 {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(ClipboardError::Write)), "{mask:03b}");
+            }
             assert_eq!(
                 board.ops,
                 [
@@ -486,7 +500,8 @@ mod tests {
                     Op::Publish(101),
                     Op::Publish(102),
                     Op::Publish(13)
-                ]
+                ],
+                "{mask:03b}"
             );
         }
     }
@@ -499,14 +514,6 @@ mod tests {
             (3, &[101, 102, 103][..]),
             (4, &[101, 102, 103, 13][..]),
         ] {
-            let mut board = FakeBoard::failing(&[fail]);
-            assert!(
-                matches!(
-                    replace(&mut board, &public(), OURS, true),
-                    Err(ClipboardError::RolledBack)
-                ),
-                "{fail}"
-            );
             let mut expected = vec![Op::Empty];
             expected.extend(attempted.iter().map(|&format| Op::Publish(format)));
             expected.push(Op::Empty);
@@ -514,7 +521,23 @@ mod tests {
                 Op::Republish(0xc000, b"test HTML\0".to_vec()),
                 Op::Republish(13, vec![0x41, 0, 0, 0]),
             ]);
-            assert_eq!(board.ops, expected, "{fail}");
+            // 두 번째 Empty 뒤 HTML과 텍스트를 각각 복원한다.
+            for mask in 0..4 {
+                let mut failures = vec![fail];
+                failures.extend(
+                    (0..2)
+                        .filter(|i| mask & (1 << i) != 0)
+                        .map(|i| fail + 2 + i),
+                );
+                let mut board = FakeBoard::failing(&failures);
+                let result = replace(&mut board, &public(), OURS, true);
+                if mask == 0 {
+                    assert!(matches!(result, Err(ClipboardError::RolledBack)));
+                } else {
+                    assert!(matches!(result, Err(ClipboardError::MutatedNotRestored)));
+                }
+                assert_eq!(board.ops, expected, "publish={fail}, rollback={mask:02b}");
+            }
         }
     }
 
@@ -529,17 +552,6 @@ mod tests {
             board.ops,
             [Op::Empty, Op::Publish(101), Op::Publish(102), Op::Empty]
         );
-        let mut board = FakeBoard::failing(&[1, 3]);
-        assert!(matches!(
-            replace(&mut board, &public(), OURS, true),
-            Err(ClipboardError::MutatedNotRestored)
-        ));
-        let mut expected = vec![Op::Empty, Op::Publish(101), Op::Empty];
-        expected.extend([
-            Op::Republish(0xc000, b"test HTML\0".to_vec()),
-            Op::Republish(13, vec![0x41, 0, 0, 0]),
-        ]);
-        assert_eq!(board.ops, expected);
     }
 
     #[test]
