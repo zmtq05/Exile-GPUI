@@ -129,13 +129,9 @@ impl AppFolder {
             return Ok(None);
         }
         let marker = staged.join(VERSION);
-        match check_staged_file(&marker, MAX_MARKER_BYTES) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                remove_dir_if_present(&staged)?;
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
+        if allow_missing(check_staged_file(&marker, MAX_MARKER_BYTES))?.is_none() {
+            remove_dir_if_present(&staged)?;
+            return Ok(None);
         }
         let record = fs::read_to_string(marker)?;
         let (version, expected) = record
@@ -201,12 +197,10 @@ impl AppFolder {
         let Some(expected) = recorded_hash(&previous) else {
             return Ok(());
         };
-        match file_hash(&previous) {
-            Ok(hash) if hash == expected => fs::remove_file(&previous)?,
-            Ok(_) => return Ok(()),
-            // 수동으로 이름을 되돌렸으면 표시만 남는다.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        match allow_missing(file_hash(&previous))? {
+            Some(hash) if hash == expected => fs::remove_file(&previous)?,
+            Some(_) => return Ok(()),
+            None => {}
         }
         remove_file_if_present(&previous.with_extension(ROLLBACK_MARKER))
     }
@@ -343,33 +337,34 @@ fn restore_exe(previous: &Path, exe: &Path) -> io::Result<()> {
 
 fn recorded_hash(previous: &Path) -> Option<String> {
     let marker = previous.with_extension(ROLLBACK_MARKER);
-    let meta = fs::symlink_metadata(&marker).ok()?;
     let record_len = ROLLBACK_PREFIX.len() as u64 + 64;
-    if !meta.is_file() || is_link_or_reparse(&meta) || meta.len() != record_len {
+    if regular_file_len(&marker).ok()? != record_len {
         return None;
     }
-    match fs::symlink_metadata(previous) {
-        Ok(meta) if meta.is_file() && !is_link_or_reparse(&meta) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        _ => return None,
-    }
+    allow_missing(regular_file_len(previous)).ok()?;
     let record = fs::read_to_string(marker).ok()?;
     let hash = record.strip_prefix(ROLLBACK_PREFIX)?;
     valid_hash(hash).then(|| hash.to_owned())
 }
 
 fn staging_exists(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() && !is_link_or_reparse(&meta) => Ok(true),
-        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+    match allow_missing(fs::symlink_metadata(path))? {
+        Some(meta) if meta.is_dir() && !is_link_or_reparse(&meta) => Ok(true),
+        Some(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        None => Ok(false),
     }
 }
 
-fn check_staged_file(path: &Path, limit: u64) -> io::Result<()> {
+fn regular_file_len(path: &Path) -> io::Result<u64> {
     let meta = fs::symlink_metadata(path)?;
-    if !meta.is_file() || is_link_or_reparse(&meta) || !(1..=limit).contains(&meta.len()) {
+    if !meta.is_file() || is_link_or_reparse(&meta) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(meta.len())
+}
+
+fn check_staged_file(path: &Path, limit: u64) -> io::Result<()> {
+    if !(1..=limit).contains(&regular_file_len(path)?) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(())
@@ -388,18 +383,19 @@ fn remove_dir_if_present(path: &Path) -> io::Result<()> {
     }
     match fs::remove_dir(path) {
         Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-        result => ignore_missing(result),
+        result => allow_missing(result).map(drop),
     }
 }
 
 fn remove_file_if_present(path: &Path) -> io::Result<()> {
-    ignore_missing(fs::remove_file(path))
+    allow_missing(fs::remove_file(path)).map(drop)
 }
 
-fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
+fn allow_missing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -867,4 +863,6 @@ mod tests {
             );
         }
     }
+
+    include!("../tests/mutant_kills/app_release.rs");
 }

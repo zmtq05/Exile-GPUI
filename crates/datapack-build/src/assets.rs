@@ -330,7 +330,7 @@ fn alpha_bounds(image: &impl GenericImageView<Pixel = Rgba<u8>>) -> Option<(u32,
             bottom = bottom.max(y);
         }
     }
-    (left <= right && top <= bottom).then(|| (left, top, right - left + 1, bottom - top + 1))
+    (left != image.width()).then(|| (left, top, right - left + 1, bottom - top + 1))
 }
 
 fn save_png(pixels: &RgbaImage, path: &Path) -> anyhow::Result<()> {

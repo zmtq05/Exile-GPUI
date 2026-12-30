@@ -312,9 +312,8 @@ pub fn filter_tab_rows(
         .iter()
         .enumerate()
         .filter(|(index, row)| {
-            if let Some(name) = row_name {
-                return row.name == name
-                    && (!high_only || row.cells.iter().any(|cell| ranked(row, cell)));
+            if row_name.is_some_and(|name| row.name != name) {
+                return false;
             }
             if let Some(header) = focus {
                 return row

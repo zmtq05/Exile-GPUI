@@ -295,7 +295,7 @@ impl LayoutPick {
                 .map(|(position, &index)| {
                     shown(
                         index,
-                        (keyed && position < MAX_KEY).then_some(position as u8 + 1),
+                        (keyed && position < MAX_KEY).then(|| position as u8 + 1),
                     )
                 })
                 .chain(extras)
