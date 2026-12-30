@@ -1,6 +1,3 @@
-use quick_xml::Reader;
-use quick_xml::events::Event;
-
 use super::decode::decode;
 
 pub const MAX_NOTE_CHARS: usize = 64 * 1024;
@@ -100,53 +97,43 @@ pub fn notes_from_raw(raw: &str) -> Option<PobNotes> {
     parse_notes(&notes_text(&decode(raw).ok()?)?)
 }
 
+/// Read the first direct Notes child, even when empty. A partial document has no notes.
 pub fn notes_text(xml: &[u8]) -> Option<String> {
-    let mut reader = Reader::from_reader(xml);
-    let mut depth = 0usize;
-    let mut inside = None;
-    let mut text = String::new();
-    loop {
-        match reader.read_event().ok()? {
-            Event::Start(element) => {
-                depth += 1;
-                if inside.is_none() && depth == 2 && element.name().as_ref() == "Notes" {
-                    inside = Some(depth);
-                }
-            }
-            Event::End(_) => {
-                if inside == Some(depth) {
-                    break;
-                }
-                depth = depth.checked_sub(1)?;
-            }
-            Event::Text(chunk) if inside.is_some() => {
-                text.push_str(chunk.as_ref());
-            }
-            Event::CData(chunk) if inside.is_some() => {
-                text.push_str(chunk.as_ref());
-            }
-            Event::GeneralRef(reference) if inside.is_some() => {
-                if let Some(ch) = reference.resolve_char_ref().ok()? {
-                    text.push(ch);
-                } else {
-                    text.push_str(quick_xml::escape::resolve_predefined_entity(&reference)?);
-                }
-            }
-            Event::Eof => break,
-            Event::Empty(_)
-            | Event::Text(_)
-            | Event::CData(_)
-            | Event::Comment(_)
-            | Event::Decl(_)
-            | Event::PI(_)
-            | Event::DocType(_)
-            | Event::GeneralRef(_) => {}
-        }
-        if text.len() > MAX_NOTE_CHARS * 4 {
-            break;
-        }
+    #[derive(Clone, Copy)]
+    enum Scope {
+        Root,
+        Notes,
+        Ignored,
     }
-    Some(text)
+
+    let mut found = false;
+    let mut text = String::new();
+    let mut remaining = MAX_NOTE_CHARS;
+    super::xml::walk_xml(
+        xml,
+        None,
+        Scope::Root,
+        |element, parent, _| {
+            super::xml::attributes(element, |_, _| Ok(()))?;
+            Ok(match parent {
+                Scope::Root if !found && element.name().as_ref() == "Notes" => {
+                    found = true;
+                    Scope::Notes
+                }
+                Scope::Notes => Scope::Notes,
+                Scope::Root | Scope::Ignored => Scope::Ignored,
+            })
+        },
+        |scope, chunk| {
+            if matches!(scope, Scope::Notes) && remaining > 0 {
+                let mut chars = chunk.chars();
+                remaining -= chars.by_ref().take(remaining).count();
+                text.push_str(&chunk[..chunk.len() - chars.as_str().len()]);
+            }
+        },
+    )
+    .ok()?;
+    found.then_some(text)
 }
 
 pub fn parse_notes(text: &str) -> Option<PobNotes> {

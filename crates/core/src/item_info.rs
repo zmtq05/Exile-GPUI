@@ -6,7 +6,7 @@ use regex::Regex;
 
 use crate::datapack::DataPack;
 use crate::game::Game;
-use crate::number::decimal;
+use crate::number::{decimal, leading_number};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DamageRange {
@@ -16,7 +16,7 @@ pub struct DamageRange {
 
 impl DamageRange {
     pub fn average(self) -> f32 {
-        (self.min + self.max) / 2.
+        self.min.midpoint(self.max)
     }
 }
 
@@ -24,7 +24,7 @@ impl DamageRange {
 pub struct ItemStats {
     pub quality: Option<u32>,
     /// 물리 피해·방어 수치 표시값에 곱하면 퀄리티 20% 값이 되는 배율. 보일 값이 없으면 `None`이다.
-    q20_scale: Option<f32>,
+    q20_scale: Option<f64>,
     pub physical: Option<DamageRange>,
     pub elemental: Vec<DamageRange>,
     pub chaos: Option<DamageRange>,
@@ -40,10 +40,12 @@ pub struct ItemStats {
 impl ItemStats {
     fn dps(&self, ranges: impl IntoIterator<Item = DamageRange>) -> Option<f32> {
         // 공격 속도의 소수 오차가 DPS 반올림을 바꾸지 않도록 0.01회 단위로 곱한다.
-        let aps_hundredths = (self.attacks_per_second? * 100.).round();
+        let aps_hundredths = (f64::from(self.attacks_per_second?) * 100.).round();
         let mut ranges = ranges.into_iter().peekable();
         ranges.peek()?;
-        Some(ranges.map(DamageRange::average).sum::<f32>() * aps_hundredths / 100.)
+        let damage: f64 = ranges.map(|range| f64::from(range.average())).sum();
+        let dps = (damage * aps_hundredths / 100.) as f32;
+        dps.is_finite().then_some(dps)
     }
 
     pub fn physical_dps(&self) -> Option<f32> {
@@ -114,7 +116,8 @@ impl StatLine {
         }
     }
 
-    fn with_q20(label: &str, value: f32, scale: Option<f32>, places: usize) -> Self {
+    fn with_q20(label: &str, value: impl Into<f64>, scale: Option<f64>, places: usize) -> Self {
+        let value = value.into();
         Self {
             q20: scale.map(|scale| decimal(value * scale, places)),
             ..Self::new(label, decimal(value, places))
@@ -253,18 +256,12 @@ fn field_for(name: &str, pack: &DataPack) -> Option<Field> {
 }
 
 fn number(text: &str) -> Option<f32> {
-    let digits: String = text
-        .trim()
-        .trim_start_matches('+')
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
-        .filter(|&c| c != ',')
-        .collect();
-    digits.parse().ok()
+    leading_number::<f32>(text).filter(|v| v.is_finite() && v.is_sign_positive())
 }
 
 fn whole(text: &str) -> Option<u32> {
-    number(text).map(|value| value.round() as u32)
+    let value = leading_number::<f64>(text)?.round();
+    (value.is_sign_positive() && value <= f64::from(u32::MAX)).then_some(value as u32)
 }
 
 fn damage_ranges(value: &str) -> impl Iterator<Item = DamageRange> + '_ {
@@ -284,7 +281,7 @@ fn damage_ranges(value: &str) -> impl Iterator<Item = DamageRange> + '_ {
 /// PoE1 3.25부터 퀄리티는 물리 피해와 로컬 방어 수치에 곱연산이다.
 /// 하베스트 인챈트는 퀄리티가 이 수치 대신 다른 효과를 올리게 한다. 카카오 문구를 확인하지 못했으므로,
 /// 읽은 퀄리티 줄 말고 퀄리티를 말하는 줄이 하나라도 있으면 계산하지 않는다.
-fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f32> {
+fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f64> {
     match pack.meta.game {
         Game::Poe1 => {}
         Game::Poe2 => return None,
@@ -297,7 +294,7 @@ fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f32> {
         return None;
     }
     let quality = quality.unwrap_or(0);
-    (quality < 20).then(|| 120. / (100 + quality) as f32)
+    (quality < 20).then(|| 120. / f64::from(100 + quality))
 }
 
 /// 이름 줄 다음 칸(속성 칸)만 읽는다. 옵션 줄의 `물리 피해 N% 증가` 같은 글을 속성으로 읽지 않기 위해서다.
@@ -365,7 +362,7 @@ pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
         ("수호", stats.ward),
     ] {
         if let Some(value) = value.filter(|&value| value > 0) {
-            lines.push(StatLine::with_q20(label, value as f32, stats.q20_scale, 0));
+            lines.push(StatLine::with_q20(label, value, stats.q20_scale, 0));
         }
     }
     if !lines.is_empty()
@@ -429,43 +426,13 @@ fn parse_mod_header(line: &str) -> Option<ItemMod> {
     })
 }
 
-/// `43(40-49)`처럼 값 바로 뒤에 붙은 범위 괄호를 지운다.
-fn strip_ranges(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(open) = rest.find('(') {
-        let after_digit = rest[..open].ends_with(|c: char| c.is_ascii_digit());
-        let close = rest[open..].find(')').map(|end| open + end);
-        let is_range = close.is_some_and(|close| {
-            let body = &rest[open + 1..close];
-            !body.is_empty()
-                && body.contains('-')
-                && body
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '+'))
-        });
-        match close {
-            Some(close) if after_digit && is_range => {
-                out.push_str(&rest[..open]);
-                rest = &rest[close + 1..];
-            }
-            _ => {
-                out.push_str(&rest[..=open]);
-                rest = &rest[open + 1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// 복사본에 적힌 숫자만 사용한다. 퍼센트는 성능 등급이 아니라 작은 값에서 큰 값까지의 위치다.
 static COPIED_ROLL: LazyLock<Regex> = LazyLock::new(|| {
     const NUMBER: &str = r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?";
     Regex::new(&format!(r"^({NUMBER})\(({NUMBER})[-~–]({NUMBER})\)$")).unwrap()
 });
 
-fn append_unique_line(lines: &mut Vec<String>, line: &str) {
+fn append_mod_line(lines: &mut Vec<String>, line: &str, show_roll_positions: bool) {
     let mut text = String::with_capacity(line.len());
     let mut details = Vec::new();
     let mut from = 0;
@@ -483,20 +450,27 @@ fn append_unique_line(lines: &mut Vec<String>, line: &str) {
             b')' if depth > 0 => depth -= 1,
             _ => continue,
         }
-        if depth == 0
-            && let Some(detail) = copied_roll_detail(line, open, i)
-        {
-            text.push_str(&line[from..open]);
-            from = i + 1;
-            details.push(detail);
+        if depth != 0 {
+            continue;
         }
+        let Some([value, low, high]) = copied_roll(line, open, i) else {
+            continue;
+        };
+        if show_roll_positions {
+            let Some(position) = range_position(value, low, high) else {
+                continue;
+            };
+            details.push(format!("{value} ({low}~{high}), 범위 내 위치 {position}%"));
+        }
+        text.push_str(&line[from..open]);
+        from = i + 1;
     }
     text.push_str(&line[from..]);
     lines.push(text);
     lines.extend(details);
 }
 
-fn copied_roll_detail(line: &str, open: usize, close: usize) -> Option<String> {
+fn copied_roll(line: &str, open: usize, close: usize) -> Option<[&str; 3]> {
     let before = &line[..open];
     let left = before.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','));
     // "4(3-6)-8(7-9)"의 가운데 하이픈은 둘째 값의 부호가 아니다.
@@ -516,9 +490,7 @@ fn copied_roll_detail(line: &str, open: usize, close: usize) -> Option<String> {
     }
     let token = &line[prefix.len()..=close];
     let capture = COPIED_ROLL.captures(token.strip_prefix(',').unwrap_or(token))?;
-    let (_, [value, low, high]) = capture.extract();
-    let position = range_position(value, low, high)?;
-    Some(format!("{value} ({low}~{high}), 범위 내 위치 {position}%"))
+    Some(capture.extract().1)
 }
 
 // 복사한 소수를 같은 자릿수의 정수로 맞춘 뒤 반올림한다. 예: (2.01 - 2) / 0.08 = 12.5%.
@@ -555,11 +527,7 @@ pub fn mods(clip: &str, show_roll_positions: bool) -> Vec<ItemMod> {
             && !line.is_empty()
             && let Some(current) = mods.last_mut()
         {
-            if show_roll_positions {
-                append_unique_line(&mut current.lines, line);
-            } else {
-                current.lines.push(strip_ranges(line));
-            }
+            append_mod_line(&mut current.lines, line, show_roll_positions);
         }
     }
     mods

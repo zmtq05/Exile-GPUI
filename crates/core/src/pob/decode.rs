@@ -9,7 +9,7 @@ use super::PobError;
 const INPUT_LIMIT: usize = 2 * 1024 * 1024;
 const XML_LIMIT: usize = 64 * 1024 * 1024;
 
-/// Decodes raw XML or base64/zlib bytes without fetching links or parsing XML.
+/// Decodes raw XML or a single base64-encoded zlib stream without parsing XML.
 ///
 /// Limits apply to the original input bytes and inflated bytes, respectively.
 /// Raw XML retains its internal UTF-8 bytes after outer ASCII whitespace trim.
@@ -63,6 +63,9 @@ pub fn decode(input: &str) -> Result<Vec<u8>, PobError> {
     let mut overflow = [0; 1];
     if xml.len() == XML_LIMIT && decoder.read(&mut overflow).map_err(|_| PobError::Zlib)? != 0 {
         return Err(PobError::TooLarge { limit: XML_LIMIT });
+    }
+    if !decoder.into_inner().is_empty() {
+        return Err(PobError::Zlib);
     }
     Ok(xml)
 }
