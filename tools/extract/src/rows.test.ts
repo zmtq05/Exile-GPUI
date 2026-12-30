@@ -42,6 +42,24 @@ test("rows carry _index, refs, nulls, bigints", () => {
   assert.deepEqual(rows[1], { _index: 1, Id: "a1q2", Quest: null, Gems: [1, 2], Hash: "5" });
 });
 
+test("narrow and wide rows keep the same key order, absolute indexes and independent values", () => {
+  for (const width of [15, 16, 53]) {
+    const names = Array.from({ length: width }, (_, i) => `Column${i}`);
+    const columns = names.map((name, i) => ({
+      name, read: (index: number) => i === 0 ? [BigInt(index), undefined] : i + index,
+    }));
+    const rows = toRowObjects(columns, 3, 1024);
+    for (const [i, row] of rows.entries()) {
+      assert.deepEqual(Object.keys(row), ["_index", ...names]);
+      assert.equal(row._index, 1024 + i);
+      assert.deepEqual(row.Column0, [String(1024 + i), null]);
+      assert.equal(row[names[width - 1]], 1024 + i + width - 1);
+    }
+    columns[width - 1].read = index => index === 1025 ? NaN : index;
+    assert.throws(() => toRowObjects(columns, 3, 1024), new RegExp(`Column${width - 1}\\[1025\\]`));
+  }
+});
+
 test("a missing value stays null in a nested array but corrupt numbers do not become null", () => {
   const rows = toRowObjects([{ name: "Values", read: () => [[undefined, 42n], null] }], 1);
   assert.deepEqual(rows, [{ _index: 0, Values: [[null, "42"], null] }]);

@@ -20,9 +20,14 @@ function normalize(value: unknown): unknown {
 /** 중간 행렬 없이 표의 열을 원본에서 읽어 바로 행 객체에 쓴다. */
 export function toRowObjects(columns: { name: string; read: (index: number) => unknown }[], count: number, start = 0): Record<string, unknown>[] {
   const rows = new Array<Record<string, unknown>>(count);
+  // 큰 표에서 열을 하나씩 추가하면 V8이 각 행을 사전으로 바꾼다.
+  // 열 순서와 _index 자리를 미리 잡고 값만 채운다. 좁은 표는 복사 비용이 더 크다.
+  const template = columns.length >= 16
+    ? Object.fromEntries([["_index", 0], ...columns.map(({ name }) => [name, null])])
+    : undefined;
   for (let offset = 0; offset < count; offset++) {
     const index = start + offset;
-    const obj: Record<string, unknown> = { _index: index };
+    const obj: Record<string, unknown> = template ? { ...template, _index: index } : { _index: index };
     for (const { name, read } of columns) {
       try {
         obj[name] = normalize(read(index));
