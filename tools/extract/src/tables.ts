@@ -3,7 +3,7 @@ import path from "node:path";
 import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, releaseIndex, reportExtractionError } from "./bundles.ts";
 import { publishDirectory } from "./publish.ts";
 import { ensureSchema, sha256, TOOL } from "./schema.ts";
-import { extractStatDescriptions, extractTables } from "./table_data.ts";
+import { extractStatDescriptions, extractTables, tableSources } from "./table_data.ts";
 
 const SCHEMA_PATH = path.join(EXTRACT_DIR, "schema", "schema.min.json");
 const SCHEMA_SOURCE_PATH = path.join(EXTRACT_DIR, "schema", "source.json");
@@ -16,7 +16,7 @@ async function main(): Promise<void> {
       schemaPath: SCHEMA_PATH,
       sourcePath: SCHEMA_SOURCE_PATH,
     });
-    const { indexBin, readGameFile } = await openPatch(game, patch);
+    const { indexBin, readGameFile } = await openPatch(game, patch, undefined, tableSources(game));
     const indexSha = sha256(indexBin);
     releaseIndex(indexBin);
     await extractTables(game, staging, schema, readGameFile);

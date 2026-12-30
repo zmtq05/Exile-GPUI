@@ -199,11 +199,32 @@ async function* statText(file: Uint8Array, source: string) {
   if (!nonempty) throw new Error(`${source} 파일이 비어 있다.`);
 }
 
-export async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
+function tableNames(game: Game) {
+  return game === "poe1" ? TABLES : Object.keys(POE2_COLUMNS);
+}
+
+function datSource(game: Game, name: string, language: string) {
+  const root = game === "poe1" ? "Data" : "Data/Balance";
+  const dir = language === "English" ? root : `${root}/${language}`;
+  return `${dir}/${name}.datc64`;
+}
+
+function statSource(game: Game, name: string) {
   const root = game === "poe1" ? "Metadata" : "Data";
+  return `${root}/StatDescriptions/${name}.csd`;
+}
+
+export function tableSources(game: Game): string[] {
+  return [
+    ...tableNames(game).flatMap(name => LANGUAGES.map(language => datSource(game, name, language))),
+    ...STAT_DESCRIPTIONS.map(name => statSource(game, name)),
+  ];
+}
+
+export async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
   const outDir = path.join(staging, "StatDescriptions");
   for (const name of STAT_DESCRIPTIONS) {
-    const source = `${root}/StatDescriptions/${name}.csd`;
+    const source = statSource(game, name);
     const file = await readGameFile(source);
     if (!file) throw new Error(`${source} 파일이 색인에 없다.`);
     await atomicWriteFile(path.join(outDir, `${name}.csd`), statText(file, source));
@@ -213,9 +234,7 @@ export async function extractStatDescriptions(game: Game, staging: string, readG
 
 export async function extractTables(game: Game, staging: string, schema: SchemaFile, readGameFile: ReadGameFile): Promise<void> {
   const validFor = game === "poe1" ? 0x01 : 0x02;
-  const englishDir = game === "poe1" ? "Data" : "Data/Balance";
-  const names = game === "poe1" ? TABLES : Object.keys(POE2_COLUMNS);
-  const tables = names.map(name => {
+  const tables = tableNames(game).map(name => {
     const table = schema.tables.find(t => t.name === name && (t.validFor & validFor));
     if (!table) throw new Error(`스키마에 ${game}용 표 ${name}이 없다.`);
     return table;
@@ -227,8 +246,7 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
     const name = table.name;
     let english: TableResult | undefined;
     for (const language of LANGUAGES) {
-      const languageDir = language === "English" ? englishDir : `${englishDir}/${language}`;
-      const source = `${languageDir}/${name}.datc64`;
+      const source = datSource(game, name, language);
       const target = path.join(staging, language, `${name}.json`);
       const file = await readGameFile(source);
       if (!file) {

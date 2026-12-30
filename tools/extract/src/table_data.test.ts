@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { extractStatDescriptions, extractTables, readTableBatches, writeTable } from "./table_data.ts";
+import { extractStatDescriptions, extractTables, readTableBatches, tableSources, writeTable } from "./table_data.ts";
 import { publishDirectory } from "./publish.ts";
 import { KOREAN_CHECKS, POE1_COLUMNS, POE2_COLUMNS, STAT_DESCRIPTIONS, TABLES } from "./config.ts";
 import type { SchemaTable } from "./schema.ts";
@@ -192,6 +192,11 @@ for (const game of ["poe1", "poe2"] as const) {
       return dat(1, Buffer.concat(offsets), Buffer.concat([english, value]));
     });
     assert.equal(calls.size, names.length * 2);
+    await extractStatDescriptions(game, root, async file => {
+      calls.add(file);
+      return Buffer.from("stat", "utf16le");
+    });
+    assert.deepEqual(tableSources(game), [...calls]);
     assert.equal((await readdir(path.join(root, "Korean"))).length, names.length);
     for (const [i, name] of names.entries()) {
       const en = await readFile(path.join(root, "English", `${name}.json`), "utf8");

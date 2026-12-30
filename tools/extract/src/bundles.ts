@@ -142,8 +142,8 @@ function readSlice(bytes: Uint8Array, size: number, offset: number, out: Uint8Ar
 }
 
 export function isGamePath(name: string): boolean {
-  return !/[\\:\x00-\x1f?#%]/.test(name)
-    && name.split("/").every(part => part && part !== "." && part !== "..");
+  // 구분자 사이에 점이 0~2개뿐인 경우는 빈 이름, "." 또는 ".."이다.
+  return !/[\\:\x00-\x1f?#%]|(?:^|\/)\.{0,2}(?:\/|$)/.test(name);
 }
 
 export function flatGamePath(name: string): string {
@@ -172,22 +172,23 @@ function fileKey(path: string): bigint {
 }
 
 // readIndexBundle은 잘린 디렉터리 목록도 subarray로 잘라 반환한다.
-function readCheckedIndex(bundle: Uint8Array, size: number) {
+function readCheckedIndex(bundle: Uint8Array, size: number, paths?: readonly string[]) {
   const invalid = () => new Error("번들 색인의 경로, 크기 또는 참조가 잘못됐다.");
-  const readView = (offset: number, length: number) =>
-    new DataView(readSlice(bundle, size, offset, new Uint8Array(length)).buffer);
+  const readHeader = (length: number) =>
+    new DataView(readSlice(bundle, size, 0, new Uint8Array(length)).buffer);
   // 두 게임의 번들 이름 목록은 4 MiB 안에 들어간다. 목록이 커지면 필요한 만큼 늘린다.
-  let header = readView(0, Math.min(size, 4 * 1024 * 1024));
+  let header = readHeader(Math.min(size, 4 * 1024 * 1024));
   function headerInt(offset: number) {
     if (offset + 4 > size) throw invalid();
     if (offset + 4 > header.byteLength) {
-      header = readView(0, Math.min(size, Math.max(offset + 4, header.byteLength * 2)));
+      header = readHeader(Math.min(size, Math.max(offset + 4, header.byteLength * 2)));
     }
     return header.getInt32(offset, true);
   }
   const count = headerInt(0);
   if (count <= 0 || count > size / 9) throw invalid();
-  const bundles: { name: string; size: number }[] = [];
+  const names: string[] = [];
+  const sizes: number[] = [];
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pos = 4;
   for (let i = 0; i < count; i++) {
@@ -198,52 +199,91 @@ function readCheckedIndex(bundle: Uint8Array, size: number) {
     const name = decoder.decode(new Uint8Array(header.buffer, pos, n));
     pos += n + 4;
     if (length < 0 || !isGamePath(name)) throw invalid();
-    bundles.push({ name: `${name}.bundle.bin`, size: length });
+    names.push(name);
+    sizes.push(length);
   }
   const files = headerInt(pos);
   pos += 4;
   const end = pos + 20 * files + 4;
   if (files <= 0 || end > size) throw invalid();
-  const view = header.byteLength === size
-    ? new DataView(header.buffer, pos, end - pos)
-    : readView(pos, end - pos);
-  const directories = view.getInt32(20 * files, true);
-  if (directories < 0 || end + directories * 20 > size) throw invalid();
+  const loaded = header.byteLength === size;
+  const records = loaded ? new Uint8Array(header.buffer, pos, end - pos)
+    : paths ? new Uint8Array(header.buffer) : new Uint8Array(end - pos);
 
-  // 조회에 쓰지 않는 경로 목록도 검증하지만 한 번에 한 조각만 푼다.
-  if (header.byteLength < size) {
-    const scratch = new Uint8Array(header.buffer);
+  // 경로 목록도 끝까지 풀어 본다. 아직 쓰기 전인 파일 레코드 버퍼를 재사용한다.
+  if (!loaded) {
+    const scratch = records.length >= header.byteLength ? records : new Uint8Array(header.buffer);
     for (let start = end; start < size; start += scratch.length) {
       readSlice(bundle, size, start, scratch.subarray(0, size - start));
     }
   }
 
-  // getFileInfo는 매번 모든 바이트에서 키를 찾아 레코드 경계에 걸친 값도 읽는다.
-  // 검증할 때 하위 16비트가 같은 레코드만 연결한다. 파일당 4바이트, 원래 순서로 조회한다.
+  // 표는 키의 하위 16비트가 맞는 후보만 대조한다. 시트 경로가 나중에 정해지는
+  // 아이콘은 같은 하위 16비트끼리 연결해 두고 요청이 오면 전체 키를 대조한다.
   const first = new Int32Array(1 << 16).fill(-1);
-  const next = new Int32Array(files);
-  for (let i = files - 1; i >= 0; i--) {
-    const start = 20 * i;
-    const id = view.getInt32(start + 8, true);
-    const offset = view.getInt32(start + 12, true);
-    const length = view.getInt32(start + 16, true);
-    if (id < 0 || id >= count || offset < 0 || length < 0 || offset + length > bundles[id].size) throw invalid();
-    const bucket = view.getUint16(start, true);
-    next[i] = first[bucket];
-    first[bucket] = i;
+  const next = new Int32Array(paths ? 0 : files);
+  const matches = paths && new Map<bigint, FileInfo | null>(paths.map(path => [fileKey(path), null]));
+  if (matches) {
+    for (const key of matches.keys()) first[Number(key & 0xffffn)] = 0;
   }
-  return fileLookup(view, bundles, first, next);
+
+  // 마지막 조각의 디렉터리 수 4바이트를 남긴다. 역순으로 검사해 중복 키는 첫 레코드를 쓴다.
+  const view = new DataView(records.buffer, records.byteOffset, records.length);
+  const capacity = Math.floor((records.length - 4) / 20);
+  for (let stop = files; stop > 0; stop -= capacity) {
+    const begin = Math.max(0, stop - capacity);
+    const length = 20 * (stop - begin);
+    if (!loaded) {
+      readSlice(bundle, size, pos + 20 * begin, records.subarray(0, stop === files ? length + 4 : length));
+    }
+    if (stop === files) {
+      const directories = view.getInt32(length, true);
+      if (directories < 0 || end + directories * 20 > size) throw invalid();
+    }
+    for (let i = stop - begin - 1; i >= 0; i--) {
+      const start = 20 * i;
+      const id = view.getInt32(start + 8, true);
+      const offset = view.getInt32(start + 12, true);
+      const bytes = view.getInt32(start + 16, true);
+      if (id < 0 || id >= count || offset < 0 || bytes < 0 || offset + bytes > sizes[id]) throw invalid();
+      const bucket = view.getUint16(start, true);
+      if (matches) {
+        if (first[bucket] < 0) continue;
+        const key = view.getBigUint64(start, true);
+        if (matches.has(key)) matches.set(key, fileInfo(view, start, names, sizes));
+      } else {
+        next[i] = first[bucket];
+        first[bucket] = i;
+      }
+    }
+  }
+  return matches ? selectedLookup(matches) : fileLookup(view, names, sizes, first, next);
 }
 
-// 반환하는 클로저가 readView와 스코프를 공유하면 압축 색인과 임시 버퍼까지 살아남는다.
-function fileLookup(view: DataView, bundles: { name: string; size: number }[], first: Int32Array, next: Int32Array) {
+type FileInfo = { bundle: { name: string; size: number }; offset: number; length: number };
+
+function fileInfo(view: DataView, start: number, names: string[], sizes: number[]): FileInfo {
+  const id = view.getInt32(start + 8, true);
+  const bundle = { name: `${names[id]}.bundle.bin`, size: sizes[id] };
+  return { bundle, offset: view.getInt32(start + 12, true), length: view.getInt32(start + 16, true) };
+}
+
+// 조회 함수가 readHeader와 스코프를 공유하면 압축 색인과 임시 버퍼까지 살아남는다.
+function selectedLookup(matches: Map<bigint, FileInfo | null>) {
+  return (path: string) => {
+    const info = matches.get(fileKey(path));
+    if (info === undefined) throw new Error(`요청 목록에 없는 파일: ${path}`);
+    return info;
+  };
+}
+
+function fileLookup(view: DataView, names: string[], sizes: number[], first: Int32Array, next: Int32Array) {
   return (path: string) => {
     const key = fileKey(path);
     for (let i = first[Number(key & 0xffffn)]; i >= 0; i = next[i]) {
       const start = 20 * i;
       if (view.getBigUint64(start, true) === key) {
-        const bundle = bundles[view.getInt32(start + 8, true)];
-        return { bundle, offset: view.getInt32(start + 12, true), length: view.getInt32(start + 16, true) };
+        return fileInfo(view, start, names, sizes);
       }
     }
     return null;
@@ -281,8 +321,9 @@ export function releaseIndex(indexBin: Uint8Array): void {
   }
 }
 
+/** paths를 지정하면 색인 전체를 검증한 뒤 이 경로의 조회 결과만 남긴다. */
 export async function openPatch(
-  game: Game, patch: string, cacheRoot = CACHE_ROOT,
+  game: Game, patch: string, cacheRoot = CACHE_ROOT, paths?: readonly string[],
 ): Promise<{ indexBin: Uint8Array; readGameFile: ReadGameFile }> {
   checkPatch(game, patch);
   const source = {
@@ -290,7 +331,7 @@ export async function openPatch(
     url: `${CDN_HOST[game]}/${patch}/Bundles2`,
   };
   const { indexBin, lookup } = await fetchBundle(source, "_.index.bin", (indexBin, size) => {
-    return { indexBin, lookup: readCheckedIndex(indexBin, size) };
+    return { indexBin, lookup: readCheckedIndex(indexBin, size, paths) };
   });
 
   return {

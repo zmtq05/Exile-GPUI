@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { markAsUntransferable } from "node:worker_threads";
-import { openPatch, parsePatch, rawPatchDir, releaseIndex, REPO_ROOT } from "./bundles.ts";
+import { isGamePath, openPatch, parsePatch, rawPatchDir, releaseIndex, REPO_ROOT } from "./bundles.ts";
 
 function bundle(...chunks: Buffer[]): Buffer {
   const header = Buffer.alloc(60 + 4 * chunks.length);
@@ -49,8 +49,19 @@ async function cache(t: TestContext, download: Buffer) {
   await mkdir(dir);
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array(download)));
   t.mock.method(globalThis, "setTimeout", (callback: () => void) => queueMicrotask(callback));
-  return { dir, open: () => openPatch("poe1", patch, root), fetch, log, warn };
+  return { dir, open: (paths?: readonly string[]) => openPatch("poe1", patch, root, paths), fetch, log, warn };
 }
+
+test("game paths reject empty and dot segments without rejecting embedded dots", () => {
+  for (const part of ["", ".", "..", "\0", "\\", ":", "?", "#", "%", "\x1f"]) {
+    for (const name of [part, part + "/x", "x/" + part, "x/" + part + "/y"]) {
+      assert.equal(isGamePath(name), false, JSON.stringify(name));
+    }
+  }
+  for (const name of ["...", ".images/2..", "한글/.../a@b.dds", "x/.hidden/a.b.c"]) {
+    assert.equal(isGamePath(name), true, name);
+  }
+});
 
 test("a truncated cached index is replaced once and the repaired cache is reused", async t => {
   const { dir, open, fetch, log, warn } = await cache(t, index);
@@ -258,9 +269,39 @@ test("a late file record survives multiple windows and a broken unused suffix is
   assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("bcd"));
   assert.ok(bytes.equals(indexBin));
   assert.equal(fetch.mock.callCount(), 0);
+  const selected = await open(["TEST", "absent"]);
+  releaseIndex(selected.indexBin);
+  assert.deepEqual(await selected.readGameFile("test"), new TextEncoder().encode("bcd"));
+  assert.equal(await selected.readGameFile("absent"), null);
+  await assert.rejects(selected.readGameFile("undeclared"), /undeclared/);
   bytes[bytes.length - 256 * 1024 - 2] = 0;
-  await writeFile(cached, bytes);
-  await open();
+  for (const paths of [undefined, ["test"]]) {
+    await writeFile(cached, bytes);
+    await open(paths);
+    assert.deepEqual(await readFile(cached), index);
+  }
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("filtered lookup keeps the first match across windows and checks unrequested records", async t => {
+  const count = 420_000;
+  const head = Buffer.concat([words(1, 1), Buffer.from("x"), words(5, count)]);
+  const raw = Buffer.alloc(head.length + 20 * count + 4);
+  head.copy(raw);
+  const key = Buffer.from("8dcd66b69382cfe1", "hex");
+  const last = head.length + 20 * (count - 1);
+  Buffer.concat([key, words(0, 1, 1)]).copy(raw, head.length);
+  Buffer.concat([key, words(0, 4, 1)]).copy(raw, last);
+  const { open, dir, fetch } = await cache(t, index);
+  const cached = path.join(dir, "_.index.bin");
+  await writeFile(cached, chunked(raw));
+  await writeFile(path.join(dir, "x.bundle.bin"), data);
+  const { readGameFile } = await open(["test", "TEST"]);
+  assert.deepEqual(await readGameFile("test"), Uint8Array.of(98));
+  assert.equal(fetch.mock.callCount(), 0);
+  raw.writeInt32LE(1, head.length + 20 * 210_000 + 8);
+  await writeFile(cached, chunked(raw));
+  await open(["test"]);
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(await readFile(cached), index);
 });
@@ -296,11 +337,13 @@ test("lookup matches all eight key bytes for UTF-8 paths and variable-length tai
   const { open, dir, fetch } = await cache(t, data);
   await writeFile(path.join(dir, "_.index.bin"), bundle(raw));
   await writeFile(path.join(dir, "y.bundle.bin"), bundle(Buffer.from(paths.map((_, i) => i))));
-  const { readGameFile } = await open();
-  for (const [i, [name]] of paths.entries()) {
-    assert.deepEqual(await readGameFile(name.toUpperCase()), Uint8Array.of(i));
+  for (const selection of [undefined, [...paths.map(([name]) => name), "not present"]]) {
+    const { readGameFile } = await open(selection);
+    for (const [i, [name]] of paths.entries()) {
+      assert.deepEqual(await readGameFile(name.toUpperCase()), Uint8Array.of(i));
+    }
+    assert.equal(await readGameFile("not present"), null);
   }
-  assert.equal(await readGameFile("not present"), null);
   assert.equal(fetch.mock.callCount(), 0);
 });
 
