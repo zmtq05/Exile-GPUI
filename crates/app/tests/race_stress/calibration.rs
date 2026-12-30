@@ -8,7 +8,10 @@ use crate::{
 };
 use exile_core::detect::{CaptureMethod, Image};
 use exile_platform::hook::{CalibrationKey, HookEvent};
-use gpui::{AsyncApp, Modifiers, MouseButton, TestAppContext, TestBackgroundExecutorExt as _};
+use gpui::{
+    AsyncApp, Modifiers, MouseButton, MouseDownEvent, PlatformInput, TestAppContext,
+    TestBackgroundExecutorExt as _, point, px,
+};
 
 fn show_capture(c: &mut Coordinator, cx: &mut AsyncApp, id: u64) {
     c.calibration.view.update(cx, |view, cx| {
@@ -121,6 +124,44 @@ async fn recapturing_after_escape_drops_the_old_press_and_keyboard_adjustments(
         }
     }
 
+    c.menu_tx
+        .try_send(key(old, CalibrationKey::Cancel))
+        .unwrap();
+    drain(&mut c, &mut cx).await;
+    show_capture(&mut c, &mut cx, old + 1);
+    let scale = editor.update(|window, _| window.scale_factor());
+    let start = point(px(4. / scale), px(5. / scale));
+    let end = point(px(22. / scale), px(25. / scale));
+    let selection = |app: &TestAppContext| {
+        view.read_with(app, |view, _| view.state.as_ref().unwrap().rect.unwrap())
+    };
+    let original = selection(app);
+    editor.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    release_left(&mut editor, end);
+    assert_eq!(selection(app), original, "이전 화면에서 시작한 드래그");
+    editor.run_until_parked_with_frame();
+    editor.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    editor.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    assert_eq!(
+        selection(app),
+        PhysicalRect {
+            x: 4,
+            y: 5,
+            width: 18,
+            height: 20
+        }
+    );
+    editor.run_until_parked_with_frame();
     let toggle = editor.debug_bounds("calibrate-move").unwrap().center();
     editor.simulate_click(toggle, Modifiers::default());
     editor.run_until_parked_with_frame();

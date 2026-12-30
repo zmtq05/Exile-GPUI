@@ -303,16 +303,28 @@ impl Render for CalibrateView {
             Some(image) => ("calibrate", image.id.0).into(),
             None => "calibrate".into(),
         };
-        let mut root = div()
+        let root = div()
             .id(root_id)
             .relative()
             .size_full()
             .overflow_hidden()
-            .cursor_crosshair()
+            .cursor_crosshair();
+        let (Some(state), Some(image)) = (&self.state, &self.render_image) else {
+            return root;
+        };
+        let image_id = image.id;
+        let is_current = move |view: &Self| {
+            view.render_image
+                .as_ref()
+                .is_some_and(|image| image.id == image_id)
+        };
+        let mut root = root
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
-                    if let Some(state) = &mut view.state {
+                cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    if is_current(view)
+                        && let Some(state) = &mut view.state
+                    {
                         state.begin_drag(physical_point(event.position, window.scale_factor()));
                         cx.notify();
                     }
@@ -320,9 +332,6 @@ impl Render for CalibrateView {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released));
-        let (Some(state), Some(image)) = (&self.state, &self.render_image) else {
-            return root;
-        };
         root = root.child(
             canvas(
                 |_, _, _| (),
@@ -455,12 +464,6 @@ impl Render for CalibrateView {
                 if self.panel_left { inset } else { right },
                 inset,
             )
-        };
-        let image_id = image.id;
-        let is_current = move |view: &Self| {
-            view.render_image
-                .as_ref()
-                .is_some_and(|image| image.id == image_id)
         };
         let save = cx.listener(move |view, _: &ClickEvent, _, cx| {
             if is_current(view) && view.state.as_ref().is_some_and(CalibrateState::can_save) {
