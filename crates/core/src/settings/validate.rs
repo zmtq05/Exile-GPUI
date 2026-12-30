@@ -5,7 +5,7 @@ use serde::de::{self, Deserializer};
 
 use crate::chat_macros::{
     CHAT_GROUP_SETTING_NAMES, MAX_CHAT_COMMANDS, MAX_CHAT_GROUPS, chat_group_setting_index,
-    check_group_name, command_line,
+    check_group_name, normalize_command,
 };
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
@@ -464,7 +464,7 @@ fn validate_for_game(
         group
             .commands
             .iter()
-            .find_map(|command| command_line(command).err())
+            .find_map(|command| normalize_command(command).err())
     }) {
         errors.push(FieldError {
             key: Some(ChatMacroGroups),

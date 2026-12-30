@@ -64,7 +64,7 @@ impl ChatGroup {
     pub fn short_command(&self, game: Game) -> Option<&str> {
         self.commands
             .first()
-            .map(|command| command.trim())
+            .map(String::as_str)
             .filter(|command| command_available(command, game))
     }
 
@@ -74,7 +74,7 @@ impl ChatGroup {
             .unwrap_or_default()
             .iter()
             .filter(|command| command_available(command, game))
-            .map(|command| command.trim().to_owned())
+            .cloned()
             .collect()
     }
 }
@@ -174,24 +174,24 @@ pub fn check_group_name(name: &str) -> Result<(), &'static str> {
 
 fn group_commands<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     let mut commands = Vec::<String>::deserialize(d)?;
-    normalize_loaded_commands(&mut commands).map_err(de::Error::custom)?;
+    normalize_commands(&mut commands).map_err(de::Error::custom)?;
     Ok(commands)
 }
 
-fn normalize_loaded_commands(commands: &mut [String]) -> Result<(), &'static str> {
+pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static str> {
     if commands.len() > MAX_CHAT_COMMANDS {
         return Err("그룹당 명령은 최대 9개입니다");
     }
     for command in commands {
-        let normalized = command_line(command)?;
-        if normalized != command && !command.chars().any(char::is_control) {
+        let normalized = normalize_command(command)?;
+        if normalized != command {
             *command = normalized.to_owned();
         }
     }
     Ok(())
 }
 
-pub(crate) fn command_line(command: &str) -> Result<&str, &'static str> {
+pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
     if command.contains('\0') {
         return Err("채팅 명령에는 NUL 문자를 사용할 수 없습니다");
     }
@@ -200,30 +200,6 @@ pub(crate) fn command_line(command: &str) -> Result<&str, &'static str> {
         return Err("채팅 명령은 비어 있지 않은 한 줄이어야 합니다");
     }
     Ok(trimmed)
-}
-
-pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
-    let trimmed = command_line(command)?;
-    if command.chars().any(char::is_control) {
-        return Err("채팅 명령에서 탭 등 제어 문자를 지워 주세요");
-    }
-    Ok(trimmed)
-}
-
-pub fn command_for_input(command: &str) -> Result<std::borrow::Cow<'_, str>, &'static str> {
-    let text = command_line(command)?;
-    if !text.chars().any(char::is_control) {
-        return Ok(text.into());
-    }
-    Ok(text
-        .chars()
-        .map(|c| match c {
-            '\t' | '\u{b}' | '\u{c}' => ' ',
-            c if c.is_control() => char::REPLACEMENT_CHARACTER,
-            c => c,
-        })
-        .collect::<String>()
-        .into())
 }
 
 const FAST_TRAVEL_SHORT: &str = "hideout";
@@ -242,7 +218,7 @@ pub fn fast_travel_available(destination: &str, game: Game) -> bool {
 
 /// 알려진 빠른 이동 목적지 명령(`/hideout`, `/kingsmarch` 등)이면 목적지 이름을 돌려준다.
 pub fn known_travel_destination(command: &str) -> Option<&'static str> {
-    let destination = command.trim().strip_prefix('/')?;
+    let destination = command.strip_prefix('/')?;
     if destination == FAST_TRAVEL_SHORT {
         return Some(FAST_TRAVEL_SHORT);
     }
@@ -256,7 +232,7 @@ pub fn command_available(command: &str, game: Game) -> bool {
     match game {
         Game::Poe1 => true,
         Game::Poe2 => {
-            let Some(destination) = command.trim().strip_prefix('/') else {
+            let Some(destination) = command.strip_prefix('/') else {
                 return true;
             };
             !FAST_TRAVEL_DESTINATIONS.contains(&destination)
