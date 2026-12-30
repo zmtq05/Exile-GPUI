@@ -3,11 +3,14 @@ from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import sys
+import textwrap
 import unittest
 from unittest.mock import patch
 
 import bench_replay as replay
 import build_mirror as mirror
+import bench_workflow as workflow
 
 
 class ReplayTests(unittest.TestCase):
@@ -120,3 +123,53 @@ class ReplayTests(unittest.TestCase):
             self.assertRaisesRegex(AssertionError, "bytes"),
         ):
             replay.benchmark(self.previous, [("current", mirror)], "offline", raw=False)
+
+    def test_validation_measures_every_feed_and_omits_warmups(self):
+        output = StringIO()
+        with (
+            patch.multiple(replay, WARMUPS=1, SAMPLES=2, REPEATS=2),
+            patch.object(mirror, "check_overview", wraps=mirror.check_overview) as validate,
+            redirect_stdout(output),
+        ):
+            replay.benchmark(self.previous, [("current", mirror)], "validate", raw=True)
+        # workload() verifies the snapshots once before the six timed validation passes.
+        self.assertEqual(validate.call_count, 7 * (sum(map(len, mirror.FETCH_TYPES.values())) - 2))
+        self.assertIn("validate current n=2x2", output.getvalue())
+
+    def test_workflow_check_matches_the_deployed_script(self):
+        source = Path(__file__).resolve().parents[2] / ".github/workflows/market-mirror.yml"
+        block = source.read_text(encoding="utf-8").split("Preserve unchanged snapshots and validate", 1)[1]
+        body = block.split("python3 -B - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
+        self.assertEqual(workflow.CHECK, textwrap.dedent(body) + "\n")
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/status").exists(), "Linux wait4 RSS")
+    def test_workflow_measures_fresh_processes_and_preserves_inputs(self):
+        output = StringIO()
+        modules = [("current", Path(mirror.__file__).resolve())]
+        with patch.object(replay, "WARMUPS", 0), redirect_stdout(output):
+            workflow.benchmark(self.previous, modules, raw=True, samples_per_side=1)
+        report = output.getvalue()
+        self.assertIn("unavailable=2", report)
+        self.assertIn(f"unavailable={2 + sum(map(len, mirror.FETCH_TYPES.values()))}", report)
+        runs = [json.loads(line) for line in report.splitlines() if line.startswith("[")]
+        self.assertEqual(list(map(len, runs)), [1, 1])
+        for (row,) in runs:
+            self.assertAlmostEqual(row["build_ms"] + row["check_ms"], row["ms"])
+            self.assertGreater(min(row.values()), 0)
+            self.assertGreater(row["check_kib"], row["parent_kib"])
+            self.assertGreaterEqual(row["rss_kib"], row["check_kib"])
+        self.assertEqual({p: p.read_bytes() for p in self.previous.iterdir()}, self.prior)
+
+    def test_workflow_rejects_wrong_failure_counts_and_changed_output_bytes(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "dist").mkdir()
+        (root / "dist/poe1.json").write_bytes(b"{} ")
+        step = {"messages": []}
+        for failures, expected in [(1, "request failures"), (0, "output changed")]:
+            with (
+                self.subTest(failures=failures), patch.object(workflow, "run_step", return_value=step),
+                self.assertRaisesRegex(AssertionError, expected),
+            ):
+                workflow.run_workflow(root, Path(mirror.__file__), 1, {"poe1.json": b"{}"}, failures)

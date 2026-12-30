@@ -77,6 +77,8 @@ class MirrorTests(unittest.TestCase):
             BODY.replace('"lines":', '"items":[{"id":"x","name":""}],"lines":'),
             BODY.replace('"lines":', '"items":[{"id":"x","name":"A"},{"id":"x","name":"B"}],"lines":'),
             BODY.replace('"lines":', '"items":[null],"lines":'),
+            BODY.replace('"lines":', '"items":{},"lines":'),
+            BODY.replace(":2", ':2,"sparkline":[]'),
             BODY.replace('"lines":', '"lines":null,"other":'),
             BODY.replace('"primary":', '"rates":{"":1},"primary":'),
             BODY.replace(":2", ':2,"sparkline":{"data":false}'),
@@ -114,6 +116,13 @@ class MirrorTests(unittest.TestCase):
             with self.subTest(body=bad), self.assertRaises(ValueError):
                 check_overview(bad)
             check_overview(good)
+
+    def test_decoder_recursion_is_a_validation_error_and_the_next_call_recovers(self):
+        # C and pure Python scanners can hit different nesting limits.
+        with patch("build_mirror.RESPONSE_DECODER.raw_decode", side_effect=RecursionError):
+            with self.assertRaisesRegex(ValueError, "중첩"):
+                check_overview(BODY)
+        check_overview(BODY)
 
     def test_quote_needs_a_unit_usable_by_that_game(self):
         for game, primary, rates, usable in [
