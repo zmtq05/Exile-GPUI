@@ -1,17 +1,13 @@
 """poe.ninja의 리그와 시세 원문을 게임별 JSON으로 모은다."""
 
-import argparse
-from http.client import HTTPException
+from collections.abc import Callable
 import json
 import math
 import os
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile
 import time
-from typing import Callable
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 
 MIRROR_SIZE_LIMIT = 16 * 1024 * 1024
@@ -164,6 +160,9 @@ def check_groups(game: str, leagues: dict) -> None:
 
 
 def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_leagues=4):
+    # 결과만 확인하는 워크플로에서는 HTTP 모듈을 불러오지 않는다.
+    from http.client import HTTPException
+
     if game not in FETCH_TYPES or type(max_leagues) is not int or max_leagues < 1:
         raise ValueError("게임 종류 또는 최대 리그 수가 잘못됐습니다")
     if (
@@ -256,6 +255,8 @@ def read_limited(source, label: str, expected: int | None = None) -> str:
 
 
 def write_mirror(path: Path, mirror: dict) -> None:
+    from tempfile import NamedTemporaryFile
+
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
     output = NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
     temp = Path(output.name)
@@ -276,6 +277,9 @@ def write_mirror(path: Path, mirror: dict) -> None:
 
 
 def main():
+    import argparse
+    from urllib.request import Request, urlopen
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game", choices=["all", *FETCH_TYPES], default="all")
     parser.add_argument("--out-dir", type=Path, required=True)

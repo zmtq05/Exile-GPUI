@@ -5,6 +5,7 @@ from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import re
+from runpy import run_path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -25,6 +26,16 @@ def fetch(url):
 
 
 class MirrorTests(unittest.TestCase):
+    def test_workflow_can_import_and_validate_without_the_http_client(self):
+        with patch.dict("sys.modules", {"http.client": None, "urllib.request": None}):
+            workflow = run_path(str(Path(__file__).with_name("build_mirror.py")))
+            workflow["check_size"]("poe1", len(BODY))
+            entries = {"Currency": {"fetched_at": 42, "body": BODY}}
+            workflow["check_groups"]("poe1", {"Standard": entries})
+            entries["Currency"]["body"] = "{}"
+            with self.assertRaises(ValueError):
+                workflow["check_groups"]("poe1", {"Standard": entries})
+
     def test_duplicate_leagues_do_not_use_up_quota_or_repeat_requests(self):
         names = ["A & B", "A & B", "리그 + /?#", "Standard"]
         index = json.dumps({"economyLeagues": [
@@ -212,7 +223,7 @@ class MirrorTests(unittest.TestCase):
             with (
                 self.subTest(value=value), TemporaryDirectory() as temp,
                 patch("sys.argv", ["mirror", "--timeout", value, "--out-dir", temp]),
-                patch("build_mirror.urlopen", side_effect=AssertionError("unexpected download")),
+                patch("urllib.request.urlopen", side_effect=AssertionError("unexpected download")),
                 redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error,
             ):
                 main()
@@ -267,7 +278,7 @@ class MirrorTests(unittest.TestCase):
             return stream
 
         with (
-            TemporaryDirectory() as temp, patch("build_mirror.urlopen", side_effect=open_url),
+            TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=open_url),
             patch("sys.argv", ["mirror", "--game", "poe1", "--out-dir", temp]),
         ):
             main()
@@ -297,7 +308,7 @@ class MirrorTests(unittest.TestCase):
             return response
 
         with (
-            TemporaryDirectory() as temp, patch("build_mirror.urlopen", side_effect=open_url),
+            TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=open_url),
             patch("sys.argv", ["mirror", "--game", "poe1", "--timeout", "4.5", "--out-dir", temp]),
         ):
             main()
@@ -346,7 +357,7 @@ class MirrorTests(unittest.TestCase):
         with (
             TemporaryDirectory() as temp, patch("time.time", return_value=123),
             patch("sys.argv", ["mirror", "--game", "poe2", "--previous", temp, "--out-dir", temp]),
-            patch("build_mirror.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())) as read,
+            patch("urllib.request.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())) as read,
         ):
             path = Path(temp) / "poe2.json"
             main()
@@ -359,7 +370,7 @@ class MirrorTests(unittest.TestCase):
         for invalid in [b"{", b"\xff", b"[" * 2000 + b"]" * 2000]:
             with (
                 self.subTest(prefix=invalid[:8]), TemporaryDirectory() as temp,
-                patch("build_mirror.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())),
+                patch("urllib.request.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())),
                 patch("sys.argv", ["mirror", "--game", "poe1", "--out-dir", temp, "--previous", temp]),
             ):
                 path = Path(temp) / "poe1.json"
@@ -371,7 +382,7 @@ class MirrorTests(unittest.TestCase):
         def offline(request, timeout):
             return BytesIO(fetch(request.full_url).encode())
 
-        with TemporaryDirectory() as temp, patch("build_mirror.urlopen", side_effect=offline) as open_url:
+        with TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=offline) as open_url:
             previous = Path(temp) / "prev"
             output = Path(temp) / "dist"
             with patch("sys.argv", ["mirror", "--out-dir", str(previous)]), patch("time.time", return_value=100):

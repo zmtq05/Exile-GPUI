@@ -17,6 +17,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
+import urllib.request
 
 import build_mirror
 
@@ -99,8 +100,10 @@ def trial(module, previous, offline, replies, expected, now):
 
     with TemporaryDirectory() as out:
         argv = ["build_mirror.py", "--previous", str(previous), "--out-dir", out]
+        # Older revisions import urlopen at module scope.
+        provider = module if hasattr(module, "urlopen") else urllib.request
         with (
-            patch.object(module, "urlopen", fetch),
+            patch.object(provider, "urlopen", fetch),
             patch.object(module, "time", SimpleNamespace(time=lambda: now)),
             patch.object(sys, "argv", argv), redirect_stdout(StringIO()),
         ):
