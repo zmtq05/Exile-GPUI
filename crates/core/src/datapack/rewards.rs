@@ -7,6 +7,7 @@ use crate::ids::{ClassId, GemId, NpcId, OfferId, QuestId};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuestRewards {
+    #[serde(deserialize_with = "super::named_table")]
     pub offers: BTreeMap<OfferId, Offer>,
 }
 
@@ -15,6 +16,7 @@ pub struct QuestRewards {
 pub struct Offer {
     pub quest: QuestId,
     pub npcs: Vec<NpcId>,
+    #[serde(deserialize_with = "super::named_rows")]
     pub choices: Vec<Choice>,
 }
 

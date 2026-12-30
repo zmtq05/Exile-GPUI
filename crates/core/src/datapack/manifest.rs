@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use super::DATAPACK_FORMAT;
+use super::{DATAPACK_FORMAT, JsonObject};
 use crate::{game::Game, patch::PatchVersion};
 
 const MANIFEST_VERSION: u32 = 1;
@@ -12,6 +12,7 @@ const MAX_ZIP_BYTES: u64 = 1024 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     manifest_version: u32,
+    #[serde(deserialize_with = "super::named_rows")]
     packs: Vec<Pack>,
 }
 
@@ -39,7 +40,8 @@ pub enum ManifestError {
 
 impl Manifest {
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
-        let manifest: Self = serde_json::from_slice(bytes).map_err(|_| ManifestError::Invalid)?;
+        let JsonObject(manifest): JsonObject<Self> =
+            serde_json::from_slice(bytes).map_err(|_| ManifestError::Invalid)?;
         if manifest.manifest_version != MANIFEST_VERSION || !manifest.packs.iter().all(Pack::valid)
         {
             return Err(ManifestError::Invalid);

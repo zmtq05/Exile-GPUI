@@ -48,15 +48,15 @@ impl Ink {
             .collect();
         // 종이에 얼룩이 있어 바탕의 밝기를 줄 높이만 한 칸마다 따로 잰다.
         let blocks = (width / height).max(1);
+        let mut scratch = Vec::with_capacity(light.len());
         let paper: Vec<f32> = (0..blocks)
             .map(|block| {
                 let columns = block * width / blocks..(block + 1) * width / blocks;
-                let mut light: Vec<f32> = light
-                    .chunks_exact(width)
-                    .flat_map(|line| &line[columns.clone()])
-                    .copied()
-                    .collect();
-                percentile(&mut light, 0.7).max(1.)
+                scratch.clear();
+                for line in light.chunks_exact(width) {
+                    scratch.extend_from_slice(&line[columns.clone()]);
+                }
+                percentile(&mut scratch, 0.7).max(1.)
             })
             .collect();
         let paper_at = |x: usize| {
@@ -66,17 +66,21 @@ impl Ink {
             let right = (left + 1).min(blocks - 1);
             paper[left] + (paper[right] - paper[left]) * (at - left as f32)
         };
-        let mut dark: Vec<f32> = light
-            .iter()
-            .enumerate()
-            .map(|(i, light)| 1. - light / paper_at(i % width))
-            .collect();
+        let background: Vec<_> = (0..width).map(paper_at).collect();
+        let mut dark = light;
+        for line in dark.chunks_exact_mut(width) {
+            for (value, paper) in line.iter_mut().zip(&background) {
+                *value = 1. - *value / paper;
+            }
+        }
+        scratch.clear();
+        scratch.extend_from_slice(&dark);
         // 가는 글꼴의 짧은 이름은 칸의 1%도 덮지 않는다.
-        let mut scratch = dark.clone();
-        if percentile(&mut scratch, 0.998) < FAINTEST {
+        let darkest = percentile(&mut scratch, DARKEST);
+        if darkest < FAINTEST && percentile(&mut scratch, 0.998) < FAINTEST {
             return Self::EMPTY;
         }
-        let darkest = percentile(&mut scratch, DARKEST).max(FAINTEST);
+        let darkest = darkest.max(FAINTEST);
         for dark in &mut dark {
             *dark = ((*dark / darkest - 0.15) / 0.8).clamp(0., 1.);
         }
@@ -215,7 +219,9 @@ impl Ink {
                 wide.resize(wide.len() + inner_width, 0.);
                 continue;
             }
-            wide.extend((0..inner_width).map(|x| columns.at(x, |x| line[x])));
+            wide.extend(columns.0.iter().map(|&([a, b, c, d], [wa, wb, wc, wd])| {
+                line[a] * wa + line[b] * wb + line[c] * wc + line[d] * wd
+            }));
         }
         let (width, height) = (inner_width + 2 * PAD, inner_height + 2 * PAD);
         let mut bgra = vec![255; width * height * 4];
@@ -271,6 +277,7 @@ impl Resample {
         };
         Self((0..to).map(mix).collect())
     }
+    #[cfg(test)]
     fn at(&self, i: usize, value: impl Fn(usize) -> f32) -> f32 {
         let (from, weight) = &self.0[i];
         from.iter().zip(weight).map(|(i, w)| value(*i) * w).sum()

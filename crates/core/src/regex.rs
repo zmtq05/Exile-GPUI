@@ -35,27 +35,30 @@ pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, Rege
             .gems
             .get(id)
             .ok_or_else(|| RegexError::MissingGem(id.clone()))?;
-        entries.push((id, name, gem.support));
+        let korean = pack.regex_ko.contains(id).then_some(name.ko.as_str());
+        if korean.unwrap_or(&name.en).trim().is_empty() {
+            return Err(RegexError::MissingGem(id.clone()));
+        }
+        entries.push((id, name.en.as_str(), gem.support, korean));
     }
-    entries.sort_unstable_by(|(a_id, a, a_support), (b_id, b, b_support)| {
+    entries.sort_unstable_by(|(a_id, a, a_support, _), (b_id, b, b_support, _)| {
         a_support
             .cmp(b_support)
             .then_with(|| {
-                a.en.bytes()
+                a.bytes()
                     .map(|c| c.to_ascii_lowercase())
-                    .cmp(b.en.bytes().map(|c| c.to_ascii_lowercase()))
+                    .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
             })
             .then_with(|| a_id.cmp(b_id))
     });
 
     let mut names = BTreeSet::new();
-    anchored_patterns(entries.into_iter().filter_map(|(id, name, _)| {
-        if !names.insert(name.en.as_str()) {
+    anchored_patterns(entries.into_iter().filter_map(|(id, english, _, korean)| {
+        if !names.insert(english) {
             return None;
         }
-        let korean = pack.regex_ko.contains(id);
-        let mut token = ::regex::escape(if korean { &name.ko } else { &name.en });
-        if !korean {
+        let mut token = ::regex::escape(korean.unwrap_or(english));
+        if korean.is_none() {
             let suffix_start = token.len().saturating_sub(" support".len());
             // Trap.*t also matches Trap and Mine Damage Support.
             let shorten_support = !token.eq_ignore_ascii_case("Trap Support")
@@ -79,7 +82,7 @@ pub(crate) fn korean_gem_regex<'a>(
 ) -> Result<Vec<String>, RegexError> {
     let mut seen = BTreeSet::new();
     anchored_patterns(names.into_iter().filter_map(|(id, name)| {
-        if !seen.insert(name) {
+        if name.trim().is_empty() || !seen.insert(name) {
             return None;
         }
         let mut token = ::regex::escape(name);
@@ -104,6 +107,10 @@ fn anchored_patterns<'a>(
     let mut body = String::new();
     let mut body_chars = 0;
     for (id, token) in tokens {
+        // CF_UNICODETEXT는 첫 NUL에서 끝난다.
+        if token.contains('\0') {
+            return Err(RegexError::MissingGem(id.clone()));
+        }
         let token_chars = token.chars().count();
         if token_chars > BODY_LIMIT {
             return Err(RegexError::NameTooLong(id.clone()));

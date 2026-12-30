@@ -201,6 +201,10 @@ impl Surface {
             interactive,
         }
     }
+
+    fn has_area(&self) -> bool {
+        self.rect.width > 0 && self.rect.height > 0
+    }
 }
 
 impl Scene {
@@ -210,11 +214,9 @@ impl Scene {
     }
 
     pub fn needs_mouse(&self) -> bool {
-        self.surfaces.iter().any(|s| {
-            matches!(s.wheel, Wheel::Note { .. } | Wheel::Sets { .. })
-                && s.rect.width > 0
-                && s.rect.height > 0
-        })
+        self.surfaces
+            .iter()
+            .any(|s| matches!(s.wheel, Wheel::Note { .. } | Wheel::Sets { .. }) && s.has_area())
     }
 
     fn front_to_back(&self) -> impl Iterator<Item = &Surface> {
@@ -307,7 +309,7 @@ impl Scene {
             Some((_, Wheel::Covers | Wheel::Through | Wheel::Sets { takes: false })) | None => self
                 .surfaces
                 .iter()
-                .find(|s| matches!(s.wheel, Wheel::Sets { .. }))
+                .find(|s| matches!(s.wheel, Wheel::Sets { .. }) && s.has_area())
                 .map_or(WheelTo::Pass, |s| WheelTo::Sets(s.id)),
         }
     }
