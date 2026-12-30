@@ -774,9 +774,7 @@ fn build(
     let json = serde_json::to_string_pretty(&meta)? + "\n";
     fs::write(&meta_path, json)?;
     let pack = DataPack::load(output, cfg.game)?;
-    if cfg.game == Game::Poe1 {
-        crate::check::read_trees(&pack, None)?;
-    }
+    crate::check::read_trees(&pack, None)?;
     crate::check::check_pack_guide(output, &pack)?;
     drop(pack);
     let id = ContentHashes::read(output, &meta.files)?.id();
