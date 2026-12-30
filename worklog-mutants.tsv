@@ -26,7 +26,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # EQUIVALENT L15 [1] 오류 표시 문구만 바뀐다. 출력 거부, 오류 종류와 남은 이름 개수는 같다.
 # REAL_GAP L84 [1] 선택한 마지막 줄 바로 다음에 허용된 이벤트가 있어도 출력하면 안 된다.
 # UNVIABLE 1 → 1
-2026-12-29T14:09:17Z	crates/datapack-build/src/convert_route.rs	106	101	11	2	2	1	3ea0f70f6953
+2026-12-30T02:36:22Z	crates/datapack-build/src/convert_route.rs	106	102	11	2	2	1	98994718fb19
 # REAL_GAP L154 [2] 세 번째 지역도 순서대로 번호를 매기고 고유한 목적지를 보존해야 한다.
 # REAL_GAP L271 [3] 몬스터 별칭은 지역과 이름이 모두 맞을 때만 사용해야 한다.
 # EQUIVALENT L314 [1] 남긴 보상 수는 0인지 여부만 읽는다. 같은 횟수만큼 감소시켜도 0 여부는 같다.
@@ -35,8 +35,9 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L620:23: replace += with -= in run [1] 경고가 발생해도 변환이 중단되면 안 된다. 미확정 몬스터 이름은 가이드에 남는다.
 # REAL_GAP L667 [1] 기존 출력 폴더를 읽을 권한이 없으면 비어 있는 폴더라도 덮어쓰면 안 된다.
 # REAL_GAP L686 [1] 재배포 성공과 실패 뒤에 불필요한 복사본을 남기지 않고 사용자 메모를 보존해야 한다.
-# BUG L307 보상 ID만 조회해 a1q1 단계에 a1q2b를 연결하던 오류를 재현했다. 이제 묶음의 퀘스트도 대조한다. L154에서 1을 곱하는 변이는 세 번째 지역의 참조 번호가 증가하지 않아 TIMEOUT 60초로 구분했다.
-# total 106 → 106, UNVIABLE 2 → 2, TIMEOUT 0 → 1
+# BUG L307 보상 ID만 조회해 a1q1 단계에 a1q2b를 연결하던 오류를 재현했다. 이제 묶음의 퀘스트도 대조한다.
+# 3ea0f70f6953에서 L154의 *= 1 변이는 세 번째 목적지에서 60초를 넘겼다. 이제 테스트가 10초 뒤 멈춘 변환기를 종료하고 회수한다. -= 1 변이는 세 번째 참조가 area3 대신 area1이 되어 실패했다. 두 변이 모두 CAUGHT다.
+# total 106 → 106, UNVIABLE 2 → 2, TIMEOUT 0 → 1 → 0
 2026-12-29T14:09:17Z	crates/datapack-build/src/exceptions.rs	28	28	2	0	0	0	3ea0f70f6953
 # REAL_GAP L84 [1] 설정한 퀘스트와 보상 묶음을 불러오고 알 수 없는 키가 있는 파일은 거부해야 한다.
 # REAL_GAP L231 [1] 달력에 있는 날짜도 월과 일이 두 자리일 때만 허용한다.
