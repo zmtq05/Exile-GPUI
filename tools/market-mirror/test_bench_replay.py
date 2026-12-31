@@ -1,10 +1,11 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import sys
-import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -140,9 +141,31 @@ class ReplayTests(unittest.TestCase):
 
     def test_workflow_check_matches_the_deployed_script(self):
         source = Path(__file__).resolve().parents[2] / ".github/workflows/market-mirror.yml"
-        block = source.read_text(encoding="utf-8").split("Preserve unchanged snapshots and validate", 1)[1]
-        body = block.split("python3 -B - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
-        self.assertEqual(workflow.CHECK, textwrap.dedent(body) + "\n")
+        self.assertIn(f"python3 -B - < tools/market-mirror/{workflow.CHECK_SCRIPT}", source.read_text(encoding="utf-8"))
+
+    def test_check_preserves_only_missing_snapshots_and_validates_both_games(self):
+        root = self.previous
+        dist = root / "dist"
+        prev = root / "prev"
+        dist.mkdir()
+        prev.mkdir()
+        fresh = self.prior[root / "poe1.json"]
+        (dist / "poe1.json").write_bytes(fresh)
+        (prev / "poe1.json").write_bytes(b"{}")
+        script = Path(workflow.__file__).with_name(workflow.CHECK_SCRIPT)
+
+        def check(game):
+            env = dict(os.environ, GAME=game, PYTHONPATH=str(script.parent))
+            return subprocess.run(
+                [sys.executable, "-B", "-"], input=script.read_bytes(), cwd=root, env=env, capture_output=True,
+            )
+
+        check("poe1").check_returncode()
+        self.assertEqual((dist / "poe1.json").read_bytes(), fresh)
+        self.assertNotEqual(check("all").returncode, 0)
+        (prev / "poe2.json").write_bytes(b'{"leagues":{}}')
+        self.assertNotEqual(check("poe1").returncode, 0)
+        self.assertEqual((dist / "poe2.json").read_bytes(), (prev / "poe2.json").read_bytes())
 
     @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/status").exists(), "Linux wait4 RSS")
     def test_workflow_measures_fresh_processes_and_preserves_inputs(self):

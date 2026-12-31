@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "essences"))
-from repoe_tables import iter_rows, parse_args, source_revision, write_output
+from repoe_tables import invalid_mod_text, iter_rows, parse_args, source_revision, strip_mod_tags, write_output
 
 MAP_TAGS = {
     "low_tier_map", "mid_tier_map", "top_tier_map", "uber_tier_map",
@@ -28,15 +28,14 @@ HEADER_STATS = re.compile(
     rf"|(?:이 지역에서 발견하는 (?:아틀라스 획득물|아이템 희귀도)|무리 규모) {NUMBER}% 증가",
     re.IGNORECASE,
 )
-TAG = re.compile(r"\[([^\[\]|\r\n]+)(?:\|([^\[\]|\r\n]+))?\]")
 RANGE = re.compile(rf"\(({NUMBER})-{NUMBER}\)")
 
 
 def clean(text):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("expected nonempty text")
-    text = TAG.sub(lambda m: m[2] or m[1], text)
-    if not text.strip() or re.search(r"[\[\]|\ud800-\udfff]", text):
+    text = strip_mod_tags(text)
+    if invalid_mod_text(text):
         raise ValueError("invalid mod text")
     return RANGE.sub(r"\1", text)
 
