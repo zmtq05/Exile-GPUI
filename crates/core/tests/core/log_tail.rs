@@ -149,6 +149,15 @@ fn web_root_backwards() {
     assert_eq!(scan(&data, 97).unwrap().as_deref(), Some("3.29.3.4"));
 }
 #[test]
+fn startup_web_root_only_matches_the_first_message_boundary() {
+    let data = b"unrelated\n\
+        [\xff] Web root: https://example.invalid/patch/3.29/\r\n\
+        [test] #speaker: [test] Web root: https://example.invalid/patch/3.30/\n\
+        unrelated\n";
+    assert_eq!(scan(data, 7).unwrap().as_deref(), Some("3.29"));
+}
+
+#[test]
 fn startup_carries_unterminated_web_root_until_completion() {
     let partial = b"[synthetic] Web root: https://example.invalid/patch/3.3";
     let complete = b"[synthetic] Web root: https://example.invalid/patch/3.29/\n";

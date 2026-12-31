@@ -178,7 +178,7 @@ impl TextInputClipboard {
                 Err((expected, text)) => {
                     let (sequence, text) =
                         text.await.unwrap_or(Err(clipboard::ClipboardError::Open))?;
-                    if expected == 0 || expected != sequence {
+                    if !clipboard::matches_sequence(sequence, expected) {
                         return Err(clipboard::ClipboardError::Read);
                     }
                     Ok(text)

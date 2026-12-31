@@ -9,6 +9,10 @@ use crate::Hwnd;
 /// Extra attempts after the initial clipboard lock attempt fails.
 pub const RECOVERY_DELAYS_MS: [u32; 3] = [50, 100, 150];
 
+pub fn matches_sequence(current: u32, expected: u32) -> bool {
+    expected != 0 && current == expected
+}
+
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum ClipboardError {
     #[error("클립보드를 열 수 없습니다")]

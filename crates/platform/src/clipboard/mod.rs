@@ -59,7 +59,9 @@ use snapshot::SavedFormat;
 use win32::{Clipboard, present};
 
 const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
-pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
+pub use crate::types::{
+    ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore, matches_sequence,
+};
 
 /// 공개 형식을 열거 순서대로 보관한다. 개인정보의 원문은 보관하지 않는다.
 pub struct Saved {
@@ -136,13 +138,9 @@ fn may_read_current(open: &Clipboard) -> Result<bool, ClipboardError> {
     }
 }
 
-fn matches_write_sequence(current: u32, ours: u32) -> bool {
-    ours != 0 && current == ours
-}
-
 fn is_our_current_write(open: &Clipboard) -> Result<bool, ClipboardError> {
     let current = sequence();
-    if !matches_write_sequence(current, OUR_SEQUENCE.load(Ordering::Acquire)) {
+    if !matches_sequence(current, OUR_SEQUENCE.load(Ordering::Acquire)) {
         return Ok(false);
     }
     let ours = OUR_WRITE.load(Ordering::Acquire);
@@ -185,7 +183,7 @@ pub fn read_text_with_sequence(
     accept: impl FnOnce(Option<u32>) -> bool,
 ) -> Option<(u32, Option<String>)> {
     let open = Clipboard::open().ok()?;
-    if !matches_write_sequence(sequence(), expected_sequence) {
+    if !matches_sequence(sequence(), expected_sequence) {
         return None;
     }
     // SAFETY: 클립보드를 연 동안 소유 창을 조회한다. 창은 있지만 PID 조회 실패면
@@ -271,10 +269,11 @@ mod tests {
 
     #[test]
     fn unknown_or_changed_write_sequence_never_authorizes_restore() {
-        assert!(!matches_write_sequence(43, 0));
-        assert!(!matches_write_sequence(43, 42));
-        assert!(!matches_write_sequence(0, 0));
-        assert!(matches_write_sequence(42, 42));
+        assert!(!matches_sequence(43, 0));
+        assert!(!matches_sequence(0, 42));
+        assert!(!matches_sequence(43, 42));
+        assert!(!matches_sequence(0, 0));
+        assert!(matches_sequence(42, 42));
     }
 
     #[test]

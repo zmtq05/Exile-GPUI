@@ -63,7 +63,9 @@ pub mod capture {
 }
 
 pub mod clipboard {
-    pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
+    pub use crate::types::{
+        ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore, matches_sequence,
+    };
 
     pub struct FineTimer {
         _private: (),
