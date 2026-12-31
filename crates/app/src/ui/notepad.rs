@@ -19,7 +19,7 @@ use exile_core::{
     state::store::{Loaded, StoreError},
     typed_text::TypedNote,
 };
-use exile_platform::hook::TextKey;
+use exile_platform::hook::{PrimaryButtons, PrimaryPress, TextKey};
 use gpui::{prelude::*, *};
 
 use super::drag_handle::{HandleEvent, HitAreas, drag_handle};
@@ -1476,8 +1476,8 @@ impl AlarmWindow {
         &self.mover
     }
 
-    pub(crate) fn start_drag(&mut self, point: PhysicalPoint) {
-        self.mover.start(point, self.placement.rect());
+    pub(crate) fn start_drag(&mut self, press: PrimaryPress) {
+        self.mover.start(press, self.placement.rect());
     }
 
     pub(crate) fn cancel_drag(&mut self) {
@@ -1491,11 +1491,11 @@ impl AlarmWindow {
         cx: &mut AsyncApp,
         client: Option<PhysicalRect>,
         cursor: Option<PhysicalPoint>,
-        down: bool,
+        buttons: PrimaryButtons,
     ) -> Option<PhysicalRect> {
         let before = self.mover.handle_state();
         let bounds = self.placement.rect().zip(client);
-        let step = self.mover.poll(bounds, cursor, down, |_| true);
+        let step = self.mover.poll(bounds, cursor, buttons, |_| true);
         let (_, saved) = step.settle(self.mover.dragging(), &mut self.preview);
         if self.mover.handle_state() != before {
             self.refresh(cx);

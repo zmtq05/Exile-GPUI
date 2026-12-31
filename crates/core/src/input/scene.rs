@@ -217,6 +217,14 @@ impl Scene {
         self.surfaces.iter().any(|s| {
             s.has_area()
                 && (s.id.kind == SurfaceKind::CheatSheet
+                    || (s.interactive
+                        && matches!(
+                            s.id.kind,
+                            SurfaceKind::Guide
+                                | SurfaceKind::StickyNote
+                                | SurfaceKind::Alarm
+                                | SurfaceKind::Acquire
+                        ))
                     || matches!(s.wheel, Wheel::Note { .. } | Wheel::Sets { .. }))
         })
     }

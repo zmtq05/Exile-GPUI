@@ -1,16 +1,17 @@
 use super::{
     SessionModel,
-    drag_handle::{HitAreas, drag_handle},
+    drag_handle::{HitAreas, drag_handle, primary_press},
     theme::{self, Theme},
     widgets,
 };
-use crate::ui::widgets::Pressable as _;
 use crate::{
     omni::{Purchase, ShownPurchase, UnpublishedPurchase},
     overlay::{
         OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, request_place,
     },
     save_queue::{SaveQueue, SaveTarget},
+    ui::widgets::Pressable as _,
+    window_mover::Drag,
 };
 use exile_core::input::{
     ActionKey,
@@ -18,13 +19,13 @@ use exile_core::input::{
 };
 use exile_core::{
     datapack::GemColor,
-    geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into, physical_height_ceil},
     guide::SpanKind,
     settings::{KeyName, Modifiers, OverlayKind, Settings},
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
-    mouse_pos::{cursor_physical, primary_button_down},
+    hook::{HookHandle, PrimaryButtons, PrimaryPress},
     window::{self, WindowMode},
 };
 use gpui::{
@@ -79,30 +80,7 @@ pub fn popup_rect(
 pub enum Input {
     Toggle(usize),
     Close,
-    Drag(PhysicalPoint),
-    Release(PhysicalPoint),
-}
-
-#[derive(Clone, Copy)]
-struct Drag {
-    start: PhysicalPoint,
-    rect: PhysicalRect,
-    released: Option<PhysicalPoint>,
-}
-impl Drag {
-    fn sample(
-        drag: &mut Option<Self>,
-        client: PhysicalRect,
-        cursor: PhysicalPoint,
-        down: bool,
-    ) -> Option<(PhysicalRect, bool)> {
-        let initial = (*drag)?;
-        let rect = drag_into(initial.rect, initial.start, cursor, client);
-        if !down {
-            *drag = None;
-        }
-        Some((rect, !down && rect != initial.rect))
-    }
+    Drag(PrimaryPress),
 }
 
 struct Label {
@@ -137,8 +115,6 @@ pub struct AcquireView {
     labels: Vec<Label>,
     attribute_summary: Option<SharedString>,
     scroll: ScrollHandle,
-    background_pressed: bool,
-    cursor: fn() -> Option<PhysicalPoint>,
     grip: Rc<HitAreas>,
     client_width: u32,
     hold_digits: [Option<usize>; 2],
@@ -193,8 +169,6 @@ impl AcquireView {
             labels,
             attribute_summary,
             scroll: ScrollHandle::new(),
-            background_pressed: false,
-            cursor: cursor_physical,
             grip: Rc::default(),
             client_width,
             hold_digits: [None; 2],
@@ -202,11 +176,6 @@ impl AcquireView {
             input,
             _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
         }
-    }
-
-    pub fn with_cursor(mut self, cursor: fn() -> Option<PhysicalPoint>) -> Self {
-        self.cursor = cursor;
-        self
     }
 
     fn hold_digits(settings: &Settings) -> [Option<usize>; 2] {
@@ -236,14 +205,6 @@ impl AcquireView {
     pub fn toggle_row(&mut self, index: usize, cx: &mut Context<Self>) {
         self.labels[index].checked = !self.labels[index].checked;
         cx.notify();
-    }
-
-    fn released(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        if std::mem::take(&mut self.background_pressed)
-            && let Some(p) = (self.cursor)()
-        {
-            (self.input)(self.purchase.generation, Input::Release(p));
-        }
     }
 }
 impl Render for AcquireView {
@@ -380,15 +341,10 @@ impl Render for AcquireView {
         })
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |view, _, _, _| {
-                if let Some(point) = (view.cursor)() {
-                    view.background_pressed = true;
-                    (view.input)(id, Input::Drag(point));
-                }
+            cx.listener(move |view, event, window, _| {
+                (view.input)(id, Input::Drag(primary_press(event, window)));
             }),
         )
-        .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
     }
 }
 
@@ -405,8 +361,9 @@ impl PopupPosition<'_> {
         &mut self,
         client: PhysicalRect,
         size: (u32, u32),
-        drag: &mut Option<Drag>,
-        sample: Option<(PhysicalPoint, bool)>,
+        drag: &mut Drag,
+        cursor: Option<PhysicalPoint>,
+        buttons: PrimaryButtons,
     ) -> PhysicalRect {
         let saved = self
             .saved
@@ -416,9 +373,7 @@ impl PopupPosition<'_> {
             .cloned()
             .map(Into::into);
         let mut rect = popup_rect(client, size.0, size.1, saved);
-        if let Some((cursor, down)) = sample
-            && let Some((moved, released)) = Drag::sample(drag, client, cursor, down)
-        {
+        if let Some((moved, released)) = drag.sample(client, cursor, buttons) {
             rect = clamp_into(
                 PhysicalRect {
                     x: moved.x,
@@ -456,7 +411,7 @@ pub(crate) struct AcquireWindow {
     client_width: u32,
     needs_initial_placement: bool,
     placed: Option<PhysicalRect>,
-    drag: Option<Drag>,
+    drag: Drag,
 }
 fn purchase_surface(
     hwnd: exile_platform::Hwnd,
@@ -505,7 +460,7 @@ impl AcquireWindow {
             client_width: 640,
             needs_initial_placement: true,
             placed: None,
-            drag: None,
+            drag: Drag::default(),
         }
     }
 
@@ -564,7 +519,7 @@ impl AcquireWindow {
             client_width: client.width,
             needs_initial_placement: true,
             placed: None,
-            drag: None,
+            drag: Drag::default(),
         })
     }
     pub fn set_hold_keys(&self, settings: &Settings, cx: &mut AsyncApp) {
@@ -577,23 +532,16 @@ impl AcquireWindow {
             view.toggle_row(index, cx);
         });
     }
-    pub fn start_drag(&mut self, start: PhysicalPoint) {
-        self.drag = self.placed.map(|rect| Drag {
-            start,
-            rect,
-            released: None,
-        });
-    }
-    pub fn release(&mut self, point: PhysicalPoint) {
-        if let Some(drag) = &mut self.drag {
-            drag.released = Some(point);
+    pub fn start_drag(&mut self, press: PrimaryPress) {
+        if let Some(rect) = self.placed {
+            self.drag.start(press, rect);
         }
     }
     pub fn visible(&self) -> bool {
         self.placed.is_some()
     }
     pub fn dragging(&self) -> bool {
-        self.drag.is_some()
+        self.drag.active()
     }
     fn set_visible(&self, visible: bool) -> bool {
         let hwnd = self.window.hwnd();
@@ -608,7 +556,7 @@ impl AcquireWindow {
         true
     }
     pub fn hide(&mut self) {
-        self.drag = None;
+        self.drag.cancel();
         if self.placed.take().is_some() {
             self.set_visible(false);
         }
@@ -621,6 +569,7 @@ impl AcquireWindow {
         &mut self,
         cx: &mut AsyncApp,
         client: PhysicalRect,
+        hook: Option<&HookHandle>,
         mut position: PopupPosition<'_>,
         foreground: impl Fn() -> bool,
     ) -> anyhow::Result<Option<UnpublishedPurchase>> {
@@ -631,15 +580,12 @@ impl AcquireWindow {
                 cx.notify();
             });
         }
-        let sample = self.drag.and_then(|drag| {
-            let down = drag.released.is_none() && primary_button_down();
-            let cursor = drag.released.or_else(cursor_physical);
-            if cursor.is_none() && !down {
-                self.drag = None;
-            }
-            cursor.map(|cursor| (cursor, down))
-        });
-        let rect = position.layout(client, self.measured.get(), &mut self.drag, sample);
+        let (cursor, buttons) = if self.drag.active() {
+            Drag::input(hook)
+        } else {
+            Default::default()
+        };
+        let rect = position.layout(client, self.measured.get(), &mut self.drag, cursor, buttons);
         let mut shown = None;
         if self.placed != Some(rect) {
             if self.needs_initial_placement {
@@ -759,7 +705,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let queue = RefCell::new(Some(SaveQueue::start(tx)));
         let mut latest = None;
-        let mut drag = None;
+        let mut drag = Drag::default();
         let mut position = PopupPosition {
             saved: &mut state,
             file: &file,
@@ -767,28 +713,48 @@ mod tests {
             active_slot: 2,
             latest: &mut latest,
         };
-        let rect = position.layout(client, (160, 80), &mut drag, None);
-        drag = Some(Drag {
-            rect,
-            start: PhysicalPoint { x: -390, y: 140 },
-            released: None,
-        });
+        let rect = position.layout(
+            client,
+            (160, 80),
+            &mut drag,
+            None,
+            PrimaryButtons::default(),
+        );
+        let press = PrimaryPress {
+            time: 10,
+            point: PhysicalPoint { x: -390, y: 140 },
+        };
+        drag.start(press, rect);
+        let mut buttons = PrimaryButtons::default();
+        buttons.held = Some(press);
         let moved = position.layout(
             client,
             (160, 80),
             &mut drag,
-            Some((PhysicalPoint { x: 500, y: 950 }, true)),
+            Some(PhysicalPoint { x: 500, y: 950 }),
+            buttons,
         );
         assert_eq!((moved.x, moved.y), (-160, 470));
         assert!(position.latest.is_none() && position.saved.value.window_rects.is_empty());
+        buttons.release(PhysicalPoint { x: -890, y: 40 });
+        let next = PrimaryPress { time: 11, ..press };
+        drag.start(next, moved);
+        buttons.held = Some(next);
+        buttons.release(next.point);
         let dropped = position.layout(
             client,
             (160, 80),
             &mut drag,
-            Some((PhysicalPoint { x: -890, y: 40 }, false)),
+            Some(PhysicalPoint { x: -100, y: 500 }),
+            buttons,
         );
         assert_eq!((dropped.x, dropped.y), (-800, 50));
-        assert!(drag.is_none());
+        assert!(drag.active());
+        assert_eq!(
+            position.layout(client, (160, 80), &mut drag, None, buttons),
+            dropped
+        );
+        assert!(!drag.active());
         assert_eq!(latest, Some(1), "the release is the first save request");
         queue.borrow_mut().take().unwrap().shutdown();
         let done = rx.try_recv().unwrap();
@@ -816,7 +782,13 @@ mod tests {
             latest: &mut latest,
         };
         assert_eq!(
-            next.layout(client, (160, 100), &mut None, None),
+            next.layout(
+                client,
+                (160, 100),
+                &mut Drag::default(),
+                None,
+                PrimaryButtons::default()
+            ),
             PhysicalRect {
                 x: -800,
                 y: 50,

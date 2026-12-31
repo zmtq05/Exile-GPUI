@@ -1,6 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
+use exile_platform::hook::PrimaryPress;
 use gpui::{App, Bounds, Div, MouseButton, Pixels, Rgba, div, prelude::*};
 
 use super::theme::{self, Theme};
@@ -8,7 +9,7 @@ use super::theme::{self, Theme};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandleEvent {
     /// 손잡이를 왼쪽 버튼으로 눌렀다. 화면 물리 좌표다.
-    DragStart(PhysicalPoint),
+    DragStart(PrimaryPress),
     /// 손잡이를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
     ResetPosition,
 }
@@ -40,6 +41,18 @@ pub struct HitAreas {
 impl HitAreas {
     pub fn iter(&self) -> impl Iterator<Item = PhysicalRect> {
         [self.grip.get(), self.timer.get()].into_iter().flatten()
+    }
+}
+
+pub(crate) fn primary_press(event: &gpui::MouseDownEvent, window: &gpui::Window) -> PrimaryPress {
+    let screen = window.bounds().origin + event.position;
+    let scale = window.scale_factor();
+    PrimaryPress {
+        time: exile_platform::mouse_pos::message_time(),
+        point: PhysicalPoint {
+            x: (f32::from(screen.x) * scale).round() as i32,
+            y: (f32::from(screen.y) * scale).round() as i32,
+        },
     }
 }
 
@@ -116,10 +129,8 @@ pub(crate) fn drag_handle(
             .left_0()
             .size_full(),
         )
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            if let Some(point) = exile_platform::mouse_pos::cursor_physical() {
-                on_event(HandleEvent::DragStart(point), cx);
-            }
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            on_event(HandleEvent::DragStart(primary_press(event, window)), cx);
         })
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             on_reset(HandleEvent::ResetPosition, cx);

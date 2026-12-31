@@ -128,7 +128,8 @@ Scene(sets, front) == [sets |-> sets, front |-> front]
 NoWindows == Scene("off", "none")
 Scenes == {Scene(w, "none") : w \in WatchSet}
           \cup (IF UseFront
-                THEN {Scene("off", "note"), Scene("fixed", "note"), Scene("fixed", "popup"),
+                THEN {Scene("off", "note"), Scene("off", "popup"), Scene("off", "cover"),
+                      Scene("fixed", "note"), Scene("fixed", "popup"),
                       Scene("fixed", "anoints"), Scene("fixed", "takes"),
                       Scene("fixed", "cover"), Scene("fixed", "stack")}
                 ELSE {})
@@ -136,7 +137,7 @@ Spots == {"bare"} \cup (IF "scroll" \in WatchSet THEN {"links"} ELSE {})
          \cup (IF UseFront THEN {"front"} ELSE {})
 
 \* Scene::needs_mouse
-NeedsMouse(scene) == scene.sets /= "off" \/ scene.front \in {"note", "stack"}
+NeedsMouse(scene) == scene.sets /= "off" \/ scene.front \in {"note", "stack", "popup", "cover"}
 
 PastePasses(scene, spot) ==
     spot = "front" /\ scene.front \in {"popup", "anoints", "stack"}
@@ -1343,7 +1344,7 @@ NotePlainWheelTurnsPage ==
         => (wh_last = "consumed" /\ wh_last_event = "note")
 
 FixedPopupKeepsSetStepping ==
-    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front = "cover")
+    (SceneDecides /\ wh_last_scene.sets /= "off" /\ wh_last_spot = "front" /\ wh_last_scene.front = "cover")
         => wh_last_event = "links" /\ wh_last = "consumed"
 
 \* A busy lock neither passes the wheel nor guesses: the last scene read decides.
@@ -1364,8 +1365,6 @@ SceneOffReleasesHook ==
     (sc_writer = "idle" /\ ~wh_sync_pending /\ wh_mode = "Default" /\ ~NeedsMouse(sc_shown))
         => ~wh_hook
 
-\* After set_scene publishes gem-links sets or a paged note and is synced, the hook stays while the game is
-\* foreground, except between a failed install and the mouse_watchdog retry.
 SceneOnKeepsHook ==
     (sc_writer = "idle" /\ ~wh_sync_pending /\ ~wh_install_failed /\ wh_fg /\ NeedsMouse(sc_shown))
         => wh_hook

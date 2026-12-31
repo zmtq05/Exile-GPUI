@@ -4,7 +4,7 @@ use exile_core::geometry::PhysicalPoint;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON},
-    WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON},
+    WindowsAndMessaging::{GetCursorPos, GetMessageTime, GetSystemMetrics, SM_SWAPBUTTON},
 };
 
 /// 좌표 조회 실패 시 None을 돌려준다. DPI 논리 좌표 변환은 하지 않는다.
@@ -24,6 +24,11 @@ fn cursor_with(
         x: point.x,
         y: point.y,
     })
+}
+
+pub fn message_time() -> u32 {
+    // SAFETY: 현재 스레드가 꺼낸 메시지의 시각을 읽는다.
+    unsafe { GetMessageTime() as u32 }
 }
 
 pub(crate) fn is_primary(right: bool) -> bool {

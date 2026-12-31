@@ -337,6 +337,11 @@ fn mouse_routing_uses_the_front_hit_and_respects_paste_mode() {
         assert_eq!(
             scene.needs_mouse(),
             sets.is_some()
+                || visible.clone().any(|s| s.interactive
+                    && matches!(
+                        s.id.kind,
+                        SurfaceKind::Guide | SurfaceKind::Alarm | SurfaceKind::Acquire
+                    ))
                 || visible.clone().any(|s| matches!(
                     s.id.kind,
                     SurfaceKind::StickyNote | SurfaceKind::CheatSheet
