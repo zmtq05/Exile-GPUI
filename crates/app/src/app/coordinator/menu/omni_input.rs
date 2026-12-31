@@ -134,7 +134,7 @@ impl Coordinator {
                     entries: model.session.search_context(),
                     character_confirmed: model.session.can_use_slot_for_omni(),
                     settings: &self.settings,
-                    anoints_open: self.overlays.anoints.is_open(),
+                    anoints_open: self.overlays.anoints.is_some(),
                     essence_prices_open: self.stash.essence_prices_open(),
                     recipes: Some(&model.session.anoints.0),
                 },

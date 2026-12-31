@@ -179,21 +179,10 @@ impl Coordinator {
                 continue;
             }
             let epoch = self.foreground_epoch.current();
-            let next = self.inbox.next(
+            let Some(event) = self.inbox.next(
                 self.attached.as_ref().and_then(|a| a.hook_rx.as_ref()),
                 || self.menu_state.omni_delay(epoch, tick_ms(), omni_long_ms) == Some(0),
-            );
-            let Some(event) = next.or_else(|| {
-                self.app_state.take_tray_calibration(
-                    || {
-                        self.attached
-                            .as_ref()
-                            .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
-                            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
-                    },
-                    epoch,
-                )
-            }) else {
+            ) else {
                 break;
             };
             let mut anchor = None;

@@ -3,7 +3,6 @@ export const title = "Game connection, overlays, and auto-close";
 const labels = {
     waiting: "Waiting for the first game",
     attached: "Game connected",
-    queued: "Overlay waiting for game focus",
     open: "Overlay open",
     calibrating: "Calibrating from Settings",
     interrupted: "Game disconnected during Settings handoff",
@@ -25,7 +24,6 @@ export function state(v) {
         return v.attached ? labels.calibrating : labels.interrupted;
     }
     if (v.attached) {
-        if (v.overlay_slot === "queued") return labels.queued;
         if (v.overlay_slot === "open") return labels.open;
         return labels.attached;
     }
@@ -64,8 +62,8 @@ const steps = {
     AdvanceCalibration: "calibration progresses",
     CompleteCalibrationTest: "detection test ends without opening the editor",
     EndHandoff: "Settings handoff ends",
-    QueueOverlayOpen: "you request an overlay [game out of focus]",
-    OpenOverlayNow: "you open an overlay [game in focus]",
+    OpenOverlay: "you open an overlay [game in focus]",
+    CloseOverlay: "overlay closes",
     AutoCloseTick: "auto-close timer expires [game process absent and no blocker remains]",
     HookFind: "game window found",
     HookSignal: "input channel closed unexpectedly",
@@ -82,12 +80,6 @@ export function step(action, from, to) {
     }
     if (action === "HookRecord") {
         return to.reconnect_blocked ? "block reconnect" : "remember exit and allow a new search";
-    }
-    if (action === "ConsumeOverlayOpen") {
-        return to.overlay_slot === "open" ? "queued overlay opens" : "queued open fails and clears";
-    }
-    if (action === "CloseOrCancelOverlay") {
-        return from.overlay_slot === "queued" ? "queued request is canceled" : "overlay closes";
     }
     return steps[action];
 }

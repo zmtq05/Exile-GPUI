@@ -402,7 +402,7 @@ LoginLane == lane = "login" /\ ~login.over
 Settled(l) ==
     [l EXCEPT !.recorded = IF l.held = 0 THEN @ ELSE @ \cup {l.held}, !.held = 0]
 
-\* 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제에서 begin_login을 부른다.
+\* 접속 줄, 로그 연결, 게임 로그 읽기 일시정지 해제, 활성 슬롯 삭제에서 begin_login을 부른다.
 TakeLoginCopy(who) ==
     /\ LoginLane
     /\ login' = [Settled(login) EXCEPT !.who = who, !.copy = TRUE, !.copyDone = login.done]

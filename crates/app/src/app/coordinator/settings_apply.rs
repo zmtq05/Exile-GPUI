@@ -104,7 +104,7 @@ impl Coordinator {
         self.apply_stash_ninja(cx, &previous).await;
         self.worker
             .set_paste_delay_ms(self.settings.timing.paste_delay_ms);
-        // 다른 설정만 바꿨으면 단축키나 트레이로 바꾼 표시 상태를 그대로 둔다.
+        // 다른 설정만 바꿨으면 단축키로 바꾼 표시 상태를 그대로 둔다.
         let panel = self.settings.debug.panel;
         if panel != previous.debug.panel && panel != self.app_state.debug_open {
             let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
@@ -121,11 +121,9 @@ impl Coordinator {
             self.overlays.close_map_info(cx);
         }
         if !self.settings.cheatsheets.enabled {
-            self.overlays.cheatsheet.cancel_queued();
             self.close_cheatsheet(cx);
         }
         if !self.settings.anoints.enabled {
-            self.overlays.anoints.cancel_queued();
             self.close_anoints(cx);
         }
         if previous.qol != self.settings.qol {

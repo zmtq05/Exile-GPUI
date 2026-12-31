@@ -15,7 +15,7 @@ Init ==
     /\ s = [phase |-> IF profile \in Product THEN "start" ELSE "ready",
             live |-> TRUE, owned |-> FALSE, adopted |-> FALSE, atEntry |-> TRUE,
             measured |-> "none", attempts |-> 0, visible |-> FALSE,
-            confirmed |-> FALSE, cached |-> "none", request |-> "none", trayOpen |-> FALSE, queue |-> 0,
+            confirmed |-> FALSE, cached |-> "none", request |-> "none", queue |-> 0,
             latest |-> 0, scheduled |-> FALSE, batch |-> 0,
             generation |-> 1, moved |-> 0, retryShow |-> FALSE,
             tooltip |-> ShownKey, failed |-> <<>>, asked |-> <<>>,
@@ -112,18 +112,6 @@ RepeatRequest ==
          s' = [s EXCEPT !.request = target,
                  !.phase = IF s.cached = target THEN "moveSkipped" ELSE "moveRetried"]
 
-\* Attached with an owned window at the reconciliation boundary. Anoints
-\* represents the open-label panels. Alarm has the same label contract.
-\* After focus loss during the placement call, sync_panels has already passed
-\* the branch that could close the window; the next tick is outside the model.
-ReconcileTray ==
-    /\ UNCHANGED profile
-    /\ profile \in {"Anoints", "Alarm"}
-    /\ s.phase \in {"skipped", "showReturned"}
-    /\ ~(s.phase = "skipped" /\ s.attempts = 0)
-    /\ s' = [s EXCEPT !.trayOpen = TRUE,
-            !.phase = IF s.phase = "skipped" THEN "skippedAndSynced" ELSE "shownAndSynced"]
-
 \* One numeric HWND, two lifetimes. Closing purges the TLS entry before
 \* destruction. The scheduled task remains and can drain an empty queue.
 RequestPlace ==
@@ -185,12 +173,10 @@ ExpireBackoff ==
 
 Done ==
     /\ UNCHANGED profile
-    /\ \/ s.phase \in {"adoptFailed", "shownAndSynced", "skippedAndSynced",
-                       "moveSkipped", "moveRetried", "fixedMoved", "applied",
+    /\ \/ s.phase \in {"adoptFailed", "moveSkipped", "moveRetried", "fixedMoved", "applied",
                        "tooltipDone", "suppressed", "retryFailed"}
        \/ /\ s.phase \in {"skipped", "showReturned"}
           /\ ~CanMove
-          /\ (profile \notin {"Anoints", "Alarm"} \/ s.attempts = 0)
        \/ /\ profile = "Deferred" /\ s.phase \in {"closed", "reused"} /\ ~s.scheduled
     /\ UNCHANGED vars
 
@@ -278,13 +264,13 @@ ToastStep ==
 Next ==
     \/ ToastStep
     \/ CreateHidden \/ Adopt \/ LoseForeground \/ QueuePlacement
-    \/ FlushFirst \/ FlushRetry \/ SkipShow \/ Show \/ ReconcileTray
+    \/ FlushFirst \/ FlushRetry \/ SkipShow \/ Show
     \/ NextTick \/ FixedMove \/ Reposition \/ RepeatRequest
     \/ RequestPlace \/ ReplacePlacement \/ ForgetOnClose \/ ReuseHwnd \/ TakeBatch
     \/ HideBeforeFlush \/ QueueDuringFlush \/ ApplyBatch \/ SetTooltip \/ ExpireBackoff \/ Done
 Spec == Init /\ [][Next]_vars
 
-AttemptedShow == s.phase \in {"showReturned", "shownAndSynced"}
+AttemptedShow == s.phase = "showReturned"
 PlacementStarted == s.phase \in {"queued", "firstMiss", "measured"} \/ AttemptedShow
 AdoptBeforePlacement == PlacementStarted => s.adopted
 FirstPlacementInForeground == EntryCheck /\ PlacementStarted => s.atEntry
@@ -302,7 +288,6 @@ VisibleBeforeReposition ==
     s.phase \in {"repositioned", "moveSkipped", "moveRetried"} => s.visible
 RetryFailedMove == s.phase = "moveSkipped" => s.measured = s.request
 SkipVerifiedMove == s.phase = "moveRetried" => s.measured # s.request
-TrayReflectsOwnedWindow == s.phase \in {"shownAndSynced", "skippedAndSynced"} => s.trayOpen
 NoQueuedPlacementAfterClose == s.phase \in {"closed", "reused"} => s.queue = 0
 NoOldPlacementOnReusedHwnd == s.phase = "applied" /\ s.generation = 2 => s.moved = 0
 LastRequestWins == s.phase = "applied" /\ s.moved # 0 => s.moved = s.latest

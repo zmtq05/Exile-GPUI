@@ -1295,7 +1295,7 @@ impl SettingKey {
             Self::MapInfoMinPackSize => "무리 규모",
             Self::MapInfoRecallHold => "누르는 동안만 표시",
             Self::MapTrackerEnabled => names::MAP_TRACKER,
-            Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
+            Self::MapTrackerHideWhenPaused => "게임 로그 읽기 일시정지 시 숨김",
             Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
             Self::MapTrackerUntrackedMechanics => "감지할 콘텐츠",
             Self::MapEventsEnabled => names::MAP_EVENTS,

@@ -1248,7 +1248,6 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
         },
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
-        tray_calibration: false,
     };
     let panels = |session: &Session, state: &RuntimeAppState| {
         panel_visibility(PanelVisibilityInput {

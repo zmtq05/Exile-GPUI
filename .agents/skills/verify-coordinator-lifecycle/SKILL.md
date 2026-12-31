@@ -1,6 +1,6 @@
 ---
 name: verify-coordinator-lifecycle
-description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings calibration handoff and queued overlay cleanup."
+description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings calibration handoff and overlay cleanup."
 ---
 
 # Verify Coordinator Lifecycle, Auto-Close, and Calibration Handoff
@@ -10,10 +10,9 @@ description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings 
 - **Promise 1 (`NeverQuitWhileAttachedOrBlocked`):** The model forbids auto-close before the first attachment, during attachment, while settings are open, settings, live or search edits are pending or failed, a slot import runs, a slot save has failed or a note or alarm save is pending or failed, and while slot selection is open.
 - **Promise 2 (`NeverQuitWhileProcessAlive`):** Even if the game window handle temporarily disappears (fullscreen reset, hook failure), the app never auto-closes while `game::is_process_running()` is true. It searches only the executable names in the game list.
   - *Harm if broken:* The overlay exits mid-play or destroys unsaved settings/slot imports.
-- **Promise 3 (`NoPendingOpenWhileDetached`):** After `detach_game`, the representative overlay slot is closed, with no queued open request. `SlotSelectionNeedsGame` requires the slot selection to be closed too.
+- **Promise 3 (`NoOpenOverlayWhileDetached`):** After `detach_game`, the representative overlay is closed. `SlotSelectionNeedsGame` requires the slot selection to be closed too.
 - **Promise 4 (`SettingsNotHiddenWithoutBlocked`):** While the originating Settings window is still tracked during handoff, it blocks auto-close.
 - `AllBlockersCount` checks the independent editor and persistence inputs against the combined blocker. `DisabledClearsTimer` checks the zero-minute branch. `TimerProgress` checks eventual exit under fair ticking when eligibility persists.
-- `QueuedOpenConsumed` checks both outcomes of consuming a queued request, including a failed open.
 - **Promise 5 (`EarlyLiveProbeResetsCountdown`, `EligibleLiveProbeCanResetAndRecord`):** The action property checks a live early sample under the timer's own eligibility condition. The invariant starts from the independent inputs (probe interval ready and hook lockout, restart failure or process monitoring active) and requires a detached, unblocked timer tick that resets the countdown, records the live sample and preserves the probing mode.
 - `HookBudgetExhaustionSetsReconnectBlock` and `RestartFailureSetsLatch` check that the modeled hook budget exhaustion and game-switch spawn failure steps set their respective reliability flags.
 - `EditorExcludesSlotSelection` forbids starting a full-client capture or opening the editor while slot selection is open. A detection test may still run then.
@@ -24,14 +23,14 @@ description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings 
 - `settings_hidden_by_cal`은 보정을 요청한 창이 여전히 현재 창임을 뜻한다. `HandoffHasOrigin`으로 창과 진행 단계를 확인한다. 실측한 가시성은 범위 밖이다. `OpenSettings`와 `CloseSettings`는 설정 창을, `ChangeUnsettled`은 저장 관련 차단 원인을 다룬다.
 - `SettingsHandoff::check_slots`는 전체 캡처를 요청할 때와 전경 대기가 끝날 때 슬롯 선택을 검사한다. `CheckSlotsAtRequest`와 `EditorExcludesSlotSelection`이 각 경계를 확인한다. 시험은 슬롯 선택 중에도 가능하다. `RequestKindPreserved`는 요청 종류를 유지한다.
 - `EndHandoff`는 설정 창 복원과 유효한 시험 결과 전송의 수신자를 분리한다. `RestorationMatchesOrigin`, `OnlyTestPublishes`, `ValidTestCanPublish`로 전송 누락과 잘못된 전달을 구별한다. 교체 창은 둘 다 받지 않는다. `HandoffProgress`는 기한 만료와 복원 확인이 계속 처리될 때 원래 창의 인계가 끝나거나 편집 단계에 이르는지 검사한다. 사용자가 편집을 끝내거나 네이티브 창이 실제 활성화된다고 가정하지 않는다.
-- Java 21과 고정 JAR로 41,631개 상태를 생성하고 서로 다른 상태 10,019개를 확인했다. [소스 대조와 반례](../../../tools/formal-traces/verify-coordinator-lifecycle/AUDIT.md)를 참조한다.
+- 고정 JAR로 39,943개 상태를 생성하고 서로 다른 상태 9,867개를 확인했다. [소스 대조와 반례](../../../tools/formal-traces/verify-coordinator-lifecycle/AUDIT.md)를 참조한다.
 - 변형 검사에서 `EndHandoff`의 `publish`를 `deliverResult`로 바꾸거나 별도로 `restore`를 `blocked`로 바꾸면 원래 창을 닫고 다시 연 뒤 각각 전달 대상 불변식이 깨졌다. `AdvanceCalibration`의 허용 단계에 `test`를 추가하면 편집 전이 속성이 실패했다. ID가 같은 캡처라도 화면 크기·배율·HDR이 바뀌면 결과를 거부하는 검사는 Rust에서 수행한다.
 
 ## Coverage Record
 
 - **Sync commit:** `9cef00be2d15`
 - `Coordinator::auto_close_blocked`는 `ExitKind::AutoClose`로 설정·메모 저장 상태를 확인하고 설정 창과 슬롯 선택 창, `Session::slots_unsettled()`도 검사한다. 모델은 슬롯 선택 창을 `slots_open`으로 나타낸다. `AllBlockersCount`는 `blocked`가 설정 창 열림과 미정산 작업 중 하나라도 있는 경우에만 참인지 확인한다. 게임 내 빠른 메모 초안만으로는 자동 종료를 막지 않는다.
-- `detach_game`은 대기 중인 오버레이 요청을 취소하고 창을 숨기거나 닫은 뒤 `LogCutoff::stop`을 기다린다. 그 뒤 슬롯 선택 창을 닫는다. 모델은 이 동안 다른 코디네이터 명령이 끼어들지 않는다고 보고 연결 해제를 한 단계로 처리한다. 이전 게임의 입력이 다시 연 창에 도착하는 경로는 `crates/app/tests/race_stress/attachment.rs`에서 확인한다.
+- `detach_game`은 열린 오버레이와 창을 숨기거나 닫은 뒤 `LogCutoff::stop`을 기다린다. 그 뒤 슬롯 선택 창을 닫는다. 모델은 이 동안 다른 코디네이터 명령이 끼어들지 않는다고 보고 연결 해제를 한 단계로 처리한다. 이전 게임의 입력이 다시 연 창에 도착하는 경로는 `crates/app/tests/race_stress/attachment.rs`에서 확인한다.
 - 외부에서 설정 화면을 지정하면 찾기를 닫고 같은 창에서 전환한다. 보정할 때 돌려줄 창, 게임 연결, 자동 종료와 정리 순서는 같다. 중복 실행 알림과 트레이 입력 사이의 순서는 모델 밖이다.
 - **Covered files:**
   - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer`, `auto_close_blocked`, blocker and attachment reliability sampling in `run`, `close_transient_overlays`)
@@ -41,7 +40,7 @@ description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings 
   - `crates/app/src/app/coordinator/menu/calibration.rs` (`request_settings_calibration`, `poll_settings_calibration`, `handle_calibration_test`, `restore_calibration_settings`)
   - `crates/app/src/app/settings_door.rs` (`open`, `finish_close`)
   - `crates/app/src/app/slots.rs` (`SlotOverlay`, `guide_select_allowed`, `open_for_missing_pob`)
-  - `crates/app/src/app/coordinator/overlays.rs`, `qol.rs`, `map_tracker.rs`, `tray.rs`, `panels.rs`, `hold_view.rs`, `menu/overlay_inputs.rs`, `menu/mod.rs` (representative `OverlaySlot<W>` queue, open, cancellation and close)
+  - `crates/app/src/app/coordinator/overlays.rs`, `qol.rs`, `map_tracker.rs`, `tray.rs`, `panels.rs`, `hold_view.rs`, `menu/overlay_inputs.rs`, `menu/mod.rs` (representative `Option<W>` overlay open and close)
 - **Spec:** `.agents/skills/verify-coordinator-lifecycle/spec/CoordinatorLifecycle.tla`
 - **Config:** `.agents/skills/verify-coordinator-lifecycle/spec/CoordinatorLifecycle.cfg`
 - **View:** `.agents/skills/verify-coordinator-lifecycle/spec/view.mjs`
@@ -51,7 +50,7 @@ description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings 
 | --- | --- |
 | Capture starts, or slot selection opens during calibration, without the slot check | `EditorExcludesSlotSelection` |
 | Detach keeps slot selection open | `SlotSelectionNeedsGame` |
-| Detach keeps a queued overlay request | `NoPendingOpenWhileDetached` |
+| Detach keeps an open overlay | `NoOpenOverlayWhileDetached` |
 | Timer ignores the blockers | `BlockedOrLiveExpiryTickResetsCountdown` |
 | Expiry skips the final process check | `NeverQuitWhileProcessAlive` |
 | Early probe ignores reconnect lockout or restart failure | `EligibleLiveProbeCanResetAndRecord` |
@@ -79,9 +78,9 @@ try {
 
 ## Bounds and Exclusions
 
-- **Verified:** Bounded 2-tick auto-close countdown, window-detach vs process-exit distinction, shared auto-close blocker + calibration handoff hiding/restoring, slot selection against calibration and detach, and representative `OverlaySlot<W>` (`closed | queued | open`) clearing on detach.
-- **Abstractions:** Attachment folds in the next timer observation. `DisabledTick` handles a zero-minute sample. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The main path permits a lockout after an exhausted budget. `HookInit` checks how the current attachment reaches that decision. Settings persistence, slot imports, failed slot saves and pending or failed note and alarm saves share one bit until the last cause clears. Settings and slot selection have separate open flags. The overlay slot represents successful and failed queued opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
-- **Not covered:** Calibration started from the tray or the search menu, wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and native error details, alarm persistence, slot import locking, a failed anoint stock save (it does not block auto-close), and main-loop menu input delivery. Progress assumes continued servicing of the timer, handoff and in-flight hook operations.
+- **Verified:** Bounded 2-tick auto-close countdown, window-detach vs process-exit distinction, shared auto-close blocker + calibration handoff hiding/restoring, slot selection against calibration and detach, and representative `Option<W>` overlay (`closed | open`) clearing on detach.
+- **Abstractions:** Attachment folds in the next timer observation. `DisabledTick` handles a zero-minute sample. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The main path permits a lockout after an exhausted budget. `HookInit` checks how the current attachment reaches that decision. Settings persistence, slot imports, failed slot saves and pending or failed note and alarm saves share one bit until the last cause clears. Settings and slot selection have separate open flags. The overlay slot represents shared open and close transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
+- **Not covered:** Calibration started from the quick menu or the search menu, wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and native error details, alarm persistence, slot import locking, a failed anoint stock save (it does not block auto-close), and main-loop menu input delivery. Progress assumes continued servicing of the timer, handoff and in-flight hook operations.
 - **Chart detail:** The view folds both attachment failure flags, probe eligibility, process polling, countdown ticks, blocker changes, calibration progress and overlay changes during the handoff into their surrounding chart states.
 
 ## 훅 종료 보고와 재접속
