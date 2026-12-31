@@ -37,6 +37,11 @@ pub(super) struct HoldView {
     map_tracker: Option<WindowId>,
 }
 
+struct ReadyHolds {
+    quickview: HoldViewSettings,
+    layout: bool,
+}
+
 /// 배치도가 있는 지역. 데이터 팩은 실행 중에 바뀌지 않으므로 한 번만 읽는다.
 pub(super) struct LayoutZones {
     zones: Rc<OnceCell<HashSet<String>>>,
@@ -84,7 +89,7 @@ impl Coordinator {
     }
 
     async fn begin_hold_view(&mut self, cx: &mut AsyncApp, generation: u64) {
-        let views = self.ready_hold_views(cx);
+        let views = self.ready_hold_views(cx).quickview;
         let mut hold = HoldView {
             generation,
             faded_guide: self.settings.hold_views().faded_guide,
@@ -140,7 +145,7 @@ impl Coordinator {
     }
 
     /// 켜 둔 창 가운데 지금 새로 띄울 것이 있는 창. 이미 보이는 창은 뺀다.
-    fn ready_hold_views(&self, cx: &AsyncApp) -> HoldViewSettings {
+    fn ready_hold_views(&self, cx: &AsyncApp) -> ReadyHolds {
         let hold_views = self.settings.hold_views();
         let layouts_on = self
             .settings_store
@@ -185,7 +190,7 @@ impl Coordinator {
             || self.paste_state.pending_id().is_some()
             || self.paste_state.wheel.is_some()
             || self.menu_state.open.is_some();
-        hold_views.and(HoldViewSettings {
+        let available = HoldViewSettings {
             guide_hint,
             zone_layout,
             faded_guide,
@@ -199,7 +204,11 @@ impl Coordinator {
                 && !self.map.tracker.is_empty()
                 && self.overlays.map_tracker.is_none()
                 && !map_tracker_hidden_for_pause(&self.settings.map_tracker, paused),
-        })
+        };
+        ReadyHolds {
+            quickview: hold_views.and(available),
+            layout: zone_layout,
+        }
     }
 
     /// 길게 눌러도 띄울 것이 없는 키를 훅에 알려, 다음 누름을 게임이 그대로 받게 한다.
@@ -214,30 +223,9 @@ impl Coordinator {
     /// 퀵뷰 키와 별도 배치도 키가 각각 비었는지.
     fn empty_holds(&self, cx: &AsyncApp) -> (bool, bool) {
         // 퀵뷰로 연 창은 이미 보이는 창이 된다. 별도 배치도 키는 지역을 따라간다.
-        let hint = self.overlays.hold_view.is_some() || self.ready_hold_views(cx).any();
-        (!hint, !self.layout_hold_available(cx))
-    }
-
-    /// 별도 지역 배치도 키로 띄울 배치도나 미궁 창이 있는지.
-    fn layout_hold_available(&self, cx: &AsyncApp) -> bool {
-        if !self.settings.guide.enabled {
-            return false;
-        }
-        let layouts_on = self
-            .settings_store
-            .read_with(cx, |settings, _| settings.live().guide.zone_layouts);
-        self.model.read_with(cx, |model, _| {
-            let session = &model.session;
-            if session.guide_paused() {
-                return false;
-            }
-            session.area_for_layout().is_some_and(|area| {
-                (self.lab.enabled && in_lab(Some(area.as_str())))
-                    || (layouts_on
-                        && !session.in_town()
-                        && self.layout_zones.contains(area.as_str()))
-            })
-        })
+        let ready = self.ready_hold_views(cx);
+        let hint = self.overlays.hold_view.is_some() || ready.quickview.any();
+        (!hint, !ready.layout)
     }
 }
 
@@ -266,22 +254,22 @@ mod hold_tests {
         enter(&mut c, &mut cx, "HideoutBaths");
         let report = crate::app::tests::map_report();
         c.overlays.last_map_info = Some((report, Default::default()));
-        assert!(c.ready_hold_views(&cx).map_info);
+        assert!(c.ready_hold_views(&cx).quickview.map_info);
         let request = c
             .paste_state
             .pick_generated("검색".into(), vec!["a".into(), "b".into()])
             .unwrap()
             .unwrap();
         assert!(c.paste_state.wheel.is_none());
-        assert!(!c.ready_hold_views(&cx).map_info);
+        assert!(!c.ready_hold_views(&cx).quickview.map_info);
         c.paste_state.outcome(crate::paste::PasteOutcome::Done {
             id: request.id,
             restored: true,
         });
         assert!(c.paste_state.wheel.is_some());
-        assert!(!c.ready_hold_views(&cx).map_info);
+        assert!(!c.ready_hold_views(&cx).quickview.map_info);
         c.paste_state.clear();
-        assert!(c.ready_hold_views(&cx).map_info);
+        assert!(c.ready_hold_views(&cx).quickview.map_info);
     }
 
     #[test]
@@ -299,6 +287,32 @@ mod hold_tests {
         assert_eq!(c.empty_holds(&cx), (false, true));
         enter(&mut c, &mut cx, "Labyrinth_Airlock");
         assert_eq!(c.empty_holds(&cx), (false, false));
+    }
+
+    #[gpui::test]
+    fn standalone_lab_layout_ignores_quickview_selection_but_requires_the_guide(
+        app: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Arc;
+
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        c.lab.enabled = true;
+        c.layout_zones.zones.set(HashSet::new()).unwrap();
+        enter(&mut c, &mut cx, "Labyrinth_Airlock");
+        Arc::make_mut(&mut c.settings).hold_view.zone_layout = false;
+        let ready = c.ready_hold_views(&cx);
+        assert!(!ready.quickview.zone_layout && ready.layout);
+        let settings = Arc::make_mut(&mut c.settings);
+        settings.hold_view.zone_layout = true;
+        settings.guide.enabled = false;
+        let ready = c.ready_hold_views(&cx);
+        assert!(!ready.quickview.zone_layout && !ready.layout);
+        Arc::make_mut(&mut c.settings).guide.enabled = true;
+        c.model
+            .update(&mut cx, |model, _| model.session.pause_guide());
+        let ready = c.ready_hold_views(&cx);
+        assert!(!ready.quickview.zone_layout && !ready.layout);
     }
 
     #[gpui::test]
@@ -325,17 +339,20 @@ mod hold_tests {
             .set(HashSet::from(["1_1_1".into()]))
             .unwrap();
         enter(&mut c, &mut cx, area);
-        assert!(c.ready_hold_views(&cx).zone_layout && c.layout_hold_available(&cx));
+        let ready = c.ready_hold_views(&cx);
+        assert!(ready.quickview.zone_layout && ready.layout);
         for _ in 0..2 {
             c.model.update(&mut cx, |model, _| {
                 model.session.toggle_log_pause(c.schedule.next_check, None)
             });
             c.sync_log_pause(&mut cx).await;
         }
-        assert!(!c.ready_hold_views(&cx).zone_layout && !c.layout_hold_available(&cx));
+        let ready = c.ready_hold_views(&cx);
+        assert!(!ready.quickview.zone_layout && !ready.layout);
         assert_eq!(c.lab.area_seed(area), None);
         enter(&mut c, &mut cx, area);
-        assert!(c.ready_hold_views(&cx).zone_layout && c.layout_hold_available(&cx));
+        let ready = c.ready_hold_views(&cx);
+        assert!(ready.quickview.zone_layout && ready.layout);
     }
 }
 

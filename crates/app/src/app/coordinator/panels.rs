@@ -657,10 +657,7 @@ impl Coordinator {
             debug: self.app_state.debug_open,
             calibrating: self.calibration.phase.editor_id().is_some(),
             acquire_open: self.paste_state.popup.is_some()
-                && self
-                    .attached
-                    .as_ref()
-                    .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
+                && self.attached.as_ref().is_some_and(|a| a.in_foreground()),
             menu_open: self.menu_state.open.is_some(),
             slots_open: self.slots.borrow().is_open(),
             has_pob_notes: self.windows.notes_size.is_some(),
@@ -894,7 +891,7 @@ impl Coordinator {
                 active_slot,
                 latest: &mut self.saves.placement_save,
             },
-            || game::foreground_pid() == Some(current.game.pid),
+            || current.in_foreground(),
         );
         self.finish_acquire_placement(cx, placed)
     }

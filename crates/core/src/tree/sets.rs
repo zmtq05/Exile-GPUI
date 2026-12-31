@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::pob::TreeSpec;
 
 use super::data::{Node, NodeKind, TreeData, is_cluster};
+use super::{ASCENDANCY_COUNT, ascendancy_index};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct TreeDiff {
@@ -31,11 +32,13 @@ pub fn diff(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData) -> TreeDif
 pub fn ascendancy_views<'a>(
     specs: impl IntoIterator<Item = &'a TreeSpec>,
     data: &TreeData,
-) -> [Option<TreeDiff>; 4] {
-    let mut first_by_lab = [None; 4];
+) -> [Option<TreeDiff>; ASCENDANCY_COUNT] {
+    let mut first_by_lab = [None; ASCENDANCY_COUNT];
     for spec in specs {
-        if let n @ 1..=4 = lab(spec, data) {
-            first_by_lab[n as usize - 1].get_or_insert(spec);
+        if let Ok(number) = u8::try_from(lab(spec, data))
+            && let Some(index) = ascendancy_index(number)
+        {
+            first_by_lab[index].get_or_insert(spec);
         }
     }
     std::array::from_fn(|index| {

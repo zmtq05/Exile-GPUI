@@ -13,6 +13,7 @@ use exile_core::input::{
 use exile_core::settings::Modifiers;
 use exile_core::stash_ninja::view::OpenTab;
 use exile_core::state::safety::SafetyCounts;
+use exile_core::tree::{ASCENDANCY_COUNT, ASCENDANCY_NUMBERS};
 
 use super::wheel::{MouseButton, MouseEvent};
 
@@ -407,8 +408,8 @@ impl Completion {
                 let released = phase == ActionPhase::Release;
                 match key {
                     ActionKey::TreeHide => Some(Self::TreeHide),
-                    ActionKey::TreeAscendancy(row) => {
-                        (released && (1..=4).contains(&row)).then_some(Self::TreeHold(row))
+                    ActionKey::TreeAscendancy(n) => {
+                        (released && ASCENDANCY_NUMBERS.contains(&n)).then_some(Self::TreeHold(n))
                     }
                     ActionKey::TreeOverview => released.then_some(Self::TreeOverview),
                     ActionKey::MapInfoRecall => released.then_some(Self::MapInfoRecall),
@@ -456,7 +457,6 @@ impl Completion {
 
 const MODE_AND_DRAG_ENDINGS: usize = 3;
 const TREE_HIDE_RELEASES: usize = 2;
-const ASCENDANCY_RELEASES: usize = 4;
 const OVERVIEW_RELEASES: usize = 1;
 const GEM_CUT_ALT_SLOTS: usize = 1;
 /// 소비한 Omni 누름 하나의 판정(Short·Long)과 Release. 새 Omni 누름은 대기 중인
@@ -473,7 +473,7 @@ const FOREGROUND_COMMANDS: [Completion; 6] = [
 ];
 const RETRY_SLOTS: usize = MODE_AND_DRAG_ENDINGS
     + TREE_HIDE_RELEASES
-    + ASCENDANCY_RELEASES
+    + ASCENDANCY_COUNT
     + OVERVIEW_RELEASES
     + GEM_CUT_ALT_SLOTS
     + OMNI_ENDINGS
@@ -1310,16 +1310,13 @@ impl Dispatcher {
         if let Some(target) = ev.digit
             && let Some(row) = DigitRow::from_scan(ev.index)
             && (modifiers == 0 || (target.takes_modifiers() && binding.is_none()))
-            && !matches!(
-                binding.map(|b| b.action),
-                Some(
-                    ActionKey::TreeAscendancy(_)
-                        | ActionKey::TreePrev
-                        | ActionKey::TreeNext
-                        | ActionKey::GuideHint
-                        | ActionKey::ZoneLayout
-                )
-            )
+            && !binding.is_some_and(|b| {
+                b.kind == BindingKind::HoldTap
+                    || matches!(
+                        b.action,
+                        ActionKey::TreeAscendancy(_) | ActionKey::TreePrev | ActionKey::TreeNext
+                    )
+            })
         {
             if !accepts_input() {
                 self.slots[slot].press = Press::Passed;
@@ -1546,7 +1543,47 @@ impl Dispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exile_core::{input::build_tables, settings::Settings};
+    use exile_core::{
+        input::{build_tables, reserved_hold_digits},
+        settings::{Hotkey, Settings},
+    };
+
+    #[test]
+    fn purchase_keycaps_match_digit_dispatch() {
+        let mut settings = Settings::default();
+        settings.hotkeys.guide_hint = Some(Hotkey::parse("7").unwrap());
+        settings.hotkeys.toggle_settings = Some(Hotkey::parse("6").unwrap());
+        for (layout, guide, expected) in [
+            ("5", true, &[5, 7][..]),
+            ("Ctrl+5", true, &[7][..]),
+            ("5", false, &[7][..]),
+        ] {
+            settings.guide.enabled = guide;
+            settings.hotkeys.zone_layout = Some(Hotkey::parse(layout).unwrap());
+            let reserved = reserved_hold_digits(&settings);
+            assert_eq!(reserved, expected.iter().copied().collect::<DigitRow>());
+            let tables = build_tables(&settings, crate::keys::resolve).unwrap();
+            let mut dispatcher = Dispatcher::new(tables, 1000, 200, 200);
+            for row in 1..=9 {
+                let target = DigitTarget::Purchase(73);
+                let event = KeyEvent {
+                    index: u16::from(row) + 1,
+                    pressed: true,
+                    time: 100,
+                    injected: false,
+                    ours: false,
+                    digit: Some(target),
+                };
+                let verdict = dispatcher
+                    .on_key(event, true, Mode::Default, OmniProfile::Immediate, || true)
+                    .unwrap();
+                assert_eq!(
+                    verdict.digit,
+                    (!reserved.contains(row)).then_some((row, target))
+                );
+            }
+        }
+    }
 
     #[test]
     fn identical_press_after_reinstall_does_not_inherit_a_release() {
@@ -1678,6 +1715,8 @@ mod tests {
             ActionKey::TreeHide,
             ActionKey::TreeAscendancy(1),
             ActionKey::TreeHide,
+            ActionKey::TreeAscendancy(2),
+            ActionKey::TreeAscendancy(3),
             ActionKey::TreeAscendancy(4),
             ActionKey::TreeOverview,
         ]

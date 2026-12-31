@@ -2,7 +2,29 @@ use super::ActionKey;
 use crate::geometry::{PhysicalPoint, PhysicalRect};
 
 macro_rules! surface_kinds {
-    ($($kind:ident),* $(,)?) => {
+    (Never: [$($never:ident),+ $(,)?], $($priority:ident: [$($kind:ident),+ $(,)?]),+ $(,)?) => {
+        surface_kinds!(@all $($never,)+ $($($kind,)+)+);
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum CloseTarget { $($($kind,)+)+ }
+
+        impl SurfaceKind {
+            pub const fn close_target(self) -> Option<CloseTarget> {
+                match self {
+                    $(Self::$never => None,)+
+                    $($(Self::$kind => Some(CloseTarget::$kind),)+)+
+                }
+            }
+
+            pub const fn escape(self) -> Escape {
+                match self {
+                    $(Self::$never => Escape::Never,)+
+                    $($(Self::$kind => Escape::$priority,)+)+
+                }
+            }
+        }
+    };
+    (@all $($kind:ident,)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum SurfaceKind { $($kind),* }
 
@@ -13,27 +35,12 @@ macro_rules! surface_kinds {
 }
 
 surface_kinds![
-    Guide,
-    StickyNote,
-    Notice,
-    MapTracker,
-    PobNotes,
-    Acquire,
-    GemLinks,
-    Essence,
-    Layout,
-    Search,
-    QuickNote,
-    Calibration,
-    MenuWidget,
-    ItemMenu,
-    GemCut,
-    MapInfo,
-    Alarm,
-    Stash,
-    GuideSelect,
-    CheatSheet,
-    Anoints,
+    Never: [
+        Guide, StickyNote, Notice, MapTracker, PobNotes, Acquire, Essence, Layout, QuickNote,
+        Calibration, Alarm,
+    ],
+    AfterMenus: [GemLinks, GuideSelect, CheatSheet],
+    First: [MenuWidget, ItemMenu, Search, GemCut, MapInfo, Stash, Anoints],
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,18 +63,6 @@ pub enum Escape {
     Never,
     AfterMenus,
     First,
-}
-
-impl SurfaceKind {
-    pub const fn escape(self) -> Escape {
-        use SurfaceKind::*;
-        match self {
-            Guide | Notice | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout
-            | QuickNote | Calibration | Alarm => Escape::Never,
-            GemLinks | GuideSelect | CheatSheet => Escape::AfterMenus,
-            MenuWidget | ItemMenu | Search | GemCut | MapInfo | Stash | Anoints => Escape::First,
-        }
-    }
 }
 
 /// 창 안에서 목록이나 등급 칸을 바꿔도 이전 키가 새 항목에 닿지 않는다.
@@ -563,6 +558,7 @@ mod tests {
         check(&[]);
         for a in SurfaceKind::ALL {
             check(&[a]);
+            assert_eq!(a.close_target().is_some(), a.escape() != Escape::Never);
             for b in SurfaceKind::ALL.into_iter().filter(|&b| b != a) {
                 check(&[a, b]);
                 for c in SurfaceKind::ALL.into_iter().filter(|&c| c != a && c != b) {

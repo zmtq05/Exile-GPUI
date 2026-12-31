@@ -297,7 +297,7 @@ fn hovering_a_reward_keeps_the_fifth_image_key_out_of_the_game() {
     ui.simulate_mouse_move(cell, None, Modifiers::default());
     ui.run_frame();
     let id = handle
-        .read_with(&cx, |view, _| view.rank_digit_id())
+        .read_with(&cx, |view, _| view.rank.id())
         .unwrap()
         .unwrap();
     popup.hover_rank(&mut cx, Some(id));

@@ -16,7 +16,7 @@ use gpui::{
 
 use super::{
     keep_all::keep_all,
-    rank_digit::RankDigit,
+    rank_digit::RankHover,
     theme::{self, Theme},
     widgets::{self, ButtonKind, StatTone, single_line},
 };
@@ -76,8 +76,7 @@ pub struct MapInfoView {
     ignores_outside_clicks: bool,
     show_all_mods: bool,
     /// 행 편집은 GPUI의 호버를 따르고, 플라스크 차단은 훅의 커서 위치를 따른다.
-    row_hover: Option<&'static str>,
-    ranked: Option<RankDigit<&'static str>>,
+    rank: RankHover<&'static str>,
     /// 줄 밖에서 누른 숫자의 ID. 아무 모드도 가리키지 않는다.
     idle_digit: u64,
     claimed_digits: Option<u64>,
@@ -87,12 +86,8 @@ pub struct MapInfoView {
 }
 
 impl MapInfoView {
-    fn rank_digit_id(&self) -> Option<u64> {
-        self.ranked.as_ref().map(|digit| digit.id)
-    }
-
     fn visible_hover(&self) -> Option<&'static str> {
-        let id = self.row_hover?;
+        let id = self.rank.hovered?;
         let compact = !self.show_all_mods && self.report.mods.iter().any(is_dangerous);
         self.report
             .mods
@@ -102,8 +97,7 @@ impl MapInfoView {
     }
 
     fn resolve_rank_digit(&self, id: u64, preset: &str, revision: u64) -> Option<&'static str> {
-        self.ranked
-            .as_ref()?
+        self.rank
             .resolve(id, self.visible_hover(), preset, revision)
     }
 
@@ -130,7 +124,7 @@ impl MapInfoView {
         self.preset_revision = revision;
         self.report = report;
         if release_digit {
-            self.ranked = None;
+            self.rank.release();
         }
     }
 
@@ -142,8 +136,7 @@ impl MapInfoView {
             thresholds: MapRollThresholds::default(),
             ignores_outside_clicks: false,
             show_all_mods: false,
-            row_hover: None,
-            ranked: None,
+            rank: RankHover::new(),
             idle_digit: super::next_digit_id(),
             claimed_digits: None,
             preset_revision: 0,
@@ -161,32 +154,15 @@ impl MapInfoView {
         self
     }
 
-    fn hover(&mut self, id: &'static str, hovered: bool, cx: &mut Context<Self>) {
-        if hovered {
-            self.row_hover = Some(id);
-        } else if self.row_hover == Some(id) {
-            self.row_hover = None;
-        } else {
-            return;
-        }
-        cx.notify();
-    }
-
     fn sync_digits(&mut self, window_hovered: bool, cx: &mut Context<Self>) {
-        self.row_hover = self.visible_hover();
-        let ranked = self.row_hover.filter(|_| window_hovered);
-        if self.ranked.as_ref().map(|digit| digit.target) != ranked {
-            self.arm_rank_digit(ranked);
-        }
-        let digits = window_hovered.then(|| self.rank_digit_id().unwrap_or(self.idle_digit));
+        self.rank.hovered = self.visible_hover();
+        self.rank
+            .sync(window_hovered, &self.presets, self.preset_revision);
+        let digits = window_hovered.then(|| self.rank.id().unwrap_or(self.idle_digit));
         if self.claimed_digits != digits {
             self.claimed_digits = digits;
             cx.emit(MapInfoEvent::DigitKeys(digits));
         }
-    }
-
-    fn arm_rank_digit(&mut self, ranked: Option<&'static str>) {
-        self.ranked = ranked.and_then(|id| RankDigit::new(id, &self.presets, self.preset_revision));
     }
 }
 
@@ -736,7 +712,9 @@ impl Render for MapInfoView {
                                 .id((ElementId::from("map-info-mod"), id))
                                 .hover(|style| style.bg(theme.colors.fill_strong))
                                 .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
-                                    view.hover(id, *hovered, cx);
+                                    if view.rank.hover(id, *hovered) {
+                                        cx.notify();
+                                    }
                                 }))
                                 .on_mouse_down(
                                     MouseButton::Right,
@@ -1122,14 +1100,14 @@ mod tests {
         cx.run_until_parked_with_frame();
         let first = cx.debug_bounds("map-info-mod-Critical-a").unwrap().center();
         cx.simulate_mouse_move(first, None, Modifiers::default());
-        assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("a"));
+        assert_eq!(view.read_with(cx, |view, _| view.rank.hovered), Some("a"));
 
         view.update(cx, |view, cx| {
             view.set_presets(Vec::new(), 0, report(vec![b, a]));
             cx.notify();
         });
         cx.run_until_parked_with_frame();
-        assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("b"));
+        assert_eq!(view.read_with(cx, |view, _| view.rank.hovered), Some("b"));
     }
 
     #[test]
@@ -1172,7 +1150,7 @@ mod tests {
         let row = cx.debug_bounds("map-info-mod-Critical-a").unwrap().center();
         cx.simulate_mouse_move(row, None, Modifiers::default());
         cx.run_frame();
-        let first = view.read_with(cx, |view, _| view.rank_digit_id()).unwrap();
+        let first = view.read_with(cx, |view, _| view.rank.id()).unwrap();
         view.update(cx, |view, cx| {
             view.set_presets(chips, 1, report(ModDanger::Warn));
             assert_eq!(view.resolve_rank_digit(first, "p", 1), None);
@@ -1182,7 +1160,7 @@ mod tests {
         assert!(cx.debug_bounds("map-info-lead-Critical-a").is_none());
         assert!(cx.debug_bounds("map-info-lead-Warn-a").is_some());
         let next = view
-            .read_with(cx, |view, _| view.rank_digit_id())
+            .read_with(cx, |view, _| view.rank.id())
             .expect("커서가 그대로인 줄은 다음 숫자도 받아야 합니다");
         view.read_with(cx, |view, _| {
             assert_eq!(view.resolve_rank_digit(first, "p", 1), None);
@@ -1191,14 +1169,14 @@ mod tests {
         cx.simulate_event(gpui::MouseExitEvent::default());
         cx.run_frame();
         view.read_with(cx, |view, _| {
-            assert_eq!((view.claimed_digits, view.rank_digit_id()), (None, None));
+            assert_eq!((view.claimed_digits, view.rank.id()), (None, None));
         });
 
         // 줄 밖이어도 창 위면 키를 막지만 어느 모드도 바꾸지 않는다.
         let title = cx.debug_bounds("map-info-title").unwrap().center();
         cx.simulate_mouse_move(title, None, Modifiers::default());
         cx.run_frame();
-        assert_eq!(view.read_with(cx, |view, _| view.rank_digit_id()), None);
+        assert_eq!(view.read_with(cx, |view, _| view.rank.id()), None);
         view.read_with(cx, |view, _| {
             let idle = view.claimed_digits.unwrap();
             assert_eq!(view.resolve_rank_digit(idle, "p", 1), None);
@@ -1340,9 +1318,9 @@ mod tests {
             }],
             0,
         );
-        view.row_hover = Some("a");
-        view.arm_rank_digit(Some("a"));
-        let digit = view.rank_digit_id().unwrap();
+        view.rank.hover("a", true);
+        view.rank.sync(true, &view.presets, view.preset_revision);
+        let digit = view.rank.id().unwrap();
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), Some("a"));
         let mut safe = raw.clone();
         safe.mods[0].danger = ModDanger::Safe;
@@ -1356,13 +1334,13 @@ mod tests {
             super::preset_report(&raw, &[("b".into(), ModDanger::Warn)].into()),
         );
         assert_eq!(view.report.mods[0].id, "b");
-        assert_eq!(view.rank_digit_id(), None);
+        assert_eq!(view.rank.id(), None);
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
-        view.row_hover = Some("b");
-        view.arm_rank_digit(Some("b"));
+        view.rank.hover("b", true);
+        view.rank.sync(true, &view.presets, view.preset_revision);
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
         assert_eq!(
-            view.resolve_rank_digit(view.rank_digit_id().unwrap(), "p", 0),
+            view.resolve_rank_digit(view.rank.id().unwrap(), "p", 0),
             Some("b")
         );
     }
@@ -1398,15 +1376,15 @@ mod tests {
         .with_presets(vec![chip("a")], 0);
         assert_eq!(view.report.mods[0].danger, ModDanger::Safe);
         assert_eq!(raw.mods[0].danger, original);
-        view.arm_rank_digit(Some(id));
-        view.row_hover = Some(id);
+        view.rank.hover(id, true);
+        view.rank.sync(true, &view.presets, view.preset_revision);
         view.set_presets(
             vec![chip("b")],
             1,
             super::preset_report(&raw, &Default::default()),
         );
         assert_eq!(view.report.mods[0].danger, original);
-        assert_eq!(view.ranked, None);
+        assert_eq!(view.rank.id(), None);
     }
 
     #[test]
