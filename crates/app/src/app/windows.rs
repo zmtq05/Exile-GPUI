@@ -251,7 +251,7 @@ impl PanelVisibility {
         mut place: impl FnMut(Panel, bool) -> bool,
         mut hide: impl FnMut(Panel),
     ) -> (Self, bool) {
-        let mut raised = self.acquire && !previous.acquire;
+        let mut raised = false;
         for panel in Panel::ALL {
             let was = *previous.shown(panel);
             let visible = self.shown(panel);
@@ -1223,18 +1223,28 @@ mod tests {
     }
 
     #[test]
-    fn each_panel_raises_notices_only_on_first_show() {
+    fn acquire_request_alone_does_not_raise_notices() {
+        let desired = PanelVisibility {
+            acquire: true,
+            ..Default::default()
+        };
+        let (_, raised) =
+            desired.sync_fixed_windows(PanelVisibility::default(), |_, _| panic!(), |_| panic!());
+        assert!(!raised);
+    }
+
+    #[test]
+    fn each_fixed_panel_raises_notices_only_on_first_show() {
         type Enable = fn(&mut PanelVisibility);
-        let cases: [(Enable, Option<Panel>); 9] = [
-            (|p| p.guide = true, Some(Panel::Guide)),
-            (|p| p.debug = true, Some(Panel::Debug)),
-            (|p| p.search = true, Some(Panel::Search)),
-            (|p| p.calibrate = true, Some(Panel::Calibrate)),
-            (|p| p.guide_select = true, Some(Panel::GuideSelect)),
-            (|p| p.notepad = true, Some(Panel::Notepad)),
-            (|p| p.pob_notes = true, Some(Panel::PobNotes)),
-            (|p| p.quick_note = true, Some(Panel::QuickNote)),
-            (|p| p.acquire = true, None),
+        let cases: [(Enable, Panel); 8] = [
+            (|p| p.guide = true, Panel::Guide),
+            (|p| p.debug = true, Panel::Debug),
+            (|p| p.search = true, Panel::Search),
+            (|p| p.calibrate = true, Panel::Calibrate),
+            (|p| p.guide_select = true, Panel::GuideSelect),
+            (|p| p.notepad = true, Panel::Notepad),
+            (|p| p.pob_notes = true, Panel::PobNotes),
+            (|p| p.quick_note = true, Panel::QuickNote),
         ];
         for (enable, panel) in cases {
             let mut desired = PanelVisibility::default();
@@ -1249,7 +1259,7 @@ mod tests {
                     },
                     |_| panic!(),
                 );
-                assert_eq!(placed, panel.into_iter().collect::<Vec<_>>());
+                assert_eq!(placed, [panel]);
                 assert_eq!(shown, desired);
                 assert_eq!(raised, previous != desired);
             }

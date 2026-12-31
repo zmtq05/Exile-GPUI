@@ -166,6 +166,10 @@ class CiPolicyTest(unittest.TestCase):
         changes = re.split(r"\n  \S", ci.split("\n  changes:\n", 1)[1], maxsplit=1)[0]
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         fast = local.split("if (!$SkipFormal", 1)[0]
+        self.assertIn("        working-directory: .github/scripts", changes.splitlines())
+        self.assertIn("          SUITES: ${{ steps.filter.outputs.python }}", changes.splitlines())
+        self.assertIn('          python3 -m unittest "${suites[@]}"', changes.splitlines())
+        self.assertIn("    Invoke-Check { python -m unittest discover -s .github/scripts }", fast.splitlines())
         for suite in ("essences", "map-mods", "extract", "datapack"):
             command = f"-m unittest discover -s tools/{suite}"
             self.assertIn(f"      - run: python3 {command}", changes.splitlines())
@@ -204,12 +208,20 @@ class CiPolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             script = "tools/release/package.ps1"
-            for name in (script, "crates/app/Cargo.toml", "crates/core/src/datapack/meta.rs",
+            for name in (script, "tools/release/app-version.ps1", "crates/app/Cargo.toml", "crates/core/src/datapack/meta.rs",
                          "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md",
                          "crates/app/assets/fonts/LICENSE.txt"):
                 (work / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / name, work / name)
-            version = tomllib.loads((work / "crates/app/Cargo.toml").read_text("utf8"))["package"]["version"]
+            manifest = work / "crates/app/Cargo.toml"
+            version = tomllib.loads(manifest.read_text("utf8"))["package"]["version"]
+            manifest.write_text(f'[dependencies.other]\nversion = "9.9.9"\n[package]\n  version = "{version}"\n', "utf8")
+            workflow = (WORKFLOWS / "release.yml").read_text("utf8")
+            resolve = workflow.split("      - name: Resolve version\n")[1].split("      - run:")[0]
+            command = textwrap.dedent(resolve.split("run: |\n")[1])
+            env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_OUTPUT="output")
+            subprocess.run(["pwsh", "-NoProfile", "-Command", command], cwd=work, env=env, check=True)
+            self.assertEqual((work / "output").read_text("utf8").strip(), f"version={version}")
             build = work / "target/release"
             build.mkdir(parents=True)
             (build / "exile-gpui.exe").write_bytes(b"app")
@@ -281,7 +293,7 @@ class CiPolicyTest(unittest.TestCase):
             ([".github/scripts/ci_policy.py"], {"python"}),
             (["tools/release/package.ps1"], {"python"}),
             (["tools/demo.ps1"], {"docs", "demo"}),
-            (["docs/owner-checks-todo.md"], {"docs", "links", "owner"}),
+            (["docs/testing/owner-checks-todo.md"], {"docs", "links", "owner"}),
             (["tools/owner-checks.ps1"], {"docs", "owner"}),
             (["tools/owner-checks/steps.json"], {"docs", "owner"}),
             (["tools/wine-tests.py", "tools/wine/gaps.toml"], set()),
@@ -294,9 +306,9 @@ class CiPolicyTest(unittest.TestCase):
             (["tools/extract/src/config.ts"], {"extract"}),
             (["crates/app/src/main.rs"], {"app"}),
             (["crates/platform/tests/unit/log_reader.rs"], {"app"}),
-            (["crates/app/src/tray.rs"], {"app", "docs", "links", "formal"}),
-            (["crates/core/src/names.rs"], {"rust", "app", "docs", "links"}),
-            (["crates/core/src/settings/hotkey.rs"], {"rust", "app", "docs", "links"}),
+            (["crates/app/src/tray.rs"], {"app", "formal"}),
+            (["crates/core/src/names.rs"], {"rust", "app"}),
+            (["crates/core/src/settings/hotkey.rs"], {"rust", "app"}),
             (["crates/core/src/timer.rs"], {"rust", "app", "formal"}),
             (["crates/core/src/stash_ninja/tab.rs"], {"rust", "app", "market"}),
             (["crates/core/src/stash_ninja/view.rs"], {"rust", "app"}),
@@ -307,7 +319,7 @@ class CiPolicyTest(unittest.TestCase):
             ([".agents/skills/gpui-test/SKILL.md"], {"docs", "links"}),
             ([".agents/skills/overlay-pipeline/SKILL.md"], {"docs", "links"}),
             ([".agents/skills/overlay-pipeline/spec/OverlayPipeline.cfg"], {"formal"}),
-            (["docs/usage.md", "tools/demo.ps1", "tools/extract/package.json"],
+            (["docs/develop/build.md", "tools/demo.ps1", "tools/extract/package.json"],
              {"docs", "links", "demo", "extract"}),
         ]:
             with self.subTest(paths=paths):
@@ -316,6 +328,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_python_tests_follow_their_inputs(self):
         for path, suite in [
+            (b"tools/release/app-version.ps1", "test_ci_policy"),
             (b"tools/release/package.ps1", "test_ci_policy"),
             (b"tools/verify-pr.ps1", "test_ci_policy"),
             (b"crates/platform/src/clipboard/mod.rs", "test_ci_policy"),
@@ -366,7 +379,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_changed_files(self):
         for paths, expected in [
-            ([b"docs/usage.md"], (False, False, False)),
+            ([b"docs/develop/build.md"], (False, False, False)),
             ([b"guide/route.json"], (True, False, False)),
             ([b"guide-poe2/act-6.toml"], (True, True, False)),
             ([b"guide-poe2/act-5.toml"], (True, False, False)),
@@ -374,7 +387,7 @@ class CiPolicyTest(unittest.TestCase):
             ([b"crates/datapack-build/tests/fixtures/cargo_page.json"], (True, False, False)),
             ([b"tools/extract/src/tables.ts"], (False, False, True)),
             ([b"tools/extract/vendor/db.json"], (True, True, True)),
-            ([b"crates/app/src/app.rs", b"docs/usage.md"], (False, True, False)),
+            ([b"crates/app/src/app.rs", b"docs/develop/build.md"], (False, True, False)),
             ([b"guide/x", b"crates/core/src/lib.rs"], (True, True, False)),
             ([b".github/workflows/ci.yml"], (True, True, True)),
             ([b"new-tool"], (True, True, False)),

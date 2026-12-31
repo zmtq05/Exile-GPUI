@@ -1,11 +1,11 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use exile_core::{
-    DiagnosticKind, Severity,
+    DiagnosticKind,
     datapack::DataPack,
     game::Game,
     guide::sources::{
-        SourceDirs, copy_act, keep_copy, load_guide, reset_act, reset_act_if_matches, resolve_all,
+        SourceDirs, copy_act, keep_copy, reset_act_if_matches, resolve_all, review_broken_guide,
         stale_copies,
     },
     lab::{Compass, Tracker},
@@ -264,6 +264,7 @@ fn reset(name: &'static str, change: Change) -> Trace {
 #[derive(Clone, Copy)]
 enum Repair {
     Review(u8),
+    FixPending(u8),
     Reset(u8),
     Block(u8),
     Recheck,
@@ -333,31 +334,33 @@ fn repair(name: &'static str, kind: &str, steps: &[Repair]) -> Trace {
         )
     };
     let inspect = || {
-        let result = load_guide(&dirs, &pack);
-        let ok = result.is_ok();
-        let diagnostics = result.err().unwrap_or_default();
-        let conflict = diagnostics
-            .iter()
-            .any(|d| d.kind == DiagnosticKind::ConflictingCopies);
-        let targets = acts.map(|i| {
-            !conflict
-                && diagnostics.iter().any(|d| {
-                    d.severity == Severity::Error
-                        && d.kind != DiagnosticKind::ReadBlocked
-                        && d.file == user.join(file(i))
-                })
+        let review = review_broken_guide(&dirs, &pack);
+        let ok = review.is_none();
+        let conflict = review.as_ref().is_some_and(|r| {
+            r.diagnostics
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::ConflictingCopies)
         });
-        ((ok, conflict, targets), disk())
+        let copies = review.map(|r| r.copies).unwrap_or_default();
+        let targets = acts.map(|i| copies.contains_key(&i));
+        (copies, ((ok, conflict, targets), disk()))
     };
     let mut trace = Trace::new(name);
-    trace.step("InspectBroken", kind, inspect());
+    let (mut copies, initial) = inspect();
+    trace.step("InspectBroken", kind, initial);
     for &step in steps {
         match step {
             Review(fixed) => {
                 if fixed != 0 {
                     fs::copy(guide.join(file(fixed)), user.join(file(fixed))).unwrap();
                 }
-                trace.step("ReviewBroken", fixed, inspect());
+                let (reviewed, state) = inspect();
+                copies = reviewed;
+                trace.step("ReviewBroken", fixed, state);
+            }
+            FixPending(act) => {
+                fs::copy(guide.join(file(act)), user.join(file(act))).unwrap();
+                trace.step("FixPending", act, disk());
             }
             Reset(act) | Block(act) => {
                 let blocked = matches!(step, Block(_));
@@ -367,7 +370,7 @@ fn repair(name: &'static str, kind: &str, steps: &[Repair]) -> Trace {
                     fs::create_dir_all(user.join("backup")).unwrap();
                     fs::write(&previous, "retained").unwrap();
                 }
-                let result = reset_act(act, &user, &metadata, stamp);
+                let result = reset_act_if_matches(act, &user, &metadata, stamp, copies[&act]);
                 if blocked {
                     assert!(result.is_err());
                     assert_eq!(fs::read(previous).unwrap(), b"retained");
@@ -378,7 +381,7 @@ fn repair(name: &'static str, kind: &str, steps: &[Repair]) -> Trace {
                     (matches!(result, Ok(true)), disk()),
                 );
             }
-            Recheck => trace.step("RecheckBatch", "", inspect()),
+            Recheck => trace.step("RecheckBatch", "", inspect().1),
             Dismiss => trace.step("DismissBroken", "", disk()),
         }
     }
@@ -454,6 +457,11 @@ fn lab_and_notices() {
                 &[Review(0), Reset(1), Block(2), Review(0), Reset(2), Recheck],
             ),
             repair("repair_user_fixed", "both", &[Review(1), Reset(2), Recheck]),
+            repair(
+                "repair_after_review",
+                "both",
+                &[Review(0), Reset(1), FixPending(2), Reset(2), Review(0)],
+            ),
             repair(
                 "repair_fixed_during_retry",
                 "both",

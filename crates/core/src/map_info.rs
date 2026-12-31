@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use aho_corasick::AhoCorasick;
 
 use crate::game::Game;
-use crate::item_text::{ItemText, Rarity};
+use crate::item_text::{ItemText, Rarity, starts_with_ignore_ascii_case, without_stash_notes};
 use crate::number::leading_number;
 
 #[derive(
@@ -1571,11 +1571,6 @@ fn is_usage(line: &str) -> bool {
     .any(|prefix| starts_with_ignore_ascii_case(line, prefix))
 }
 
-fn starts_with_ignore_ascii_case(line: &str, prefix: &str) -> bool {
-    line.get(..prefix.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-}
-
 fn is_status(line: &str) -> bool {
     let line = line.trim();
     matches!(line, "미확인" | "타락" | "복제됨" | "분열됨")
@@ -1583,12 +1578,6 @@ fn is_status(line: &str) -> bool {
         || line.eq_ignore_ascii_case("corrupted")
         || line.eq_ignore_ascii_case("mirrored")
         || line.eq_ignore_ascii_case("split")
-}
-
-fn is_stash_note(line: &str) -> bool {
-    line.trim_start()
-        .split_once(':')
-        .is_some_and(|(label, _)| label == "메모" || label.eq_ignore_ascii_case("note"))
 }
 
 /// `지도 (7등급)`, `경로석 (15등급)`이나 `Waystone (Tier 15)`의 등급.
@@ -1648,13 +1637,14 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
         unknown_mods: Vec::new(),
     };
 
+    let clip = without_stash_notes(clip);
     let lines: Vec<_> = clip
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
     let mut blocks = lines
         .split(|line| line.trim() == "--------")
-        .filter(|block| !block.first().is_some_and(|line| is_stash_note(line)))
+        .filter(|block| !block.is_empty())
         .peekable();
     if lines.iter().any(|line| line.trim() == "--------")
         && blocks.peek().is_some_and(|block| {
@@ -1686,9 +1676,6 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
         let mut in_implicit_header = false;
         let mut in_explicit_header = false;
         for &raw_line in block {
-            if is_stash_note(raw_line) {
-                continue;
-            }
             let line = raw_line.trim();
             if line == "미확인" || line.eq_ignore_ascii_case("unidentified") {
                 report.unidentified = true;

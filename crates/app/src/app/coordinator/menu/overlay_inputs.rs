@@ -7,7 +7,7 @@ use exile_core::{
 use exile_platform::hook::HookEvent;
 use gpui::{AsyncApp, WindowId};
 
-use super::super::overlays::MapInfoOrigin;
+use super::super::overlays::{MapInfoOrigin, MapOverlayEvent};
 use super::Coordinator;
 use crate::{
     app::{
@@ -339,13 +339,14 @@ impl Coordinator {
         generation: u64,
         event: MapInfoEvent,
     ) -> Option<MenuEffect> {
-        if !(self.foreground_epoch.accepts(generation)
-            && self
-                .overlays
+        if !MapOverlayEvent::Info(&event).allowed(
+            self.foreground_epoch.accepts(generation),
+            self.overlays
                 .map_info
                 .as_ref()
-                .is_some_and(|(popup, _)| popup.id() == window_id))
-        {
+                .is_some_and(|(popup, _)| popup.id() == window_id),
+            || self.attached.as_ref().is_some_and(Attached::in_foreground),
+        ) {
             return None;
         }
         match event {

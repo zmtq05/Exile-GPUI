@@ -90,13 +90,14 @@ pub(super) enum ItemMenuPlacement {
 pub(super) fn sync_item_menu_placement(
     placed: &mut Option<PhysicalRect>,
     rect: PhysicalRect,
+    read_visible: impl FnOnce() -> Option<PhysicalRect>,
     prepared: impl FnOnce() -> Option<bool>,
     place_hidden: impl FnOnce() -> Option<PhysicalRect>,
     arm: impl FnOnce(),
     show: impl FnOnce() -> bool,
 ) -> ItemMenuPlacement {
     if let Some(placed) = *placed {
-        return if placed == rect {
+        return if placed == rect && read_visible() == Some(rect) {
             ItemMenuPlacement::Unchanged
         } else {
             ItemMenuPlacement::Close
@@ -261,6 +262,7 @@ impl OpenItemMenu {
         sync_item_menu_placement(
             &mut self.placed,
             rect,
+            || window::outer_rect(hwnd),
             || hook.item_menu_mouse_prepared(id),
             || {
                 (place_overlay_and_measure(hwnd, rect) == Some(rect) && current.in_foreground())

@@ -232,6 +232,31 @@ fn replay_all_preserves_conditions_variants_and_failures() {
 }
 
 #[test]
+fn poe2_replays_only_league_start_and_used_optionals() {
+    let (mut guide, mut pack) = fixture("progress");
+    pack.meta.game = Game::Poe2;
+    let expected = [(true, false), (false, false), (true, true), (false, true)].map(
+        |(league_start, optionals)| Conditions {
+            league_start,
+            optionals,
+            ..Conditions::default()
+        },
+    );
+    for (uses_optionals, count) in [(false, 2), (true, 4)] {
+        guide.files[0].sections[0].pages[1].steps[1].when.optionals =
+            uses_optionals.then_some(true);
+        let conditions: Vec<_> = replay_all(&guide, &pack, 0)
+            .into_iter()
+            .filter(|(_, failure)| {
+                failure.variant == Variant::Plain && failure.area.as_str() == "1_1_2"
+            })
+            .map(|(conditions, _)| conditions)
+            .collect();
+        assert_eq!(conditions, &expected[..count]);
+    }
+}
+
+#[test]
 fn town_round_trip_is_a_detour_when_the_town_page_is_not_next() {
     let (guide, pack) = fixture("progress");
     let view = visible_steps(&guide, &Conditions::default(), None);

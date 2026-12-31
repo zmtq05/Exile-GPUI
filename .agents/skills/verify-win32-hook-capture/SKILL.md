@@ -28,7 +28,7 @@ The spec has twelve independent parts (`part` in `Win32HookCapture.tla`). TLC ex
 
 ## Coverage Record
 
-- **Sync commit:** `9cef00be2d15`. [18개 경로 코드 대조와 반례](../../../tools/formal-traces/verify-win32-hook-capture/AUDIT.md).
+- **Sync commit:** `9cef00be2d15`.
 - Scene::digit은 숫자 키와 문자 키를 받는 창을 구분한다. 창별 키 우선순위는 Rust에서 검사한다. MenuWatch 잠금과 키 차단, 휠 전달과 만능 키 종료 재시도는 같다.
 - **Covered code:**
   - `crates/platform/src/hook/controls.rs`: `set_scene`, `read_scene`, `key_scene`, `MenuWatch`. `MapInfoWindow::place`는 누르는 동안 열린 맵 정보를 `activate(id, None)`으로 바깥 클릭 감시 없이 활성화한 뒤 `update_rect`로 가리는 영역을 게시한다. 두 호출은 창을 표시하기 전에 끝나고, 이동할 때도 영역을 먼저 게시한다. `deactivate_owner`는 소유자가 같은 활성 ID만 지운다. `clear_owner`는 그 뒤 준비 요청의 소유자를 따로 대조한다. `closing_active_menu_keeps_next_preparation`은 다음 창을 준비한 뒤 이전 창을 닫는 순서를 확인한다.
@@ -65,11 +65,11 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCapture.cfg
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow.cfg Win32HookCapture.tla
 ```
 
-Java 21에서 `bash tools/formal-traces/run.sh --negative verify-win32-hook-capture`로 [키 판정과 휠 대상](../../../tools/formal-traces/verify-win32-hook-capture/README.md)을 재생한다. `FixedPopupKeepsSetStepping`은 스크롤하지 않는 획득함 아래의 세트 넘김을 확인한다. `OmniReleaseSequence`는 일반·복구한 뗌의 큐와 재전송 순서를 검사한다.
+Java 21에서 `bash tools/formal-traces/run.sh --negative verify-win32-hook-capture`로 키 판정과 휠 대상([Rust 시험](../../../crates/core/tests/formal_traces/verify_win32_hook_capture.rs))을 재생한다. `FixedPopupKeepsSetStepping`은 스크롤하지 않는 획득함 아래의 세트 넘김을 확인한다. `OmniReleaseSequence`는 일반·복구한 뗌의 큐와 재전송 순서를 검사한다.
 
 ## Findings
 
-전체 설정에서 서로 다른 상태 38,088개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다. 코어 시나리오 28개에서 두 키의 취소, 부분 전송과 재진입까지 재생했다.
+흐름 설정은 Wheel 모드를 제외한다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다. 코어 시나리오 28개에서 두 키의 취소, 부분 전송과 재진입까지 재생했다.
 
 - **Omni ending loss fixed (2026-12-19).** `Completion` had no Omni kind, so with a full queue the Short/Release of a consumed Omni press was dropped and `omni_down` stayed set. A Long that could not be sent also suppressed its trailing Release. `Completion::OmniHold` and `Completion::OmniRelease` now retain them, and the trailing Release follows a retained Long.
 
@@ -106,6 +106,16 @@ Java 21에서 `bash tools/formal-traces/run.sh --negative verify-win32-hook-capt
 - `Flush` sends the newest retained event first -> `OmniFlushPreservesEvents`; with the two `Omni*` action properties removed, `OmniEndNotLost`; checked alone, `OmniLongBeforeEnd`.
 
 ## Bounds and Exclusions
+
+### 트레이스가 가정하는 것
+
+- 시각은 시작 틱에 대한 부호 있는 오프셋이다. 기한 `-1`은 대기 중인 타이머가 없다는 뜻이다.
+- 채널은 한 칸이다. `keep`은 채널을 그대로 두고, `busy`는 빈 칸을 다른 이벤트로 채우고, `drain`은 수신과 재전송을 마친다. 코어가 반환한 `Long`도 큐에서 거절될 수 있으므로 Win32의 전달 결과로 보지 않는다.
+- 게시 잠금, 마우스 훅 설치와 모드 전환은 환경 단계다. Win32 콜백, 이벤트 큐와 WGC 캡처는 실행하지 않는다.
+- 가이드 그림과 배치도 키(`on_hold_event`)는 타이머가 100ms에 먼저 열었어도 99ms에 뗀 입력이 늦게 도착하면 `Short`를 반환한다. 101ms의 뗌은 `Release`다. Omni 키(`on_event`)는 타이머가 `Long`을 반환한 뒤의 뗌에 아무것도 반환하지 않고, 플랫폼이 `Release`를 따로 보낸다.
+
+### 모델의 범위
+
 
 - **Modeled:** MenuWatch lock interleavings (IDs 1..2, reposition, deactivation that keeps the request, clear during read, held map activation and coverage updates, one active owner with a possible pending successor), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, Wheel-mode cancellation before Long, watchdog flush, coordinator receipt and a dropped stale press, `Mode::Wheel` enter/end with modifiers, scene lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention while the scene is written, scene reads by key callbacks, one paged note, acquire popup, Anoints panel or other window in front of the gem-links window, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
 - `menu`는 창 1이 활성인 동안 창 2의 준비를 허용한다. 이 경우 창 1을 먼저 닫는다. `clear_owner`의 두 비교·교환 사이에는 훅의 읽기와 준비 확인만 끼어들 수 있다.

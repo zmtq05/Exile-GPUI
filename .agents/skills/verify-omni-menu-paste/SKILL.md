@@ -7,7 +7,7 @@ description: "TLC for Omni copy/capture/hold, capture routing, search dismissal,
 
 ## Coverage Record
 
-**Sync commit** `9cef00be2d15`. [26개 경로 코드 대조와 반례](../../../tools/formal-traces/verify-omni-menu-paste/AUDIT.md).
+**Sync commit** `9cef00be2d15`.
 
 빠른 메뉴 배치와 맵 정보 문구는 만능 키의 복사·캡처·길게 누르기 판정이나 공유 MenuWatch를 넘겨주는 순서를 바꾸지 않는다. `ScenePriority`는 공유 메뉴와 빠른 메뉴, 앞에 놓인 창 한 개의 ESC 우선순위를 검사한다.
 
@@ -44,7 +44,7 @@ Map info has three origins. An Omni copy and a plain recall watch outside clicks
 
 ## Run from a scratch copy
 
-Java 21에서 `bash tools/formal-traces/run.sh --negative verify-omni-menu-paste`로 [ESC 대상과 열기 번호](../../../tools/formal-traces/verify-omni-menu-paste/README.md)를 재생한다.
+Java 21에서 `bash tools/formal-traces/run.sh --negative verify-omni-menu-paste`로 ESC 대상과 열기 번호([Rust 시험](../../../crates/core/tests/formal_traces/verify_omni_menu_paste.rs))를 재생한다.
 
 Copy `spec/*` into a fresh directory outside the checkout and run there with Java and `TLA2TOOLS` set.
 
@@ -55,7 +55,7 @@ node --disable-warning=ExperimentalWarning "$statechartScript" OmniMenuPaste.tla
 
 Set `$statechartScript` to the installed statechart skill's `scripts/statechart.ts`. For full analysis use `OmniMenuPaste.cfg`, which exceeds the 500-state chart budget. The flow config checks the shared invariants and properties applicable with `FlowOnly = TRUE`. No map window opens there, so its pass says nothing about held, recalled or copied maps. Only the full config checks the held-map and visible-menu rules. It shows both copy and capture arrival orders, selection and shared-menu dismissal. ESC can close a visible search before mouse activation. Foreground loss is disabled.
 
-TLC 2.19 reached 27,120 distinct states in the full config and 10 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
+After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
 
 Mutations confirmed on the full config:
 
@@ -92,6 +92,15 @@ Mutations confirmed on the full config:
 | A repeat press keeps the old hold result | `OmniPressResetsJoin` |
 
 ## Bounds
+
+### 트레이스가 가정하는 것
+
+- 창의 표시, 닫기, 열기 번호와 실패 조건은 시험이 정한 입력이다. ESC 대상은 `Scene`이 고르고, 다음 입력에서 그 대상만 창 목록에서 뺀다. 화면 캡처나 실제 창은 실행하지 않는다.
+- 두 번째 ESC는 자동 반복이 아니라 한 번 뗐다가 다시 누른 입력이다.
+- 클릭 감시 설치 실패와 ESC 접수 거절은 서로 독립된 입력이다. 전경 PID가 바뀐 뒤 창을 정리하기 전에 ESC가 도착하는 경우도 따로 넣는다.
+- `Covered` 시험은 상호작용할 수 있는 창들을 같은 자리에 겹쳐 놓는다. TLC가 좌표로 안팎을 따로 판정한다.
+
+### 모델의 범위
 
 별도 `DelayInit`은 검색, 맵 정보와 빠른 메뉴를 각각 두 번까지 열고 ESC 두 건의 접수와 전달을 나눈다. 같은 창의 중복 요청, 순서가 다른 창 두 곳, 두 번째 거절과 첫 번째 요청의 만료를 포함한다. 검색과 맵은 클릭 감시가 없어도 ESC로 닫을 수 있다. 전경 정리 전에 PID만 바뀌는 경우도 검사한다. `Scene`에서 실제 대상을 고르고 존재 여부를 확인하는 12개 지연 시나리오를 포함해 30개를 재생한다. 실제 훅 큐와 창 생성은 실행하지 않는다.
 

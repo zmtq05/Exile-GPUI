@@ -41,7 +41,7 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 ## Coverage Record
 
-- 현재 기준은 `9cef00be2d15`이다. [39개 소스 대조와 한계](../../../tools/formal-traces/verify-settings-persistence/AUDIT.md)를 확인한다.
+- 현재 기준은 `9cef00be2d15`이다.
 - 이전 기준 커밋은 `b8c3b2ae`이다. `121b4834..b8c3b2ae`에서 매니페스트 39개 경로(앱 37개, 코어 2개)를 대상으로 `git log`를 집계한 결과 64개 커밋에서 34개 파일이 바뀌었다.
 - 추가한 다섯 경로에서 저장·종료 규칙에 영향을 주는 변경을 대조했다. 세 코디네이터 파일의 저장 결과 전달과 재시작 실패 처리, `ui/notepad`의 메모·빠른 메모 종료 판정, `map_tracker`의 메모 중복·용량 검사를 아래에서 다룬다. `NoteRevisionSafety`는 삽입과 일괄 삭제에서 거절 시 버전 유지, 두 조건 일치 시에만 삭제를 검사한다. 메모 시계 동작은 Rust의 `clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits`가 확인한다.
 - PR #433(`373509dc`, `9ab5f667`)의 카드 여백과 단축키 클릭 영역, 찾기·접근성·문구·키 반복 처리, 비동기 창 생성의 성공 경로는 저장과 닫기 순서를 바꾸지 않는다. 빈 색상 허용은 유효 입력, 보관함 휠 설정은 일반 설정 변경으로 대표한다. `SaveTarget`별 CSV 처리와 종료 전 보관함 편집 수거는 별도 경로다.
@@ -89,24 +89,15 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 ### 코어 리플레이
 
-Java 21에서 `bash tools/formal-traces/run.sh --negative verify-settings-persistence`로 [설정 초안과 맵 메모](../../../tools/formal-traces/verify-settings-persistence/README.md)를 재생한다. 전체 모델에서 메모를 8개까지 넣고 조건부 삭제를 시도한다. `MemoInit`은 별도로 삭제 후 복원과 판 수 변경을 검사한다. 버전 비교를 생략한 변이는 `NoteRevisionSafety`가 검출했다. 일부 저장 뒤에 실패를 지우는 변이는 `AcceptedEditsStayRecoverable`이 검출했다.
+Java 21에서 `bash tools/formal-traces/run.sh --negative verify-settings-persistence`로 설정 초안과 맵 메모([Rust 시험](../../../crates/core/tests/formal_traces/verify_settings_persistence.rs))를 재생한다. 전체 모델에서 메모를 8개까지 넣고 조건부 삭제를 시도한다. `MemoInit`은 별도로 삭제 후 복원과 판 수 변경을 검사한다. 버전 비교를 생략한 변이는 `NoteRevisionSafety`가 검출했다. 일부 저장 뒤에 실패를 지우는 변이는 `AcceptedEditsStayRecoverable`이 검출했다.
 
-### Recorded checks
+- `seen`, `wanted`, `writing`은 초안의 비교 기준, 최신 입력, 제출한 복사본이다. 시간 설정과 자동 교정 목록을 값의 쌍으로 비교하며 `0, invalid`는 파싱 실패다.
+- 창 열기(`OpenSettings`), 입력 대기의 끝(`TypingPause`), 실패 뒤 재제출(`RetrySave`), 코디네이터의 반영(`ApplySavedSettings`)은 모델에만 있는 환경 전이다. 앱, 키보드와 시간 지연은 실행하지 않는다.
+- 두 목록 시나리오에서 사용자의 선택은 입력이다. `RetryLists`는 다음 저장을 시작하는 환경 전이다.
 
-Java 21에서 전체 설정 2,343,453개 생성, 257,077개 고유 상태, 주 흐름 128개 생성, 63개 고유 상태가 통과했다. 41개 Rust 시나리오에서 143개 이벤트를 재생했다. 충돌 보고 순서를 뒤집으면 `ListCopiesSafe`, 취소를 파일 선택으로 처리하면 `ListChoiceIsLocal`, 저장 완료를 막으면 `ListSaveReturns`가 실패했다.
+### 변이 검사
 
-이전 검사에서 메모와 일부 저장을 보강한 전체 설정은 1,478,951개 생성, 135,259개 고유 상태, 주 흐름은 110개 생성, 58개 고유 상태로 통과했다. 아래는 이전 기준 기록이다.
-
-TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes the initial state.
-
-| Run | Generated / distinct states | Depth | Exit |
-| --- | ---: | ---: | --- |
-| Full config | 1,469,860 / 126,301 | 21 | TLC 0 |
-| Flow config | 110 / 58 | 8 | TLC 0 |
-
-깊이는 같은 설정으로 임시 복사본에서 확인했다.
-
-이전 모델은 전체 908,774 / 72,412, 주 흐름 93 / 45로 통과했다. 재시도를 넣은 첫 모델은 빈 초안 재시도 뒤 목록 충돌을 만들어 `NoSubmissionAfterQuit`가 실패했다. `Draft::save`는 제출한 변경이 있어야 목록 충돌을 만들며 일반 쓰기 오류는 초안 차이를 만들지 않는다. 이 두 전이를 수정하고 속성은 유지했다.
+`Draft::save`는 제출한 변경이 있을 때만 목록 충돌을 만들며, 일반 쓰기 오류는 새 초안 차이를 만들지 않는다. 모델도 이 두 제약을 지켜야 한다. 제출 없이 충돌이 생기거나 쓰기 오류가 초안 차이를 만들게 하면 코드에 없는 경로로 `NoSubmissionAfterQuit`가 위반된다.
 
 임시 복사본에서 해당 규칙만 남기고 한 번에 한 조건을 바꿨다. 기본은 전체 설정이며 주 흐름은 별도 표시했다. 종료 코드 12는 불변식, 13은 전이 속성 위반이다.
 
@@ -120,71 +111,10 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes th
 | 붙여넣기 또는 길게 누르는 중 Enter 허용, 탐색으로 오류 지우기, 같은 키 두 건 편집 허용(각각) | `EditorGuards` | 12 |
 | 즉시 반영·일반 설정·검색의 종료 재시도 각각 생략 | `QuitRetriesFailures` | 13 |
 | 종료 대기 완료 시 실패한 즉시 반영 저장을 다시 예약 | `NoRepeatedRetry` | 13 |
-| 종료 때 검색 덮어쓰기 유지(생성 6,808개, 고유 1,986개, 깊이 6) | `SafeRetryMode` | 13 |
+| 종료 때 검색 덮어쓰기 유지 | `SafeRetryMode` | 13 |
 | 버린 즉시 반영 실패를 남김 | `DiscardRestoresLive` | 13 |
 | 빠른 메모 또는 즉시 반영 실패 경고 제거 | `ProtectedDraftCanShowCloseWarning` | 12 |
-| 재시작 실패 후 저장값 동기화 생략(생성 1,490개, 고유 613개, 깊이 5) | `RestartFailureAppliesSavedSettings` | 12 |
-
-#### 이전 동기화의 변이 기록
-
-아래 상태 수와 깊이는 각 변이를 실행한 당시 모델 기준이다.
-
-| Mutation | Checked rule | Distinct states | Depth | TLC exit |
-| --- | --- | ---: | ---: | ---: |
-| Warn for a file error alone | `FileErrorAloneDoesNotWarn` | 62 | 4 | 12 |
-| Ignore invalid field text | `DirtyCloseRequiresDiscard` | 46 | 4 | 12 |
-| Ignore a restart-only change | `DirtyCloseRequiresDiscard` | 40 | 4 | 12 |
-| Ignore unsaved search edits | `DirtyCloseRequiresDiscard` | 56 | 4 | 12 |
-| Ignore Add-field text | `NoImplicitListDraftDiscard` | 52 | 4 | 12 |
-| Ignore a failed settings save | `DirtyCloseRequiresDiscard` | 266 | 5 | 12 |
-| Ignore a failed search save | `DirtyCloseRequiresDiscard` | 339 | 5 | 12 |
-| Warn for saves the store owns | `ApplyInFlightDoesNotWarn` | 68 | 4 | 12 |
-| Discard on a second close request | `DirtyCloseRequiresDiscard` | 146 | 5 | 12 |
-| Omit the current-window ID comparison | `StaleCloseKeepsCurrentWindow` | 942 | 6 | 12 |
-| Omit the current-window ID comparison | `StaleCloseCannotRemoveCurrentWindow` | 942 | 6 | 13 |
-| Reuse a window ID | `FreshSettingsWindowId` | 102 | 4 | 13 |
-| Leave the warning unarmed | `ProtectedDraftCanShowCloseWarning` | 10 | 3 | 12 |
-| Accept a live change after quit starts | `NoLiveSaveEscapesQuitDrain` | 29 | 3 | 12 |
-| Accept a settings save after quit starts | `NoSubmissionAfterQuit` | 29 | 3 | 13 |
-| Accept a search save after quit starts | `NoSubmissionAfterQuit` | 29 | 3 | 13 |
-| Drop settings text still being typed at quit | `NoLiveSaveEscapesQuitDrain` | 248 | 5 | 12 |
-| Drop search text still being typed at quit | `NoLiveSaveEscapesQuitDrain` | 327 | 5 | 12 |
-| Skip waiting for the live writer | `NoLiveSaveEscapesQuitDrain` | 117 | 4 | 12 |
-| Skip waiting for the settings writer | `NoLiveSaveEscapesQuitDrain` | 248 | 5 | 12 |
-| Skip waiting for the search writer | `NoLiveSaveEscapesQuitDrain` | 326 | 5 | 12 |
-| Keep the settings window open into quit drain | `SettingsClosedForDrain` | 23 | 3 | 12 |
-| Allow restart during quit | `NoRestartDuringQuit` | 316 | 5 | 12 |
-| Allow restart during quit | `ApplyCompletionDoesNotRestartDuringQuit` | 316 | 5 | 13 |
-| Accept a search save during restart apply | `NoConcurrentApplyAndSearchSave` | 83 | 4 | 12 |
-| Accept a search save after restart is requested | `NoSearchSaveStartedWhileRestarting` | 111 | 4 | 12 |
-| Start restart apply during a search save | `NoConcurrentApplyAndSearchSave` | 88 | 4 | 12 |
-| Start restart apply with a failed search save | `RestartKeepsUnsavedEdits` | 921 | 6 | 12 |
-| Allow edits during restart apply | `RestartKeepsUnsavedEdits` | 115 | 4 | 12 |
-| Drop a newer edit when a save succeeds | `AcceptedEditsStayRecoverable` | 254 | 5 | 12 |
-| Drop a newer edit when a save fails | `AcceptedEditsStayRecoverable` | 254 | 5 | 12 |
-| Do not keep a failed restart draft | `AcceptedEditsStayRecoverable` | 436 | 6 | 12 |
-| Do not keep a failed search list | `AcceptedEditsStayRecoverable` | 95 | 4 | 12 |
-| Clear a failed search list when the window closes | `AcceptedEditsStayRecoverable` | 922 | 6 | 12 |
-| Restart to update without the store check | `RestartKeepsUnsavedEdits` | 72 | 4 | 12 |
-| Restart externally without the store check while a window is open | `SafeExternalRestart` | 72 | 4 | 12 |
-| Restart externally while typing waits | `SafeExternalRestart` | 72 | 4 | 12 |
-| Restart externally over an open draft | `SafeExternalRestart` | 42 | 4 | 12 |
-| Restart externally over a failed search save | `SafeExternalRestart` | 921 | 6 | 12 |
-| Drop the submitted draft at apply | `SavingApplyRetainsSubmittedDraft` | 37 | 4 | 12 |
-| Clear the window draft when a search save finishes | `SearchCompletionPreservesOtherWindowDraft` | 140 | 5 | 13 |
-| Confirm a short hold | `UnsavedSearchDiscardNeedsHold` | 33 | 4 | 12 |
-| Discard unsaved search edits with one click | `UnsavedSearchDiscardNeedsHold` | 10 | 3 | 12 |
-| 즉시 반영 설정을 저장 중이거나 실패해도 외부 재시작 허용 | `LiveSafeAtRestart` | 28 | 3 | 13 |
-| Restart while a list conflict remains | `RestartKeepsUnsavedEdits` | 75 | 4 | 12 |
-| Forget a conflicting list after saving the rest | `AcceptedEditsStayRecoverable` | 75 | 4 | 12 |
-| Forget the other drafts when the file's list is used | `AcceptedEditsStayRecoverable` | 264 | 5 | 12 |
-| Forget the other drafts when typing is withdrawn | `AcceptedEditsStayRecoverable` | 94 | 4 | 12 |
-| Withdraw a value that is already being written | `AcceptedEditsStayRecoverable` | 388 | 5 | 12 |
-| Withdraw typing during restart apply | `RestartKeepsUnsavedEdits` | 1,247 | 6 | 12 |
-| Switch games over text left in a disabled feature | `GameSwitchKeepsRetainedInput` | 69 | 4 | 12 |
-| Switch games over an open draft | `SafeExternalRestart` | 47 | 4 | 12 |
-| Switch games without the store check | `SafeExternalRestart` | 101 | 4 | 12 |
-| Switch games while a note save is pending | `SafeExternalRestart` | 85 | 4 | 12 |
+| 재시작 실패 후 저장값 동기화 생략 | `RestartFailureAppliesSavedSettings` | 12 |
 
 `NoLiveSaveEscapesQuitDrain` checks late live changes and unfinished writes. `SettingsClosedForDrain` separately checks that the coordinator removed the window before draining.
 

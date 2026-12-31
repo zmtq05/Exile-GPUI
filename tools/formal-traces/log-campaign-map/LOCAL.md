@@ -1,6 +1,6 @@
 # 실제 로그에서 맵 반례의 조건 확인하기
 
-`datapack-build analyze-map-log`는 지정한 파일을 로컬에서 읽어 [세 반례](AUDIT.md)의 순서와 일치하는 구간을 찾는다. **로그만으로는 어느 판의 진입 알림인지, 사용자가 종료를 눌렀는지, 시드 없이 같은 인스턴스에 돌아왔는지 확정할 수 없다.**
+`datapack-build analyze-map-log`는 지정한 파일을 로컬에서 읽어 [세 반례](../../../.agents/skills/log-campaign-map/SKILL.md#known-limitations)의 순서와 일치하는 구간을 찾는다. **로그만으로는 어느 판의 진입 알림인지, 사용자가 종료를 눌렀는지, 시드 없이 같은 인스턴스에 돌아왔는지 확정할 수 없다.**
 
 ## 1. 분석 범위 정하기
 
@@ -20,7 +20,7 @@ target/debug/datapack-build --game poe2 analyze-map-log tools/replay/poe2-maps.t
 cat "$out_dir/demo.map-log.json"
 ```
 
-Windows PowerShell에서 PoE2의 [기본 설치 경로](../../../docs/usage.md)로 실행하는 예다. 입력 프롬프트에 로그 경로를 따옴표 없이 넣는다.
+Windows PowerShell에서 PoE2의 [기본 설치 경로](../../../docs/develop/app-files.md)로 실행하는 예다. 입력 프롬프트에 로그 경로를 따옴표 없이 넣는다.
 
 ```powershell
 $tool = ".\target\debug\datapack-build.exe"

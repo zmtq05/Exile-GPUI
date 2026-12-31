@@ -683,6 +683,9 @@ fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
 fn disabling_map_info_restores_last_valid_threshold_and_saves_it() {
     let (mut opened, _dir, path) =
         open_pending_on("[map_info]\nmin_quantity = 60\n", SettingsSection::MapInfo);
+    let rarity = settings_edit_input(&mut opened, SettingKey::MapInfoMinRarity);
+    rarity.update(&mut opened.cx, |input, cx| input.set_text("045", cx));
+    opened.cx.run_until_parked_with_frame();
     let input = settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity);
     for value in ["72", "1000", ""] {
         input.update(&mut opened.cx, |input, cx| input.set_text(value, cx));
@@ -697,6 +700,11 @@ fn disabling_map_info_restores_last_valid_threshold_and_saves_it() {
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(!saved.map_info.enabled);
     assert_eq!(saved.map_info.min_quantity, 72);
+    assert_eq!(saved.map_info.min_rarity, 45);
+    assert_eq!(
+        rarity.read_with(&opened.cx, |input, _| input.text().to_owned()),
+        "045"
+    );
 }
 
 #[test]

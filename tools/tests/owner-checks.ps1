@@ -15,11 +15,11 @@ try {
     $out = "$root/results"
     $file = "$root/home/poe1/state/safety.json"
     $plan = "$root/tools/owner-checks/steps.json"
-    foreach ($subdir in 'docs','tools/owner-checks','home/poe1/state') {
+    foreach ($subdir in 'docs/testing','tools/owner-checks','home/poe1/state') {
         [void][IO.Directory]::CreateDirectory("$root/$subdir")
     }
-    $template = "$root/docs/owner-checks-todo.md"
-    Copy-Item -LiteralPath "$PSScriptRoot/../../docs/owner-checks-todo.md" -Destination $template
+    $template = "$root/docs/testing/owner-checks-todo.md"
+    Copy-Item -LiteralPath "$PSScriptRoot/../../docs/testing/owner-checks-todo.md" -Destination $template
     $original = Get-Content -Raw -LiteralPath $template
     $names = foreach ($line in ($original -split '\r?\n')) {
         if ($line -match '^\| ([^|]+) \|.*\| (?:\[미검증\] )?\|$') { $Matches[1] -replace '`' }
@@ -29,7 +29,7 @@ try {
         @{ Name = $name; Target = $target; Action = "시험 $name"; Expected = '정상' }
     }
     $items | ConvertTo-Json | Set-Content -LiteralPath $plan
-    Assert-Rejected { Open-CheckSession $root "$root/docs" }
+    Assert-Rejected { Open-CheckSession $root "$root/docs/testing" }
     if ((Get-Content -Raw -LiteralPath $template) -cne $original) { throw '원본 변경' }
     $missing = Open-CheckSession $root "$root/no-record"
     if ((Get-SafetySummary $missing) -notmatch '미검증') { throw '기록 없음' }
@@ -169,6 +169,6 @@ try {
 } finally {
     $env:EXILE_GPUI_HOME = $previous
     if ((Split-Path $root -Leaf) -match '^owner-checks-[0-9a-f-]{36}$' -and (Test-Path -LiteralPath $root)) {
-        Remove-Item -LiteralPath $root -Force -Recurse
+        [IO.Directory]::Delete($root, $true)
     }
 }

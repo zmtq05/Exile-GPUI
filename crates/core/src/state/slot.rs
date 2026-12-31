@@ -20,6 +20,8 @@ use crate::{
 };
 
 pub const SLOT_FORMAT: u32 = 2;
+pub const SLOT_COUNT: u8 = 9;
+pub const SLOT_NUMBERS: std::ops::RangeInclusive<u8> = 1..=SLOT_COUNT;
 
 impl SlotState {
     /// Progress is compared with the current guide's starting position at runtime.
@@ -257,7 +259,7 @@ pub fn validate_skill_selection(selection: &[bool], pob: &Pob) -> Result<(), Str
 
 /// `state_dir`는 `state` 하위 폴더가 아닌 사용자 데이터 루트다.
 pub fn slot_path(state_dir: &Path, n: u8) -> Result<PathBuf, StoreError> {
-    if !(1..=9).contains(&n) {
+    if !SLOT_NUMBERS.contains(&n) {
         return Err(StoreError::SlotOutOfRange(n));
     }
     Ok(state_dir

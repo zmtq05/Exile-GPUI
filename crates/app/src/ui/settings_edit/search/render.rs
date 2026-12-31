@@ -3,7 +3,7 @@ use crate::omni::CalibrationNeed;
 use crate::session::NoticeLevel;
 use crate::ui::settings_window::CalibrationTestResult;
 use exile_core::search_strings::{
-    MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
+    MAX_STRING_CHARS, NumberRange, NumberTemplate, UNIVERSAL_ID, string_page_indices,
 };
 use gpui::{Context, Div, ScrollHandle, SharedString, Stateful, div, prelude::*};
 
@@ -788,14 +788,12 @@ impl SearchSection<'_, '_> {
         n: &NumberRange,
         turns: bool,
     ) -> Div {
-        let valid_placeholder = template.matches("{n}").count() == 1;
-        let (preview, too_long) = if valid_placeholder {
-            let chars = template.chars().count() - "{n}".len();
-            let too_long = [n.min, n.max]
-                .into_iter()
-                .any(|value| chars + value.to_string().len() > MAX_STRING_CHARS);
-            let preview = single_line(&template.replace("{n}", &n.start.to_string()));
-            (preview, !self.composing && too_long)
+        let parts = NumberTemplate::split(template);
+        let (preview, too_long) = if let Ok(parts) = &parts {
+            (
+                single_line(&parts.expand(n.start)),
+                !self.composing && parts.max_chars(n) > MAX_STRING_CHARS,
+            )
         } else {
             (String::new(), false)
         };
@@ -818,12 +816,12 @@ impl SearchSection<'_, '_> {
                                 )
                                 .flex_shrink_0(),
                             )
-                            .when(!valid_placeholder && !self.composing, |row| {
+                            .when_some(parts.err().filter(|_| !self.composing), |row, message| {
                                 row.child(
                                     widgets::settings_field_message(
                                         "search-template-error",
                                         NoticeLevel::Error,
-                                        "템플릿에는 {n}이 정확히 한 번 있어야 합니다",
+                                        message,
                                         self.theme,
                                         self.scale,
                                     )
@@ -862,7 +860,7 @@ impl SearchSection<'_, '_> {
                         let outside = matches!(field, Field::Start)
                             && !self.composing
                             && self.number_errors == 0
-                            && !(n.min..=n.max).contains(&n.start);
+                            && !n.contains_start();
                         let error_id = format!("{}-error", field.id());
                         self.column()
                             .flex_1()

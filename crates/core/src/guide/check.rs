@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::conditions::{Bandit, Conditions, all_combinations};
+use super::conditions::{Conditions, all_combinations, combinations_for};
 use super::placeholder::{Piece, TemplateError, parse_template};
 use super::schema::{GuideFile, Page, Step, hint_pack_path};
 use super::suggest::suggest;
@@ -77,17 +77,6 @@ impl Sink<'_> {
             suggestions,
         });
     }
-}
-
-fn combinations_for(
-    all: &[Conditions],
-    game: Game,
-    uses_optionals: bool,
-) -> impl Iterator<Item = &Conditions> + Clone {
-    all.iter().filter(move |c| {
-        (uses_optionals || !c.optionals)
-            && (game == Game::Poe1 || (c.bandit == Bandit::None && !c.library))
-    })
 }
 
 fn describe(c: &Conditions, game: Game, uses_optionals: bool) -> String {

@@ -628,6 +628,25 @@ fn saved_start_area_routes_omni_to_guide_select_before_the_first_log() {
 }
 
 #[test]
+fn poe2_omni_uses_the_saved_start_until_an_area_is_observed() {
+    let (pack, guide) = poe2_app_fixtures();
+    let saved = Loaded {
+        value: slot_with_saved_area("G1_1"),
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new([(1, saved)].into(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    assert_eq!(omni_fallback(&session), omni::Fallback::GuideSelect);
+    sample_area(&mut session, "G1_town", 1);
+    assert_eq!(omni_fallback(&session), omni::Fallback::Search);
+    sample_area(&mut session, "G1_1", 2);
+    assert_eq!(omni_fallback(&session), omni::Fallback::GuideSelect);
+    session.disable_guide();
+    assert_eq!(omni_fallback(&session), omni::Fallback::Search);
+}
+
+#[test]
 fn start_area_log_opens_guide_select_once_per_entry_and_keeps_it_open_on_departure() {
     let mut app = gpui::TestAppContext::single();
     let model = app.new(|_| SessionModel {

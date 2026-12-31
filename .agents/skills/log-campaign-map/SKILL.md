@@ -41,9 +41,7 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-Java 21에서 TLC가 상태 130,941개를 생성하고 서로 다른 9,231개를 검사했다. 설정된 규칙 52개가 모두 통과했다. [코드 대조와 반례](../../../tools/formal-traces/log-campaign-map/AUDIT.md)를 참조한다.
-
-`bash tools/formal-traces/run.sh --negative log-campaign-map`은 Rust가 합성 입력에서 관측한 결과를 기존 액션과 대조하고, 관측값 하나를 바꾼 경우 거부하는지 확인한다. [관측값과 범위](../../../tools/formal-traces/log-campaign-map/README.md)를 참조한다.
+`bash tools/formal-traces/run.sh --negative log-campaign-map`은 Rust가 합성 입력에서 관측한 결과를 기존 액션과 대조하고, 관측값 하나를 바꾼 경우 거부하는지 확인한다. 시나리오는 [Rust 시험](../../../crates/core/tests/formal_traces/log_campaign_map.rs)에 있다.
 
 | Rule | Behavior checked and mutation |
 | --- | --- |
@@ -99,13 +97,13 @@ Java 21에서 TLC가 상태 130,941개를 생성하고 서로 다른 9,231개를
 
 `scan_startup_with_lines`는 완성된 줄을 최신순으로 읽는다. `log_reader.rs`는 연결한 PID와 시작 시각으로 지역을 거르고 같은 PID의 로그인이나 웹 루트에서 이전 지역 찾기를 멈춘다. `InitialArea`는 실시간 이벤트보다 먼저 전달된다. 이 초기 검색과 PoE1 가이드 복원은 `reader`의 세대별 줄 분리 범위 밖이다. `log_reader.rs`의 `startup_*`, `incomplete_startup_area_is_delivered_only_when_the_line_finishes`와 `app/tests/startup_and_reload.rs`의 `poe1_guide_*`에서 확인한다.
 
-[반례 도달 가능성 감사](../../../tools/formal-traces/log-campaign-map/AUDIT.md)에서 세 규칙을 따로 실행해 모두 종료 코드 12를 확인했다. 기본 설정에서는 기존대로 세 규칙과 `AwaitingNameMatchesCurrentRun`을 제외한다. [로그 리플레이](../../../tools/formal-traces/log-campaign-map/README.md)는 세 반례와 대조군을 함께 검사한다.
+기본 설정에서는 아래 세 규칙과 `AwaitingNameMatchesCurrentRun`을 제외한다. 따로 켜면 모두 위반한다. 로그 리플레이의 `DiagnosticWitnesses`가 세 반례와 대조군을 함께 검사한다.
 
 - `NameOriginAfterTown`의 최단 반례는 A 생성, 로그인 연결, B 생성, A 이름이다. PoE2 마을 생성으로 로그인을 대신해도 같은 현상이 나타난다. 두 이탈 모두 대기를 지워 B가 새로 대기한다.
 - `NameOriginAfterThirdGeneration`은 A 생성, B 생성, A 이름, C 생성, B 이름에서 위반한다. A 이름을 무시하면서 대기를 지워 C가 새로 대기한다.
 - `FinishedUnseededInstanceNeverReopens`는 지역·레벨이 같고 시드를 읽지 못한 두 생성 사이에 현재 판을 수동 종료하면 위반한다. 기존 판이 남아 있을 때는 같은 키가 판을 유지한다.
 
-`AreaEntered`에는 이름만 있다. 앞의 두 경우는 이전 세대의 알림이 다음 생성 뒤에 기록됐다고 가정한다. 한 연결에서 채택한 줄의 순서를 전달 큐가 뒤집는 경로는 찾지 못했다. 게임이 해당 순서로 기록하는지는 확인되지 않았다. 세 번째 경우 시드가 빠지면 같은 인스턴스의 재방문과 같은 지역·레벨의 새 인스턴스를 구별할 수 없다.
+`AreaEntered`에는 이름만 있다. 앞의 두 경우는 이전 세대의 알림이 다음 생성 뒤에 기록됐다고 가정한다. 한 연결에서 같은 파일을 순서대로 읽는 동안에는 리더, 펌프, 메뉴 큐가 채택한 줄의 순서를 뒤집지 않는다. 줄이 빠지거나 파일이 교체돼 다시 읽히면 이름만으로 어느 판의 알림인지 알 수 없다. 게임이 해당 순서로 기록하는지는 확인되지 않았다. 세 번째 경우 시드가 빠지면 같은 인스턴스의 재방문과 같은 지역·레벨의 새 인스턴스를 구별할 수 없다.
 
 `finish_active_generation`은 마지막 시드만 끝낸 목록에 넣는다. 죽음이나 성역 방 이동으로 시드가 바뀐 판을 끝낸 뒤 이전 시드의 지역 줄이 다시 나오면 새 판이 열린다. 게임이 바뀐 시드의 지역을 다시 만들지 않는다고 가정하며, 이 가정은 [미검증]이다.
 
@@ -114,6 +112,14 @@ Java 21에서 TLC가 상태 130,941개를 생성하고 서로 다른 9,231개를
 `follow_character`는 레벨업, 사망, 보상 줄의 이름이 접속한 캐릭터의 것인지 알 수 없다. 파티원의 이름이 다른 슬롯에 등록돼 있으면 접속한 캐릭터의 슬롯을 떠나고 보류한 캠페인 기록도 버린다. 이 슬롯에 등록된 이름을 파티원이 쓰면 다른 캐릭터의 보류한 기록이 저장된다. 모델은 두 경우를 모두 허용하고, 그 밖의 이유로 내 기록을 버리지 않는지만 검사한다. 게임에서 실제로 일어나는지는 [미검증]이다.
 
 The model checks reset capability and dispatch eligibility for one representative chunk. It does not count individual sends or cover races between the final check and a channel send.
+
+### 트레이스가 가정하는 것
+
+- `EnterName`의 발신 세대는 시험이 정한 값이다. 실제 `AreaEntered`에는 이름만 있다. 이름이 같아야 한다는 조건을 더하면, 데이터 팩 이름을 로그 이름으로 바꾸는 정상 동작까지 거부한다.
+- 이름 대기는 후보 앞의 판에서 넘어올 수 있다. X의 이름을 기다리는 채 A를 열면 A의 알림도 X의 대기로 판정한다. 잘라 낸 구간만 재생하면 결과가 달라질 수 있어 `REPLAY.md`는 후보 앞의 이벤트까지 읽는다.
+- 전달 순서 검사는 추적 중인 한 연결의 입력 최대 6건을 쓴다. 리더 채널이 꽉 차는 경우는 넣지 않는다. 활성 창에서 누른 유효한 종료만 가정한다.
+- 완료 시드 목록은 공개 API로 읽을 수 없어 재입장이 되는지로 확인한다. 로그 세대는 플랫폼이 관리하므로 실행하지 않는다.
+- `BlockAlternatives`가 파일 교체와 축소를 구분하려면 읽은 뒤 처음 파일의 식별자로 `next_offset`을 다시 불러야 한다. 두 경우 모두 위치가 0으로 돌아가 위치만으로는 한쪽 경로가 사라져도 통과한다.
 
 ## Bounds
 

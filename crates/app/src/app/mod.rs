@@ -374,7 +374,7 @@ fn omni_fallback(session: &Session) -> omni::Fallback {
     if session.guide_enabled()
         && session
             .last_area_for_omni()
-            .is_some_and(|area| area.as_str() == "1_1_1")
+            .is_some_and(|area| session.is_start_area(area))
     {
         omni::Fallback::GuideSelect
     } else {

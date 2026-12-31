@@ -174,6 +174,52 @@ pub struct NumberRange {
     pub max: i32,
 }
 
+impl NumberRange {
+    pub fn contains_start(&self) -> bool {
+        (self.min..=self.max).contains(&self.start)
+    }
+}
+
+pub struct NumberTemplate<'a> {
+    before: &'a str,
+    after: &'a str,
+}
+
+impl<'a> NumberTemplate<'a> {
+    pub fn split(text: &'a str) -> Result<Self, &'static str> {
+        let (before, after) = text.split_once("{n}").ok_or(TEMPLATE_PLACEHOLDER)?;
+        if after.contains("{n}") {
+            return Err(TEMPLATE_PLACEHOLDER);
+        }
+        Ok(Self { before, after })
+    }
+
+    fn fixed_chars(&self) -> usize {
+        self.before.chars().count() + self.after.chars().count()
+    }
+
+    pub fn max_chars(&self, n: &NumberRange) -> usize {
+        self.fixed_chars() + number_chars(n.min).max(number_chars(n.max))
+    }
+
+    pub fn expand(&self, value: i32) -> String {
+        let mut text =
+            String::with_capacity(self.before.len() + number_chars(value) + self.after.len());
+        text.push_str(self.before);
+        write!(text, "{value}").expect("String 쓰기는 실패하지 않음");
+        text.push_str(self.after);
+        text
+    }
+
+    pub fn render(&self, value: i32) -> Result<String, TooLong> {
+        let chars = self.fixed_chars() + number_chars(value);
+        if chars > MAX_STRING_CHARS {
+            return Err(TooLong { chars });
+        }
+        Ok(self.expand(value))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
     pub index: usize,
@@ -400,17 +446,15 @@ impl SearchStrings {
                         )
                     }
                     (None, Some(template)) => {
-                        if template.get_ref().matches("{n}").count() != 1 {
-                            return Err(error(template.span().start, TEMPLATE_PLACEHOLDER));
-                        }
+                        NumberTemplate::split(template.get_ref())
+                            .map_err(|message| error(template.span().start, message))?;
                         if template.get_ref().contains('\0') {
                             return Err(error(template.span().start, NUL_IN_TEMPLATE));
                         }
                         let n = entry.n.ok_or_else(|| {
                             error(template.span().start, "template에 n 범위가 필요합니다")
                         })?;
-                        let range = n.get_ref();
-                        if !(range.min..=range.max).contains(&range.start) {
+                        if !n.get_ref().contains_start() {
                             return Err(error(n.span().start, INVALID_NUMBER_RANGE));
                         }
                         EntryBody::Template {
@@ -610,22 +654,17 @@ impl SearchStrings {
                         (longest, long)
                     }
                     EntryBody::Template { template, n } => {
-                        let has_placeholder = template.matches("{n}").count() == 1;
-                        if !has_placeholder {
-                            error_in(vec![0], TEMPLATE_PLACEHOLDER);
+                        let parts = NumberTemplate::split(template);
+                        if let Err(message) = parts {
+                            error_in(vec![0], message);
                         }
                         if template.contains('\0') {
                             error_in(vec![0], NUL_IN_TEMPLATE);
                         }
-                        if !(n.min..=n.max).contains(&n.start) {
+                        if !n.contains_start() {
                             error_in(Vec::new(), INVALID_NUMBER_RANGE);
                         }
-                        let chars = if has_placeholder {
-                            template.chars().count() - "{n}".len()
-                                + number_chars(n.min).max(number_chars(n.max))
-                        } else {
-                            0
-                        };
+                        let chars = parts.map_or(0, |parts| parts.max_chars(n));
                         (chars, vec![0])
                     }
                 };
@@ -744,19 +783,9 @@ impl Entry {
                     Ok(value.clone())
                 }
             }
-            EntryBody::Template { template, .. } => {
-                let (before, after) = template.split_once("{n}").expect("검사된 template");
-                let digits = number_chars(c.n);
-                let chars = before.chars().count() + digits + after.chars().count();
-                if chars > MAX_STRING_CHARS {
-                    return Err(TooLong { chars });
-                }
-                let mut rendered = String::with_capacity(before.len() + digits + after.len());
-                rendered.push_str(before);
-                write!(rendered, "{}", c.n).expect("String 쓰기는 실패하지 않음");
-                rendered.push_str(after);
-                Ok(rendered)
-            }
+            EntryBody::Template { template, .. } => NumberTemplate::split(template)
+                .expect("검사된 template")
+                .render(c.n),
         }
     }
 

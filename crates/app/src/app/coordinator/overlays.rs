@@ -36,8 +36,8 @@ use crate::ui::{
     gem_links::GemLinksWindow,
     guide_hint::{GuideHintWindow, HintTarget, LayoutRequest, LoadedHints},
     lab::{LabTarget, LabWindow},
-    map_info::MapInfoWindow,
-    map_tracker::MapTrackerWindow,
+    map_info::{MapInfoEvent, MapInfoWindow},
+    map_tracker::{MapTrackerEvent, MapTrackerWindow},
     tree_view::TreeOverlay,
 };
 
@@ -70,6 +70,26 @@ impl GemLinksSeen {
         let opened = open?;
         self.0.insert(slot, (fingerprint, seen));
         Ok(opened)
+    }
+}
+
+pub(super) enum MapOverlayEvent<'a> {
+    Info(&'a MapInfoEvent),
+    Tracker(&'a MapTrackerEvent),
+}
+
+impl MapOverlayEvent<'_> {
+    pub(super) fn allowed(
+        &self,
+        epoch_matches: bool,
+        window_matches: bool,
+        foreground: impl FnOnce() -> bool,
+    ) -> bool {
+        let needs_foreground = match self {
+            Self::Info(event) => matches!(event, MapInfoEvent::Copy(_)),
+            Self::Tracker(event) => !matches!(event, MapTrackerEvent::Close),
+        };
+        epoch_matches && window_matches && (!needs_foreground || foreground())
     }
 }
 
@@ -841,6 +861,36 @@ mod race_stress;
 mod tests {
     use exile_core::geometry::PhysicalRect;
     use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Scene, SurfaceId, SurfaceKind};
+
+    use super::{MapInfoEvent, MapOverlayEvent};
+
+    #[test]
+    fn map_info_copy_requires_live_foreground_even_before_the_epoch_changes() {
+        let copy = MapOverlayEvent::Info(&MapInfoEvent::Copy(5));
+        assert!(!copy.allowed(true, true, || false));
+        assert!(copy.allowed(true, true, || true));
+        assert!(!copy.allowed(false, true, || true));
+        assert!(!copy.allowed(true, false, || true));
+    }
+
+    #[test]
+    fn other_map_info_events_keep_their_window_and_epoch_checks() {
+        for event in [
+            MapInfoEvent::Close,
+            MapInfoEvent::OpenItemLinks,
+            MapInfoEvent::SelectPreset(String::new()),
+            MapInfoEvent::DigitKeys(None),
+            MapInfoEvent::Reset {
+                id: "mod",
+                revision: 1,
+            },
+        ] {
+            let input = MapOverlayEvent::Info(&event);
+            assert!(input.allowed(true, true, || false));
+            assert!(!input.allowed(false, true, || true));
+            assert!(!input.allowed(true, false, || true));
+        }
+    }
 
     #[test]
     fn only_held_map_recall_ignores_outside_clicks() {

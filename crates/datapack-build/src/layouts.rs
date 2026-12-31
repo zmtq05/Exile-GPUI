@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
 use exile_core::game::Game;
-use exile_core::http_identity::user_agent;
 use exile_core::layouts::parse_file_name;
 
 use crate::staging;
@@ -152,15 +151,6 @@ fn reuse(build_dir: &Path, game: Game, published: &Path) -> anyhow::Result<usize
     })
 }
 
-fn agent() -> anyhow::Result<ureq::Agent> {
-    Ok(ureq::Agent::config_builder()
-        .user_agent(user_agent(env!("CARGO_PKG_VERSION"))?)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into())
-}
-
 fn url(base: &str, source: &Source, file: &str) -> String {
     format!("{base}/{}/{}", source.branch, file.replace(' ', "%20"))
 }
@@ -296,7 +286,7 @@ fn sync_pictures(
 }
 
 fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Report> {
-    let agent = agent()?;
+    let agent = crate::download_agent()?;
     let locked = lock_and_recover_cache(build_dir)?;
     let cache = locked.path();
     let version_url = url(base, source, source.version);

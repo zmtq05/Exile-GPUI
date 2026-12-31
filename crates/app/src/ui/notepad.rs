@@ -770,8 +770,6 @@ fn alarm_row_border(reading: Reading, colors: &theme::Palette) -> Rgba {
         Reading::Remaining(_) | Reading::Paused(_) | Reading::Elapsed(_) => colors.line,
     }
 }
-/// Pixels of a smooth scroll that count as one wheel line.
-const WHEEL_LINE_PX: f32 = 40.;
 
 type AlarmAction = Box<dyn Fn(&mut AlarmView, &mut Context<AlarmView>)>;
 
@@ -781,8 +779,7 @@ pub struct AlarmView {
     body_scroll: gpui::ScrollHandle,
     scroll: gpui::ScrollHandle,
     draft_secs: u64,
-    /// Wheel lines gathered toward the next step.
-    wheel_lines: f32,
+    draft_wheel: widgets::WheelSteps<u64>,
     repeat: bool,
     areas: Rc<HitAreas>,
 }
@@ -799,7 +796,7 @@ impl AlarmView {
             body_scroll: gpui::ScrollHandle::new(),
             scroll: gpui::ScrollHandle::new(),
             draft_secs: 0,
-            wheel_lines: 0.,
+            draft_wheel: Default::default(),
             repeat: false,
             areas,
         }
@@ -809,19 +806,6 @@ impl AlarmView {
         if let Some(secs) = step_alarm_secs(self.draft_secs, unit, up) {
             self.draft_secs = secs;
             cx.notify();
-        }
-    }
-
-    /// One wheel notch arrives as several lines, so a step takes whatever was gathered.
-    fn wheel_draft(&mut self, unit: u64, delta: ScrollDelta, cx: &mut Context<Self>) {
-        self.wheel_lines += match delta {
-            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => steps.y,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
-        };
-        if self.wheel_lines.abs() >= 1. {
-            let up = self.wheel_lines > 0.;
-            self.wheel_lines = 0.;
-            self.step_draft(unit, up, cx);
         }
     }
 
@@ -1018,7 +1002,9 @@ impl Render for AlarmView {
                             if event.modifiers.modified() {
                                 return;
                             }
-                            this.wheel_draft(unit, event.delta, cx);
+                            if let Some(up) = this.draft_wheel.step(unit, event.delta) {
+                                this.step_draft(unit, up, cx);
+                            }
                             cx.stop_propagation();
                         }))
                         .child(arrow(true))
@@ -1455,7 +1441,7 @@ impl AlarmWindow {
             body_scroll: gpui::ScrollHandle::new(),
             scroll: gpui::ScrollHandle::new(),
             draft_secs: 0,
-            wheel_lines: 0.,
+            draft_wheel: Default::default(),
             repeat: false,
             areas: Rc::default(),
         };

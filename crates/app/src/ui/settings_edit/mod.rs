@@ -142,14 +142,14 @@ const MAP_THRESHOLDS: [NumberField; 3] = [
 const RUNE_FONT: NumberField = NumberField {
     key: RuneNinjaFontSize,
     label: "가격 글자 크기 (px)",
-    range: 10..=48,
+    range: exile_core::settings::RUNE_NINJA_FONT_SIZE_RANGE,
     step: 1,
 };
 /// 0이면 앱 글자 크기를 따른다. 단추로 0에서 올리면 8이 된다.
 const STASH_FONT: NumberField = NumberField {
     key: StashNinjaFontSize,
     label: "글자 크기 (px, 0이면 앱 글자 크기)",
-    range: 8..=48,
+    range: exile_core::settings::STASH_NINJA_FONT_SIZE_RANGE,
     step: 1,
 };
 const MAP_EVENT_SECS: NumberField = NumberField {
@@ -198,49 +198,25 @@ impl gpui::Render for SettingHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        let panel = widgets::panel(theme, scale)
-            .font(theme.font())
-            .debug_selector(|| "settings-hint".into())
-            .bg(theme.colors.settings_chrome)
-            .border_color(theme.colors.line_strong);
-        let max_width = theme.px(280., scale);
-        let text = match self {
-            Self::Text(text) => crate::ui::keep_all::keep_all(text),
-            Self::Keys(rows) => {
-                return panel
-                    .w(max_width)
-                    .flex()
-                    .flex_col()
-                    .gap(theme.px(6., scale))
-                    .children(rows.iter().enumerate().map(|(i, line)| {
-                        widgets::key_hint(("settings-hint-row", i), line, theme, scale)
-                            .text_color(theme.colors.text)
-                    }));
+        const MAX_WIDTH: f32 = 280.;
+        match self {
+            Self::Text(text) => {
+                widgets::text_tooltip(text, theme::FONT_SIZE, MAX_WIDTH, theme, window)
             }
-        };
-        let mut style = window.text_style();
-        style.font_family = theme.font_family.clone();
-        let text_width = window
-            .text_system()
-            .shape_line(
-                text.clone(),
-                theme.px(theme::FONT_SIZE, scale),
-                &[style.to_run(text.len())],
-                None,
-            )
-            .width;
-        // GPUI lays tooltips out at min-content width, where text measures as one line. With only
-        // a max width the box keeps that height, so wrapped text needs a definite width.
-        let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
-        panel
-            .map(|panel| {
-                if wraps {
-                    panel.w(max_width)
-                } else {
-                    panel.whitespace_nowrap()
-                }
-            })
-            .child(text)
+            Self::Keys(rows) => widgets::panel(theme, scale)
+                .font(theme.font())
+                .w(theme.px(MAX_WIDTH, scale))
+                .flex()
+                .flex_col()
+                .gap(theme.px(6., scale))
+                .children(rows.iter().enumerate().map(|(i, line)| {
+                    widgets::key_hint(("settings-hint-row", i), line, theme, scale)
+                        .text_color(theme.colors.text)
+                })),
+        }
+        .debug_selector(|| "settings-hint".into())
+        .bg(theme.colors.settings_chrome)
+        .border_color(theme.colors.line_strong)
     }
 }
 

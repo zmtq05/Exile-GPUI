@@ -8,12 +8,7 @@
 $ErrorActionPreference = 'Stop'
 
 $repo = Join-Path $PSScriptRoot '../..'
-$manifest = Get-Content -LiteralPath (Join-Path $repo 'crates/app/Cargo.toml') -Raw
-# [package] 표 안의 version만 본다. 다른 표의 version(의존성 등)과 섞이지 않게 다음 표 머리 전까지로 한정한다.
-if ($manifest -notmatch '(?ms)^\[package\][ \t]*\r?\n(?:(?!^\[).)*?^[ \t]*version[ \t]*=[ \t]*"([^"]+)"') {
-    throw 'crates/app/Cargo.toml의 [package]에서 앱 버전을 찾을 수 없습니다.'
-}
-$appVersion = $Matches[1]
+$appVersion = & "$PSScriptRoot/app-version.ps1"
 if ($Version -cne $appVersion) {
     throw "릴리스 버전($Version)이 앱 버전($appVersion)과 일치하지 않습니다."
 }

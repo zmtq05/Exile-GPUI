@@ -211,9 +211,9 @@ impl Session {
         self.navigate(|progress, view, _| progress.reset(view))
     }
 
-    fn is_start_area(game: Game, area: &AreaId) -> bool {
+    pub(crate) fn is_start_area(&self, area: &AreaId) -> bool {
         matches!(
-            (game, area.as_str()),
+            (self.game(), area.as_str()),
             (Game::Poe1, "1_1_1") | (Game::Poe2, "G1_1")
         )
     }
@@ -221,7 +221,7 @@ impl Session {
     pub(crate) fn in_start_area(&self) -> bool {
         self.last_observed_area
             .as_ref()
-            .is_some_and(|area| Self::is_start_area(self.game(), area))
+            .is_some_and(|area| self.is_start_area(area))
     }
 
     /// 시작 지역에 들어간 뒤 슬롯을 고르거나 이름이 나오지 않았다. 가이드가 꺼져 있어도 참이다.
@@ -413,7 +413,7 @@ impl Session {
                 self.area_generation += 1;
                 self.area_since_login = true;
                 self.layout_waits_for_area = false;
-                let entering_start = Self::is_start_area(self.game(), area)
+                let entering_start = self.is_start_area(area)
                     && (self.last_observed_area.as_ref() != Some(area)
                         || (seed.is_some() && self.last_observed_area_seed != *seed));
                 self.last_observed_area_seed = *seed;

@@ -111,6 +111,7 @@ export const step = (action, from, to) => {
       return to.copy.stale ? "File result leaves the copy outdated" : "File result resolves the copy";
     case "InspectBroken": return "충돌과 오류 사본 구별";
     case "ReviewBroken": return "선택 후 오류가 남은 막만 확인";
+    case "FixPending": return "진단 뒤 대기 중인 사본 직접 수정";
     case "ResetAct": return "한 막 복원 시도";
     case "RecheckBatch": return "복원 뒤 가이드 재검사";
     case "DismissBroken": return "되돌리기 알림 닫기";

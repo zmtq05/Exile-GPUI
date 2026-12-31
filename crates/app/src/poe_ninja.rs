@@ -6,7 +6,7 @@ use exile_core::{
     stash_ninja::{GroupId, PriceCache, PriceGroup, mirror::MarketMirror, view::collect_group},
     state::store::save_atomic,
 };
-use futures::{AsyncReadExt, executor::block_on};
+use futures::executor::block_on;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt, Request};
 use reqwest_client::ReqwestClient;
 use std::{
@@ -17,6 +17,7 @@ use std::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
 const PRICES: &str = "poe_ninja.json";
 const MIRROR_BASE: &str = "https://raw.githubusercontent.com/zmtq05/Exile-GPUI/market-data/dist";
 
@@ -54,14 +55,15 @@ async fn get(client: &ReqwestClient, url: &str) -> Result<String, String> {
     if !response.status().is_success() {
         return Err(response.status().to_string());
     }
-    let mut body = String::new();
-    response
-        .into_body()
-        .take(16 * 1024 * 1024)
-        .read_to_string(&mut body)
+    read_body(response.into_body()).await
+}
+
+async fn read_body(body: AsyncBody) -> Result<String, String> {
+    let bytes = crate::http_body::read_limited(body, BODY_LIMIT)
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(body)
+        .map_err(|e| e.to_string())?
+        .ok_or("poe.ninja 응답 크기가 제한을 넘었습니다")?;
+    String::from_utf8(bytes).map_err(|_| "stream did not contain valid UTF-8".into())
 }
 
 pub(crate) struct LeagueList {
@@ -249,6 +251,22 @@ pub(crate) fn save_cache(dir: &Path, cache: &PriceCache) {
 mod tests {
     use super::*;
     use exile_core::stash_ninja::mirror::{MIRROR_FORMAT_VERSION, MirrorEntry};
+
+    #[test]
+    fn accepts_json_at_the_limit_and_rejects_a_trailing_byte() {
+        let mut json = b"{}".to_vec();
+        json.resize(BODY_LIMIT, b' ');
+        let body = block_on(read_body(json.into())).unwrap();
+        assert_eq!(body.len(), BODY_LIMIT);
+        let mut oversized = body.into_bytes();
+        oversized.push(b'!');
+        assert!(block_on(read_body(oversized.into())).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_utf8() {
+        assert!(block_on(read_body(vec![0xff].into())).is_err());
+    }
 
     #[test]
     fn primary_success_skips_mirror() {

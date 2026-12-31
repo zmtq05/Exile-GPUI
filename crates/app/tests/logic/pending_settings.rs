@@ -41,6 +41,35 @@ fn model() -> PendingSettings {
 }
 
 #[test]
+fn price_font_sizes_use_the_same_bounds_for_files_numbers_and_text() {
+    use SettingKey::{RuneNinjaFontSize, StashNinjaFontSize};
+
+    for (key, min) in [(RuneNinjaFontSize, 10), (StashNinjaFontSize, 8)] {
+        for value in [0, 1, min - 1, min, 48, 49] {
+            let valid = (min..=48).contains(&value) || (key == StashNinjaFontSize && value == 0);
+            let text = format!("[{}]\nfont_size = {value}", key.section());
+            assert_eq!(
+                Settings::parse("settings.toml".as_ref(), &text).is_ok(),
+                valid
+            );
+
+            let mut model = model();
+            model.set(key, PendingValue::Number(value));
+            assert_eq!(model.has_errors(), !valid, "{key:?} = {value}");
+            if !valid {
+                assert_eq!(model.committable(), *model.base());
+            }
+
+            model.set_number_text(key, "24");
+            assert!(!model.has_errors());
+            model.set_number_text(key, &value.to_string());
+            assert_eq!(model.has_errors(), !valid, "{key:?} = {value}");
+            assert_eq!(key.number(model.pending()), if valid { value } else { 24 });
+        }
+    }
+}
+
+#[test]
 fn vendor_alert_changes_validate_and_revert() {
     use exile_core::settings::VendorAlert;
 

@@ -431,7 +431,7 @@ fn old_auto_league_reply_cannot_claim_a_new_request_after_reset() {
         r.finish(GroupId::Currency, old, "", "Standard", false, 1),
         PriceReply::Stale
     );
-    assert!(!r.waiting(GroupId::Currency, 1));
+    assert!(!r.waiting(GroupId::Currency, "Standard", 1));
     assert_eq!(
         r.finish(GroupId::Currency, current, "", "Fate", true, 2),
         PriceReply::LeagueSelected
@@ -450,8 +450,8 @@ fn cancelling_stash_prices_preserves_retry_deadlines_and_the_selected_league() {
     let old = r.begin(GroupId::Runes, "").unwrap();
     r.cancel_pending();
     assert!(r.idle());
-    assert!(r.waiting(GroupId::Currency, 1000 + 11 * 60 - 1));
-    assert!(!r.waiting(GroupId::Currency, 1000 + 11 * 60));
+    assert!(r.waiting(GroupId::Currency, "Standard", 1000 + 11 * 60 - 1));
+    assert!(!r.waiting(GroupId::Currency, "Standard", 1000 + 11 * 60));
     let new = r.begin(GroupId::Runes, "").unwrap();
     assert_eq!(
         r.finish(GroupId::Runes, old, "", "Old", true, 1001),
@@ -462,6 +462,7 @@ fn cancelling_stash_prices_preserves_retry_deadlines_and_the_selected_league() {
         r.finish(GroupId::Runes, new, "", "Fate", true, 1002),
         PriceReply::LeagueSelected
     );
+    assert!(!r.waiting(GroupId::Currency, "Standard", 1002));
     let pending = r.begin(GroupId::Currency, "").unwrap();
     r.cancel_pending();
     assert_eq!(r.league(""), "Fate");
@@ -516,9 +517,9 @@ fn requests_follow_the_league_setting() {
             .accepted()
     );
     assert_eq!(r.league(""), "");
-    assert!(r.waiting(GroupId::Fragments, 1000 + 10 * 60));
-    assert!(!r.waiting(GroupId::Fragments, 1000 + 11 * 60));
-    assert!(!r.waiting(GroupId::Currency, 1000));
+    assert!(r.waiting(GroupId::Fragments, "Standard", 1000 + 10 * 60));
+    assert!(!r.waiting(GroupId::Fragments, "Standard", 1000 + 11 * 60));
+    assert!(!r.waiting(GroupId::Currency, "Standard", 1000));
 
     // 목록에서 확인한 리그는 이번 실행 동안 빈 설정의 리그가 되고, 다른 묶음도 그대로 쓴다.
     // 두 묶음을 함께 물었을 때 한쪽이 확인한 리그와 다른 늦은 대체 응답은 버린다.
@@ -540,8 +541,33 @@ fn requests_follow_the_league_setting() {
         r.finish(GroupId::Fragments, fragments, "", "Fate", false, 2000)
             .accepted()
     );
-    assert!(!r.waiting(GroupId::Fragments, 2000));
+    assert!(!r.waiting(GroupId::Fragments, "Fate", 2000));
     assert_eq!(r.league(""), "Fate");
+}
+
+#[test]
+fn cached_prices_shorten_only_the_matching_leagues_retry() {
+    let group = GroupId::Currency;
+    let mut requests = Requests::default();
+    for (league, now) in [("A", 4500), ("B", 4600)] {
+        let token = requests.begin(group, "").unwrap();
+        assert_eq!(
+            requests.finish(group, token, "", league, false, now),
+            PriceReply::Accepted
+        );
+    }
+    let mut cache = PriceCache::default();
+    cache.store(
+        group,
+        "A",
+        1000,
+        [("chaos".into(), Price::default())].into(),
+    );
+    requests.use_prices(group, "A", &cache);
+    assert!(requests.waiting(group, "A", 4659));
+    assert!(!requests.waiting(group, "A", 4660));
+    assert!(requests.waiting(group, "B", 5259));
+    assert!(!requests.waiting(group, "B", 5260));
 }
 
 #[test]
