@@ -961,7 +961,6 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         if app || core {
             let replacement = match value.as_ref() {
                 "알람 열기" if app => Some("crate::copy::feature::ALARM"),
-                "알람 닫기" => Some("crate::copy::overlay_toggle::close"),
                 s if s.contains("다시 시작") => Some("재시작 (crate::copy::action::RESTART)"),
                 _ => None,
             };
@@ -1152,16 +1151,16 @@ fn notice_scanner_distinguishes_errors_from_logs_and_public_text() {
 fn obsolete_label_scanner() {
     let src = r##"// "맵 모드"
         #[cfg(test)] mod examples { const X: &str = "맵 기록"; }
-        ("맵 기록 폴더 열기", "완료된 맵 기록이 없습니다", "알람 닫기 안내");
-        ("지금 다시 시작", "맵 기록", r#"맵 기록"#, "알람 열기", "알람 닫기", "\u{B9F5} 기록");
+        ("맵 기록 폴더 열기", "완료된 맵 기록이 없습니다");
+        ("지금 다시 시작", "맵 기록", r#"맵 기록"#, "알람 열기", "\u{B9F5} 기록");
     "##;
     let hits = ui_hits("crates/app/src/menu.rs", src);
-    assert_eq!(hits.len(), 6);
+    assert_eq!(hits.len(), 5);
     assert!(
         hits.iter()
             .all(|h| h.starts_with("4:") && h.contains("crate::copy::"))
     );
-    assert_eq!(ui_hits("crates/core/src/settings.rs", src).len(), 5);
+    assert_eq!(ui_hits("crates/core/src/settings.rs", src).len(), 4);
     assert!(ui_hits("crates/core/src/settings.rs", "\"알람 열기\"").is_empty());
 }
 

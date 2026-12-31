@@ -17,6 +17,7 @@ use crate::{
     ui::{
         leak_check::LeakCheck,
         map_info::{MapInfoEvent, MapInfoWindow},
+        notepad::AlarmWindow,
     },
 };
 
@@ -41,7 +42,7 @@ async fn old_game_events_cannot_close_reopened_map_stash_or_quick_view(app: &mut
     let _old_hwnd = show(&mut cx, &mut c.stash, tab).await;
     let old_stash = c.stash.surface().unwrap().id;
     assert!(c.scene(&cx).contains(old_stash));
-    c.overlays.alarm.queue();
+    c.overlays.alarm = Some(AlarmWindow::test_open(app));
 
     let lost = move || {
         MenuInput::Tracking(TrackingInput::Foreground {
@@ -66,7 +67,7 @@ async fn old_game_events_cannot_close_reopened_map_stash_or_quick_view(app: &mut
 
     c.detach_game(&mut cx).await;
     assert!(c.attached.is_none());
-    assert!(!c.overlays.alarm.is_queued());
+    assert!(c.overlays.alarm.is_none());
     assert!(c.overlays.map_info.is_none());
     assert!(c.overlays.hold_view.is_none());
     assert!(c.stash.suspended.is_none());

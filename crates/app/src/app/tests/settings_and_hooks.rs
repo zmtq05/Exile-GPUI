@@ -282,54 +282,6 @@ fn a_vanished_settings_window_reports_its_id_once() {
 }
 
 #[test]
-fn tray_calibration_outlives_foreground_loss_in_either_order() {
-    for request_first in [false, true] {
-        let (tx, rx) = async_channel::unbounded();
-        let epoch = omni::ForegroundEpoch::default();
-        let mut state = RuntimeAppState {
-            game: Game::Poe1,
-            saved: Loaded {
-                value: AppState::default(),
-                writable: false,
-                notices: vec![],
-            },
-            guide_fade: GuideFadeWatch::default(),
-            debug_open: false,
-            tray_calibration: false,
-        };
-        if request_first {
-            state.tray_calibration = true;
-        }
-        epoch.foreground(false);
-        tx.try_send(campaign_foreground_loss(Instant::now()))
-            .unwrap();
-        assert!(matches!(
-            rx.try_recv().ok(),
-            Some(MenuInput::Tracking(TrackingInput::Foreground {
-                on: false,
-                ..
-            }))
-        ));
-        if !request_first {
-            state.tray_calibration = true;
-        }
-        assert!(
-            state
-                .take_tray_calibration(|| false, epoch.current())
-                .is_none()
-        );
-        assert!(
-            matches!(state.take_tray_calibration(|| true,epoch.current()),Some(MenuInput::Ui{event:SearchMenuEvent::Calibrate { opening_id: None },generation}) if generation == epoch.current())
-        );
-        assert!(
-            state
-                .take_tray_calibration(|| true, epoch.current())
-                .is_none()
-        );
-    }
-}
-
-#[test]
 fn keyboard_install_status_tracks_startup_reinstall_and_detach_without_debug_stats() {
     let mut debug = DebugState::default();
     let failure = std::io::Error::from_raw_os_error(1428);
@@ -371,7 +323,7 @@ fn keyboard_install_status_tracks_startup_reinstall_and_detach_without_debug_sta
 }
 
 #[test]
-fn toggle_debug_shares_tray_state() {
+fn toggle_debug_hotkey_tracks_debug_state() {
     let (menus, menu_rx) = async_channel::unbounded();
     let epoch = omni::ForegroundEpoch::default();
     let mut state = RuntimeAppState {
@@ -383,7 +335,6 @@ fn toggle_debug_shares_tray_state() {
         },
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
-        tray_calibration: false,
     };
     let press = |state: &mut RuntimeAppState, phase, generation, foreground| {
         menus
@@ -462,7 +413,6 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
         },
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
-        tray_calibration: false,
     };
     for key in [
         ActionKey::ToggleGuide,

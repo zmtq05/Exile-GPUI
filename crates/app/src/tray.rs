@@ -10,21 +10,12 @@ use exile_platform::{
     tray::{Menu, MenuItem, TrayIcon},
 };
 
-use crate::copy::{action, feature, overlay_toggle, status};
+use crate::copy::{action, feature, status};
 use crate::ui::icons::APP_ICON_ID;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     OpenSettings,
-    OpenSettingsFolder,
-    Calibrate,
-    ToggleCheatSheet,
-    ToggleAnoints,
-    ToggleNotepad,
-    ToggleAlarm,
-    ToggleMapTracker,
-    OpenMapRunsFolder,
-    ToggleDebug,
     ToggleLogPause,
     Restart,
     Quit,
@@ -63,7 +54,7 @@ impl TrayStatus {
             Self::ExclusiveFullscreen => {
                 "게임이 독점 전체 화면이라 오버레이가 가려질 수 있습니다. 테두리 없는 전체 화면으로 바꾸세요"
             }
-            Self::LogPaused => "로그 읽기와 가이드 진행, 맵 기록을 멈췄습니다",
+            Self::LogPaused => "가이드 자동 진행과 맵 기록을 일시정지했습니다",
             Self::Connected => status::CONNECTED,
         }
     }
@@ -126,35 +117,7 @@ impl TrayFacts {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum OverlayMenuState {
-    #[default]
-    Idle,
-    Queued,
-    Open,
-}
-
-impl OverlayMenuState {
-    fn label(self, feature: &'static str) -> Cow<'static, str> {
-        match self {
-            Self::Idle => feature.into(),
-            Self::Queued => overlay_toggle::cancel_open(feature).into(),
-            Self::Open => overlay_toggle::close(feature).into(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct TrayState {
-    pub cheatsheet: (OverlayMenuState, bool),
-    pub tracker: (OverlayMenuState, bool),
-    pub anoints: (OverlayMenuState, bool),
-    pub alarm: (OverlayMenuState, bool),
-    pub calibrate: bool,
-    pub notepad: bool,
-}
-
-struct MenuIds<Id>([(Id, TrayCommand); 13]);
+struct MenuIds<Id>([(Id, TrayCommand); 4]);
 
 impl<Id: PartialEq> MenuIds<Id> {
     fn command(&self, id: &Id) -> Option<TrayCommand> {
@@ -171,52 +134,21 @@ pub struct Tray {
     status_item: MenuItem,
     status: Option<(TrayStatus, Game)>,
     tooltip: TooltipStatus,
-    state: TrayState,
-    calibrate: MenuItem,
-    toggle_cheatsheet: MenuItem,
-    toggle_anoints: MenuItem,
-    anoints_name: &'static str,
-    toggle_notepad: MenuItem,
-    toggle_alarm: MenuItem,
-    toggle_map_tracker: MenuItem,
-    toggle_debug: MenuItem,
     toggle_log_pause: MenuItem,
 }
 
 impl Tray {
-    pub fn create(game: Game) -> anyhow::Result<Tray> {
+    pub fn create() -> anyhow::Result<Tray> {
         let mut menu = Menu::new().context("알림 영역 메뉴 생성 실패")?;
         let status_item = menu.item(TrayStatus::Waiting.text(), false)?;
         menu.separator()?;
         let settings = menu.item(feature::SETTINGS, true)?;
-        menu.separator()?;
-        let open_settings = menu.item(action::OPEN_SETTINGS_FOLDER, true)?;
-        let open_map_runs_folder = menu.item(action::OPEN_MAP_RUNS_FOLDER, true)?;
-        menu.separator()?;
-        let toggle_cheatsheet = menu.item(feature::CHEAT_SHEETS, false)?;
-        let anoints_name = feature::anoints(game);
-        let toggle_anoints = menu.item(anoints_name, false)?;
-        let toggle_notepad = menu.item(feature::STICKY_NOTE, false)?;
-        let toggle_alarm = menu.item(feature::ALARM, false)?;
-        let toggle_map_tracker = menu.item(feature::MAP_TRACKER, false)?;
-        menu.separator()?;
-        let calibrate = menu.item(feature::CALIBRATION, false)?;
-        let toggle_debug = menu.item(feature::DEBUG, true)?;
-        let toggle_log_pause = menu.item("로그 멈춤", true)?;
+        let toggle_log_pause = menu.item("게임 로그 읽기 일시정지", true)?;
         menu.separator()?;
         let restart = menu.item(action::RESTART, true)?;
         let quit = menu.item(action::QUIT, true)?;
         let ids = MenuIds([
             (settings.id(), TrayCommand::OpenSettings),
-            (open_settings.id(), TrayCommand::OpenSettingsFolder),
-            (open_map_runs_folder.id(), TrayCommand::OpenMapRunsFolder),
-            (toggle_cheatsheet.id(), TrayCommand::ToggleCheatSheet),
-            (toggle_anoints.id(), TrayCommand::ToggleAnoints),
-            (toggle_notepad.id(), TrayCommand::ToggleNotepad),
-            (toggle_alarm.id(), TrayCommand::ToggleAlarm),
-            (toggle_map_tracker.id(), TrayCommand::ToggleMapTracker),
-            (calibrate.id(), TrayCommand::Calibrate),
-            (toggle_debug.id(), TrayCommand::ToggleDebug),
             (toggle_log_pause.id(), TrayCommand::ToggleLogPause),
             (restart.id(), TrayCommand::Restart),
             (quit.id(), TrayCommand::Quit),
@@ -236,64 +168,13 @@ impl Tray {
                 shown: None,
                 retry: None,
             },
-            state: TrayState::default(),
-            calibrate,
-            toggle_cheatsheet,
-            anoints_name,
-            toggle_anoints,
-            toggle_notepad,
-            toggle_alarm,
-            toggle_map_tracker,
-            toggle_debug,
             toggle_log_pause,
         })
     }
 
-    pub(crate) fn sync(&mut self, state: TrayState, debug: bool, paused: bool, visible: bool) {
-        let old = self.state;
-        for (item, feature, previous, next) in [
-            (
-                &self.toggle_cheatsheet,
-                feature::CHEAT_SHEETS,
-                old.cheatsheet,
-                state.cheatsheet,
-            ),
-            (
-                &self.toggle_map_tracker,
-                feature::MAP_TRACKER,
-                old.tracker,
-                state.tracker,
-            ),
-            (
-                &self.toggle_anoints,
-                self.anoints_name,
-                old.anoints,
-                state.anoints,
-            ),
-            (&self.toggle_alarm, feature::ALARM, old.alarm, state.alarm),
-        ] {
-            if previous.0 != next.0 {
-                item.set_text(&next.0.label(feature));
-            }
-            if previous.1 != next.1 {
-                item.set_enabled(next.1);
-            }
-        }
-        if old.calibrate != state.calibrate {
-            self.calibrate.set_enabled(state.calibrate);
-        }
-        if old.notepad != state.notepad {
-            self.toggle_notepad.set_enabled(state.notepad);
-        }
-        self.state = state;
-        for (item, actual) in [
-            (&self.toggle_debug, debug),
-            (&self.toggle_log_pause, paused),
-            (&self.toggle_notepad, state.notepad && visible),
-        ] {
-            if let Some(checked) = changed_check(item.is_checked(), actual) {
-                item.set_checked(checked);
-            }
+    pub(crate) fn sync(&mut self, paused: bool) {
+        if let Some(checked) = changed_check(self.toggle_log_pause.is_checked(), paused) {
+            self.toggle_log_pause.set_checked(checked);
         }
     }
 
@@ -563,29 +444,6 @@ mod tests {
     }
 
     #[test]
-    fn overlay_labels_preserve_base_names_and_show_the_next_action() {
-        for (state, cheatsheet, tracker, alarm) in [
-            (OverlayMenuState::Idle, "치트시트", "맵 기록", "알람"),
-            (
-                OverlayMenuState::Queued,
-                "치트시트 (열기 취소)",
-                "맵 기록 (열기 취소)",
-                "알람 (열기 취소)",
-            ),
-            (
-                OverlayMenuState::Open,
-                "치트시트 (닫기)",
-                "맵 기록 (닫기)",
-                "알람 (닫기)",
-            ),
-        ] {
-            assert_eq!(state.label(feature::CHEAT_SHEETS), cheatsheet);
-            assert_eq!(state.label(feature::MAP_TRACKER), tracker);
-            assert_eq!(state.label(feature::ALARM), alarm);
-        }
-    }
-
-    #[test]
     fn check_sync_updates_only_mismatches_including_auto_toggled_clicks() {
         assert_eq!(changed_check(false, false), None);
         assert_eq!(changed_check(true, true), None);
@@ -597,37 +455,16 @@ mod tests {
     fn menu_ids_map_to_commands_and_ignore_unrelated_items() {
         let ids = MenuIds([
             (MenuId::new("settings-window"), TrayCommand::OpenSettings),
-            (MenuId::new("settings"), TrayCommand::OpenSettingsFolder),
-            (MenuId::new("calibrate"), TrayCommand::Calibrate),
-            (MenuId::new("cheatsheet"), TrayCommand::ToggleCheatSheet),
-            (MenuId::new("anoints"), TrayCommand::ToggleAnoints),
-            (MenuId::new("notepad"), TrayCommand::ToggleNotepad),
-            (MenuId::new("alarm"), TrayCommand::ToggleAlarm),
-            (MenuId::new("map-tracker"), TrayCommand::ToggleMapTracker),
-            (
-                MenuId::new("map-runs-folder"),
-                TrayCommand::OpenMapRunsFolder,
-            ),
-            (MenuId::new("debug"), TrayCommand::ToggleDebug),
             (MenuId::new("log-pause"), TrayCommand::ToggleLogPause),
             (MenuId::new("restart"), TrayCommand::Restart),
             (MenuId::new("quit"), TrayCommand::Quit),
         ]);
         for (id, expected) in [
             ("settings-window", Some(TrayCommand::OpenSettings)),
-            ("settings", Some(TrayCommand::OpenSettingsFolder)),
-            ("slots", None),
-            ("notepad", Some(TrayCommand::ToggleNotepad)),
-            ("alarm", Some(TrayCommand::ToggleAlarm)),
-            ("calibrate", Some(TrayCommand::Calibrate)),
-            ("cheatsheet", Some(TrayCommand::ToggleCheatSheet)),
-            ("anoints", Some(TrayCommand::ToggleAnoints)),
-            ("map-tracker", Some(TrayCommand::ToggleMapTracker)),
-            ("map-runs-folder", Some(TrayCommand::OpenMapRunsFolder)),
-            ("debug", Some(TrayCommand::ToggleDebug)),
             ("log-pause", Some(TrayCommand::ToggleLogPause)),
             ("restart", Some(TrayCommand::Restart)),
             ("quit", Some(TrayCommand::Quit)),
+            ("slots", None),
             (STATUS_ID, None),
             ("unrelated", None),
         ] {

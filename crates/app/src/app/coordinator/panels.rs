@@ -97,8 +97,7 @@ impl Coordinator {
         if !self.settings.anoints.enabled {
             return;
         }
-        self.overlays.anoints.cancel_queued();
-        if self.overlays.anoints.is_open() {
+        if self.overlays.anoints.is_some() {
             self.close_anoints(cx);
         } else {
             self.open_anoints(cx).await;
@@ -106,7 +105,7 @@ impl Coordinator {
     }
 
     pub(super) async fn open_anoints(&mut self, cx: &mut AsyncApp) {
-        if !self.settings.anoints.enabled || self.overlays.anoints.is_open() {
+        if !self.settings.anoints.enabled || self.overlays.anoints.is_some() {
             return;
         }
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
@@ -144,7 +143,7 @@ impl Coordinator {
         .await
         {
             Ok(popup) => {
-                self.overlays.anoints.set_open(popup);
+                self.overlays.anoints = Some(popup);
             }
             Err(error) => {
                 log::warn!("조합 창 열기 실패: {error}");
@@ -156,7 +155,7 @@ impl Coordinator {
     }
 
     pub(super) fn close_anoints(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.anoints.take_open()
+        if let Some(popup) = self.overlays.anoints.take()
             && let Some((stock, search)) = popup.close(cx)
         {
             self.qol.anoints_stock = stock;
@@ -183,7 +182,6 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        self.overlays.cheatsheet.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
@@ -220,7 +218,7 @@ impl Coordinator {
         )
         .await
         {
-            Ok(popup) => self.overlays.cheatsheet.set_open(popup),
+            Ok(popup) => self.overlays.cheatsheet = Some(popup),
             Err(_) => {
                 log::warn!("치트시트 창 열기 실패");
                 self.windows
@@ -403,7 +401,7 @@ impl Coordinator {
         let attached = self.attached.is_some();
         let user_opened = |kind| match kind {
             Guide | StickyNote | Notice => false,
-            MapTracker => overlays.map_tracker.is_open(),
+            MapTracker => overlays.map_tracker.is_some(),
             // 전경을 잃어도 펼친 노트가 가이드와 함께 돌아와야 한다.
             PobNotes => {
                 attached
@@ -424,11 +422,11 @@ impl Coordinator {
             ItemMenu => overlays.item_menu.is_some(),
             GemCut => overlays.gem_cut.is_some(),
             MapInfo => overlays.map_info.is_some(),
-            Alarm => overlays.alarm.is_open(),
+            Alarm => overlays.alarm.is_some(),
             Stash => self.stash_settings_tab().is_some(),
             GuideSelect => self.slots.borrow().is_open(),
-            CheatSheet => overlays.cheatsheet.is_open(),
-            Anoints => overlays.anoints.is_open(),
+            CheatSheet => overlays.cheatsheet.is_some(),
+            Anoints => overlays.anoints.is_some(),
         };
         self.settings_door.open.is_some()
             || (attached && self.app_state.debug_open)

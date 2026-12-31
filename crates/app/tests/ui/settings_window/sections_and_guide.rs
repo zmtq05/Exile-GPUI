@@ -275,14 +275,28 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
 }
 
 #[test]
-fn campaign_records_and_guide_folder_are_in_advanced() {
-    let (mut opened, _dir) = open(live("Gulim", 14));
+fn advanced_keeps_record_folders_available_when_map_tracking_is_off() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    assert!(opened.shows("settings-open-map-runs"));
+    opened.click("settings-map_tracker-enabled");
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!saved.map_tracker.enabled);
     opened.open_section("guide");
     opened.click("settings-guide-tab-general");
     assert!(!opened.shows("settings-open-campaign-runs"));
     assert!(!opened.shows("settings-open-guide-folder"));
     opened.open_section("advanced");
     assert!(opened.shows("settings-open-campaign-runs"));
+    let button = opened
+        .cx
+        .debug_bounds("settings-open-advanced-map-runs")
+        .unwrap();
+    opened
+        .cx
+        .simulate_mouse_move(button.center(), None, Modifiers::default());
+    advance(&mut opened, 600);
+    assert!(opened.shows("settings-hint"));
 }
 
 #[test]

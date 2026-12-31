@@ -87,7 +87,7 @@ impl SearchMenuEvent {
             | Self::Calibrate {
                 opening_id: Some(opening_id),
             } => current == Some(*opening_id),
-            // 트레이에서 시작한 보정은 검색 창과 무관하다.
+            // 퀵메뉴에서 시작한 보정은 검색 창과 무관하다.
             Self::Calibrate { opening_id: None } => true,
         }
     }

@@ -161,16 +161,17 @@ fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
 
 #[cfg(all(test, windows))]
 #[test]
-fn detach_hides_panels_and_cancels_overlays_before_worker_join() {
+fn detach_hides_panels_and_closes_overlays_before_worker_join() {
+    use crate::ui::notepad::AlarmWindow;
     use futures::FutureExt as _;
     let mut app = gpui::TestAppContext::single();
     let mut c = super::user_window_tests::coordinator(&mut app);
     c.attached = Some(super::user_window_tests::attached());
     c.shown.guide = true;
-    c.overlays.cheatsheet.queue();
+    c.overlays.alarm = Some(AlarmWindow::test_open(&mut app));
     assert!(c.detach_game(&mut app.to_async()).now_or_never().is_none());
     assert_eq!(c.shown, PanelVisibility::default());
-    assert!(!c.overlays.cheatsheet.is_queued());
+    assert!(c.overlays.alarm.is_none());
     app.run_until_parked();
 }
 
@@ -441,9 +442,7 @@ impl Coordinator {
         self.health.reset_detached(&mut self.windows.notices);
         let cutoff = LogCutoff::now();
         let was_paused = self.log_paused(cx);
-        self.overlays.cancel_all_queued();
         self.windows.hide();
-        self.app_state.tray_calibration = false;
         self.windows.notices.hide();
         self.shown = PanelVisibility::default();
         reset_guide_placement(
@@ -1050,7 +1049,6 @@ fn first_connect_notice_is_remembered_across_restarts() {
         saved: load_or_default::<AppState>(&path),
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
-        tray_calibration: false,
     };
     let mut state = start();
     assert!(!state.notice_seen(FIRST_CONNECT_NOTICE));

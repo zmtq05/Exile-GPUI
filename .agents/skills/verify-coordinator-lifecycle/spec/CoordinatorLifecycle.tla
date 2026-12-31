@@ -8,7 +8,7 @@
  *   - crates/app/src/app/coordinator/attachment.rs (poll_attachment, detach_game)
  *   - crates/app/src/app/coordinator/calibration.rs (CalibrationPhase, SettingsCalibration)
  *   - crates/app/src/app/coordinator/menu/calibration.rs (settings handoff)
- *   - crates/app/src/app/coordinator/{overlays,tray,qol,map_tracker,panels,hold_view}.rs (OverlaySlot)
+ *   - crates/app/src/app/coordinator/{overlays,tray,qol,map_tracker,panels,hold_view}.rs (overlay Option<W>)
  *   - crates/app/src/app/slots.rs (SlotOverlay, guide_select_allowed)
  *)
 EXTENDS Naturals, Sequences, FiniteSets
@@ -30,7 +30,7 @@ VARIABLES
     settings_hidden_by_cal, \* originating window is still tracked, not a visibility sample
     cal_stage,              \* "idle" | "fg" | "capture" | "test" | "open" | "restore"
     cal_delivery,
-    overlay_slot,           \* representative OverlaySlot<W>: "closed" | "queued" | "open"
+    overlay_slot,           \* representative Option<W> overlay: "closed" | "open"
     reconnect_blocked,      \* unexpected hook exit exhausted the restart budget
     restart_failed,         \* game-switch restart failure latch
     probe_ready             \* first probe or interval elapsed
@@ -63,7 +63,7 @@ TypeOK ==
     /\ disabled_tick \in BOOLEAN
     /\ test_requested \in BOOLEAN
     /\ cal_delivery \in [restore: Recipients, result: Recipients]
-    /\ overlay_slot \in {"closed", "queued", "open"}
+    /\ overlay_slot \in {"closed", "open"}
 
 BaseInit ==
     /\ reconnect_blocked = FALSE
@@ -273,29 +273,8 @@ CompleteCalibrationTest ==
 \* editor close and restoration after detach. These paths do not publish a result.
 FinishOrAbortCalibration == EndHandoff(FALSE)
 
-\* User queues an overlay open from tray while attached (OverlaySlot::request_tray_toggle)
-QueueOverlayOpen ==
-    /\ ~quit
-    /\ cal_delivery' = NoDelivery
-    /\ UNCHANGED inputs
-    /\ attached
-    /\ overlay_slot = "closed"
-    /\ overlay_slot' = "queued"
-    /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
-                   blocked, quit, settings_hidden_by_cal, cal_stage, reconnect_blocked, restart_failed, probe_ready>>
-
-ConsumeOverlayOpen ==
-    /\ ~quit
-    /\ cal_delivery' = NoDelivery
-    /\ UNCHANGED inputs
-    /\ attached
-    /\ overlay_slot = "queued"
-    /\ overlay_slot' \in {"open", "closed"}
-    /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
-                   blocked, quit, settings_hidden_by_cal, cal_stage, reconnect_blocked, restart_failed, probe_ready>>
-
-\* Tray toggle in foreground opens immediately (OverlayToggle::OpenNow).
-OpenOverlayNow ==
+\* User opens an overlay in foreground (quick menu or hotkey).
+OpenOverlay ==
     /\ ~quit
     /\ cal_delivery' = NoDelivery
     /\ UNCHANGED inputs
@@ -305,12 +284,12 @@ OpenOverlayNow ==
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, cal_stage, reconnect_blocked, restart_failed, probe_ready>>
 
-\* Toggle, window close, or foreground loss closes an open slot; a queued request can be canceled.
-CloseOrCancelOverlay ==
+\* Toggle, window close, or foreground loss closes an open overlay.
+CloseOverlay ==
     /\ ~quit
     /\ cal_delivery' = NoDelivery
     /\ UNCHANGED inputs
-    /\ overlay_slot \in {"queued", "open"}
+    /\ overlay_slot = "open"
     /\ overlay_slot' = "closed"
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, cal_stage, reconnect_blocked, restart_failed, probe_ready>>
@@ -417,10 +396,8 @@ CoordinatorNext ==
     \/ AdvanceCalibration
     \/ CompleteCalibrationTest
     \/ FinishOrAbortCalibration
-    \/ QueueOverlayOpen
-    \/ ConsumeOverlayOpen
-    \/ OpenOverlayNow
-    \/ CloseOrCancelOverlay
+    \/ OpenOverlay
+    \/ CloseOverlay
     \/ AutoCloseTick
     \/ DisabledTick
     \/ ProbeIntervalElapsed
@@ -544,7 +521,7 @@ AttachedTimerIsReset ==
 QuitRequiresExpiredCountdown ==
     quit => disconnected_ticks = 2
 
-NoPendingOpenWhileDetached ==
+NoOpenOverlayWhileDetached ==
     ~attached => overlay_slot = "closed"
 
 \* Detaching closes the slot selection, so it cannot hold auto-close or calibration later.
@@ -569,10 +546,6 @@ TestNeverOpensEditor ==
 EditorRequiresCaptureStage ==
     [][(cal_stage # "open" /\ cal_stage' = "open") => cal_stage = "capture"]_vars
 
-QueuedOpenConsumed ==
-    overlay_slot = "queued" =>
-        /\ ENABLED (ConsumeOverlayOpen /\ overlay_slot' = "closed")
-        /\ ENABLED (ConsumeOverlayOpen /\ overlay_slot' = "open")
 AllBlockersCount == blocked = (settings_open \/ unsettled)
 DisabledClearsTimer == disabled_tick => disconnected_ticks = 0 /\ probe_ready /\ ~quit
 HandoffHasOrigin == settings_hidden_by_cal => settings_open /\ cal_stage # "idle"
