@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "cf103b2a2fd36ee6f4c4f4c5714f5c6c",
+  "request_id": "2b07bd52ce8c66924387caca2c9b652a",
   "pr_number": 468,
-  "head_sha": "bafb198fe0715e6d49bfaf89d1b1835b955145d5",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bafb198`\n\n기능상 결함은 발견되지 않았습니다. P3 유지보수 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/essence.rs",
-      "line": 301,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 영문 이름 인덱스의 사용 범위 설명이 실제와 다릅니다**\n\n이 변경으로 특수 에센스의 이름 표시도 `base_ko_by_en`에 의존합니다. 그러나 `datapack/load.rs:167`에서 `ko_by_en`을 창고 시세만 사용한다고 설명하고 있어, 해당 인덱스의 변경 영향을 검토할 때 에센스 이름 표시 경로를 놓칠 수 있습니다."
-    }
-  ]
+  "head_sha": "a66109ed6516ae199334f4fb86e99ca9ea9610f3",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a66109e`\n\n이전 지적은 해결됐습니다. 새 지적은 없습니다.",
+  "comments": []
 }
