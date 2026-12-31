@@ -214,9 +214,11 @@ impl Scene {
     }
 
     pub fn needs_mouse(&self) -> bool {
-        self.surfaces
-            .iter()
-            .any(|s| matches!(s.wheel, Wheel::Note { .. } | Wheel::Sets { .. }) && s.has_area())
+        self.surfaces.iter().any(|s| {
+            s.has_area()
+                && (s.id.kind == SurfaceKind::CheatSheet
+                    || matches!(s.wheel, Wheel::Note { .. } | Wheel::Sets { .. }))
+        })
     }
 
     fn front_to_back(&self) -> impl Iterator<Item = &Surface> {

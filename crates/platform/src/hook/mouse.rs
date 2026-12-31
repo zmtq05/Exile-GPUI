@@ -7,8 +7,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, WH_MOUSE_LL,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_XBUTTONDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::{HookEvent, modifier_bits_from_sides};
@@ -117,6 +117,9 @@ pub(super) fn handle_mouse_with_modifiers(
             return;
         }
         let message = wparam.0 as u32;
+        if matches!(message, WM_LBUTTONUP | WM_RBUTTONUP) {
+            crate::mouse_pos::record_release(message == WM_RBUTTONUP);
+        }
         let point = PhysicalPoint {
             x: mouse.pt.x,
             y: mouse.pt.y,

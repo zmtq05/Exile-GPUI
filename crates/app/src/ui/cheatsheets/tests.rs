@@ -124,11 +124,11 @@ fn only_the_header_background_starts_a_drag(app: &mut TestAppContext) {
     let header = cx.debug_bounds("overlay-header").unwrap();
     let title = point(header.left() + px(24.), header.center().y);
     cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
-    assert!(cx.read(|cx| view.read(cx).title_pressed));
+    assert!(cx.read(|cx| view.read(cx).title_press.is_some()));
     let tab = cx.debug_bounds("cheat-sheet-tab-배신").unwrap().center();
     cx.simulate_mouse_up(title, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_down(tab, MouseButton::Left, Modifiers::default());
-    assert!(!cx.read(|cx| view.read(cx).title_pressed));
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
     cx.simulate_mouse_up(tab, MouseButton::Left, Modifiers::default());
     assert_eq!(starts.get(), 1);
     cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
@@ -137,7 +137,7 @@ fn only_the_header_background_starts_a_drag(app: &mut TestAppContext) {
         MouseButton::Left,
         Modifiers::default(),
     );
-    assert!(!cx.read(|cx| view.read(cx).title_pressed));
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
 }
 
 fn selected(popup: &CheatSheetWindow, cx: &AsyncApp, index: usize) -> bool {

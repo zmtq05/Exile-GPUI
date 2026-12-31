@@ -275,7 +275,7 @@ pub struct CheatSheetView {
     ranked: Option<RankDigit<RankCell>>,
     preset_revision: u64,
     reset_hold: HoldConfirm<()>,
-    title_pressed: bool,
+    title_press: Option<u64>,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
@@ -288,7 +288,7 @@ pub struct CheatSheetView {
 
 impl CheatSheetView {
     fn release_title(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.title_pressed = false;
+        self.title_press = None;
     }
 
     const RESET_HOLD: HoldOwner<Self, ()> = HoldOwner {
@@ -368,7 +368,7 @@ impl CheatSheetView {
             ranked: None,
             preset_revision: 0,
             reset_hold: HoldConfirm::default(),
-            title_pressed: false,
+            title_press: None,
             game_in_front: Box::new(|_| false),
             user_dir: None,
             clipboard: read_clipboard_image,
@@ -1292,7 +1292,7 @@ impl Render for CheatSheetView {
             )
         });
         let start = cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
-            view.title_pressed = true;
+            view.title_press = Some(exile_platform::mouse_pos::primary_releases());
             let scale = window.scale_factor();
             cx.emit(CheatSheetEvent::DragStart(PhysicalPoint {
                 x: (f32::from(event.position.x) * scale).round() as i32,
@@ -1964,20 +1964,22 @@ impl CheatSheetWindow {
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let pressed = self
+        let press = self
             .window
             .handle()
             .update(cx, |view, _, cx| {
                 view.set_search_input(mode, quick_note, cx);
-                view.title_pressed
+                view.title_press
             })
-            .unwrap_or(false);
+            .ok()
+            .flatten();
         if self.dragging() {
             self.position.poll(
                 client,
                 font_size,
                 exile_platform::mouse_pos::cursor_physical(),
-                pressed && exile_platform::mouse_pos::primary_button_down(),
+                exile_platform::mouse_pos::primary_button_down()
+                    && press == Some(exile_platform::mouse_pos::primary_releases()),
             );
         }
         let rect = self.position.rect(client, font_size);

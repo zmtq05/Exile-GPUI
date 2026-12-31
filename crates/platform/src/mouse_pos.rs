@@ -1,6 +1,7 @@
 //! Per-Monitor V2 프로세스의 물리 픽셀 커서 좌표 조회.
 
 use exile_core::geometry::PhysicalPoint;
+use std::sync::atomic::{AtomicU64, Ordering};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON},
@@ -24,6 +25,20 @@ fn cursor_with(
         x: point.x,
         y: point.y,
     })
+}
+
+// 창 밖에서 버튼을 놓고 다음 커서 확인 전에 다시 눌러도 이전 드래그를 끝낸다.
+static PRIMARY_RELEASES: AtomicU64 = AtomicU64::new(0);
+
+pub fn primary_releases() -> u64 {
+    PRIMARY_RELEASES.load(Ordering::Relaxed)
+}
+
+pub(crate) fn record_release(right: bool) {
+    // SAFETY: 시스템의 좌우 버튼 교환 설정만 읽는다.
+    if right == unsafe { GetSystemMetrics(SM_SWAPBUTTON) != 0 } {
+        PRIMARY_RELEASES.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// GetAsyncKeyState reports physical buttons, even when their roles are swapped.
