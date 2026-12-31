@@ -78,8 +78,12 @@ fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
     position.poll(client, 14, Some(PhysicalPoint { x: -1050, y: 125 }), true);
     let rect = position.rect(client, 14);
     assert_eq!((rect.x, rect.y), (-1100, 110));
-    position.poll(client, 14, Some(PhysicalPoint { x: 100, y: -100 }), false);
+    position.poll(client, 14, Some(PhysicalPoint { x: 100, y: -100 }), true);
+    let edge = position.rect(client, 14);
+    assert_eq!((edge.x, edge.y), (-760, 30));
+    position.poll(client, 14, Some(PhysicalPoint { x: -950, y: 215 }), false);
     assert!(position.grab.is_none());
+    assert_eq!(position.rect(client, 14), edge);
     let rect = position.rect(PhysicalRect { x: 50, ..client }, 14);
     assert_eq!((rect.x, rect.y), (490, 30));
     let small = PhysicalRect {

@@ -1714,6 +1714,7 @@ impl SheetPosition {
         let Some(grab) = self.grab else { return };
         if !down {
             self.grab = None;
+            return;
         }
         if let Some(cursor) = cursor {
             let current = self.rect(client, font_size);
