@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, fmt, rc::Rc, sync::Arc};
+use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 
 use exile_core::{
     input::ActionPhase,
@@ -8,7 +8,7 @@ use exile_core::{
         data::TreeData,
         sets::{ascendancy_views, diff},
         stage::StagePair,
-        version::{TreeRef, changed_nodes},
+        version::{TreeRef, changed_nodes, league_label},
     },
 };
 use gpui::{
@@ -28,13 +28,6 @@ type AscendancyDiagrams = [Option<Rc<Diagram>>; ASCENDANCY_COUNT];
 
 fn ascendancy_diagram(views: &AscendancyDiagrams, n: u8) -> Option<&Rc<Diagram>> {
     views[ascendancy_index(n)?].as_ref()
-}
-
-fn league_label(version: &str) -> impl fmt::Display + '_ {
-    fmt::from_fn(move |f| match version.split_once('_') {
-        Some((major, minor)) => write!(f, "{major}.{minor}"),
-        None => f.write_str(version),
-    })
 }
 
 pub(super) fn header_warnings(

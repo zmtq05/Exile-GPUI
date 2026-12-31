@@ -245,29 +245,24 @@ pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>
             diagnostics.push(format!("획득 안내 anchor 누락: offer:{offer}"));
         }
     }
-    for gem in build
-        .gems
-        .values()
-        .filter(|gem| !gem.skipped && !gem.acquired)
-    {
-        if let Some(selected) = &gem.selected
-            && selected.source == Source::Vendor
-        {
-            let is_line = |line: &AcquireLine| {
-                line.gem == gem.gem && line.source == Source::Vendor && line.npc == selected.npc
-            };
-            let by_offer = build.lines_by_offer.values().flatten().any(is_line);
-            let by_quest = build
-                .lines_by_quest
-                .get(&selected.quest)
-                .is_some_and(|lines| lines.iter().any(is_line))
-                && steps().any(|step| step.quest.as_ref() == Some(&selected.quest));
-            if !by_offer && !by_quest {
-                diagnostics.push(format!(
-                    "판매 안내 anchor 누락: gem:{} quest:{} npc:{}",
-                    gem.gem, selected.quest, selected.npc
-                ));
-            }
+    for gem in build.gems.values() {
+        let Some(selected) = gem.pending_vendor() else {
+            continue;
+        };
+        let is_line = |line: &AcquireLine| {
+            line.gem == gem.gem && line.source == Source::Vendor && line.npc == selected.npc
+        };
+        let by_offer = build.lines_by_offer.values().flatten().any(is_line);
+        let by_quest = build
+            .lines_by_quest
+            .get(&selected.quest)
+            .is_some_and(|lines| lines.iter().any(is_line))
+            && steps().any(|step| step.quest.as_ref() == Some(&selected.quest));
+        if !by_offer && !by_quest {
+            diagnostics.push(format!(
+                "판매 안내 anchor 누락: gem:{} quest:{} npc:{}",
+                gem.gem, selected.quest, selected.npc
+            ));
         }
     }
     diagnostics

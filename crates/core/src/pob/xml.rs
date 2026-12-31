@@ -220,7 +220,7 @@ impl Document {
     fn main_group(&self) -> Option<MainGroup> {
         let position = usize::try_from(self.main_socket_group?.checked_sub(1)?).ok()?;
         let set = match self.active_skill_set {
-            Some(id) => self.skill_sets.iter().position(|set| set.id == id)?,
+            Some(id) => SkillSet::index_by_id(&self.skill_sets, id)?,
             None => 0,
         };
         let (group, &(_, active_skill)) = self

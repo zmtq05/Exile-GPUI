@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{LoadoutTitle, Pob, SkillSet, TreeSpec, notes::LEVEL_WORDS};
+use super::{ACT_WORDS, LEVEL_WORDS, LoadoutTitle, Pob, SkillSet, TreeSpec, split_leading_digits};
 use crate::datapack::DataPack;
 use crate::game::Game;
 use crate::guide::Bandit;
@@ -131,8 +131,8 @@ fn leading_number(text: &str, after_level_word: bool) -> Option<u32> {
 }
 
 fn split_leading_number(text: &str) -> Option<(u32, &str)> {
-    let end = text.bytes().take_while(u8::is_ascii_digit).count();
-    Some((text[..end].parse().ok()?, &text[end..]))
+    let (digits, rest) = split_leading_digits(text)?;
+    Some((digits.parse().ok()?, rest))
 }
 
 fn split_trailing_number(text: &str) -> Option<(&str, u32)> {
@@ -171,7 +171,7 @@ fn trailing_number(text: &str) -> Option<u32> {
             .trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, '.' | ':' | '#'))
             .rsplit(|ch: char| !ch.is_alphanumeric())
             .next();
-        if (first <= LAST_ACT && matches!(label, Some("act" | "acts" | "액트")))
+        if (first <= LAST_ACT && label.is_some_and(|word| ACT_WORDS.contains(&word)))
             || matches!(prefix.as_bytes(), [.., b'0'..=b'9', b'.'])
         {
             return None;
@@ -204,10 +204,13 @@ fn checked<'a, T>(items: &'a [T], selection: &'a [bool]) -> impl Iterator<Item =
         .filter(move |&(index, _)| select_all_on_length_mismatch || selection[index])
 }
 
-fn latest_started(starts: impl Iterator<Item = (usize, Option<u32>)>, level: u32) -> Option<usize> {
+pub(super) fn latest_started(
+    starts: impl Iterator<Item = (usize, Option<u32>)>,
+    reached: u32,
+) -> Option<usize> {
     starts
         .filter_map(|(index, start)| Some((start?, index)))
-        .filter(|&(start, _)| start <= level)
+        .filter(|&(start, _)| start <= reached)
         .max()
         .map(|(_, index)| index)
 }
@@ -309,8 +312,7 @@ impl Pob {
     fn group_starts<'a>(&'a self, selection: &'a [bool]) -> impl Iterator<Item = (u32, &'a str)> {
         checked(&self.skill_sets, selection)
             .filter(|_| self.game == Game::Poe2)
-            .flat_map(|(_, set)| &set.groups)
-            .filter(|group| group.enabled)
+            .flat_map(|(_, set)| set.enabled_groups())
             .filter_map(|group| {
                 let label = group.label.trim();
                 Some((title_level(label)?, label))

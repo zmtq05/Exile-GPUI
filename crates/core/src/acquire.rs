@@ -119,10 +119,18 @@ pub struct GemPlan {
 }
 
 impl GemPlan {
+    fn is_pending(&self) -> bool {
+        !self.skipped && !self.acquired
+    }
+
+    pub(crate) fn pending_vendor(&self) -> Option<&Candidate> {
+        self.selected
+            .as_ref()
+            .filter(|candidate| self.is_pending() && candidate.source == Source::Vendor)
+    }
+
     fn purchases(&self, act: u8, skips_library: bool) -> impl Iterator<Item = &Candidate> {
-        let selected = self.selected.as_ref().filter(|candidate| {
-            !self.skipped && !self.acquired && candidate.source == Source::Vendor
-        });
+        let selected = self.pending_vendor();
         let carry = match selected {
             Some(candidate) if candidate.act < act => self.candidates.as_slice(),
             _ => &[],
@@ -209,7 +217,7 @@ impl BuildPlan {
         let mut wanted = self
             .gems
             .iter()
-            .filter(|(_, gem)| !gem.skipped && !gem.acquired)
+            .filter(|(_, gem)| gem.is_pending())
             .map(|(id, _)| id)
             .peekable();
         if wanted.peek().is_none() {
@@ -308,14 +316,12 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
         if !selected {
             continue;
         }
-        for group in set.groups.iter().filter(|group| group.enabled) {
-            for gem in group.gems.iter().filter(|gem| gem.enabled) {
-                if let Some(id) = gem.gem.as_ref().map(|id| campaign_gem(id, pack))
-                    && !starters.contains(&id.as_str())
-                    && !EXCLUDED_SUPPORT_GEMS.contains(&id.as_str())
-                {
-                    sources.entry(id).or_default();
-                }
+        for gem in set.enabled_gems() {
+            if let Some(id) = gem.gem.as_ref().map(|id| campaign_gem(id, pack))
+                && !starters.contains(&id.as_str())
+                && !EXCLUDED_SUPPORT_GEMS.contains(&id.as_str())
+            {
+                sources.entry(id).or_default();
             }
         }
     }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use exile_core::datapack::{DataPack, LoadError};
 use exile_core::game::Game;
-use exile_core::tree::version::{TreeVersionError, changed_nodes, resolve};
+use exile_core::tree::version::{TreeVersionError, changed_nodes, league_label, resolve};
 use serde_json::json;
 
 const INDEX: &str = r#"{
@@ -55,6 +55,12 @@ impl Temp {
         fs::create_dir_all(&tree).unwrap();
         fs::write(tree.join("index.json"), index).unwrap();
     }
+}
+
+#[test]
+fn league_labels_replace_only_the_first_separator() {
+    assert_eq!(league_label("3_30_alternate").to_string(), "3.30_alternate");
+    assert_eq!(league_label("3.30").to_string(), "3.30");
 }
 
 #[test]
