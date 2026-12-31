@@ -538,7 +538,7 @@ fn search_text_lands_only_in_the_search_box_with_chat_closed_or_open() {
         clipboard::write_text("젬 검색어").unwrap();
         let steps = send::paste_steps(50);
         let run = send::run_paste(&steps, &AtomicBool::new(false), || game.is_foreground());
-        assert!(run.0, "{run:?}");
+        assert_eq!(run, (true, send::SendRun::Done));
         wait_until("검색칸에 붙지 않았다", || {
             !text(game.search).is_empty()
         });
