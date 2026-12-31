@@ -46,7 +46,7 @@ impl LabImportGuide {
         match self {
             Self::AwaitImage => "그림을 우클릭한 뒤 ‘이미지 복사’를 선택하세요.",
             Self::AwaitCompass(CompassStep::Copy) => {
-                "우클릭한 뒤 ‘링크 복사’를 선택하세요. 그림만 쓰려면 게임으로 돌아가세요."
+                "우클릭한 뒤 ‘링크 (주소) 복사’를 선택하세요. 그림만 쓰려면 게임으로 돌아가세요."
             }
             Self::AwaitCompass(CompassStep::CopyOpenedTab) => {
                 "탭을 클릭한 뒤 Ctrl+A, Ctrl+C를 차례로 누르세요."
