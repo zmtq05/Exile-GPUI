@@ -198,7 +198,6 @@ impl Coordinator {
         match CheatSheetWindow::open(
             cx,
             CheatSheetView::new(game, self.qol.last_cheatsheet_tab)
-                .with_mouse_hook(current.hook.as_ref().map(|hook| hook.shared_stats()))
                 .with_game_in_front(move |cx| {
                     model
                         .read_with(cx, |model, _| model.debug.game_foreground)
@@ -861,7 +860,6 @@ impl Coordinator {
                     MapInfoPlacement::Unchanged => {}
                 }
             }
-            let mode = current.hook.as_ref().map(|hook| hook.mode());
             let quick_note = self.shown.quick_note
                 && self
                     .qol
@@ -870,7 +868,7 @@ impl Coordinator {
             if let Some(popup) = self.overlays.anoints.as_mut() {
                 raise_notices |= popup.place(
                     cx,
-                    mode,
+                    current.hook.as_ref().map(|hook| hook.mode()),
                     quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::Anoints),
@@ -880,7 +878,7 @@ impl Coordinator {
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
                 raise_notices |= popup.place(
                     cx,
-                    mode,
+                    current.hook.as_deref(),
                     quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
