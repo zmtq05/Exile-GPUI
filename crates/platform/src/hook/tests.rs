@@ -5325,7 +5325,7 @@ fn check_cover(kind: SurfaceKind) {
 
 #[test]
 fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
-    use super::{PrimaryButtons, PrimaryPress};
+    use super::PrimaryPress;
     use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 
     let (controls, rx) = short_long_keyboard();
@@ -5375,10 +5375,15 @@ fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
     assert_eq!(buttons.released(first), Some(outside));
     assert_eq!(buttons.released(next), Some(next.point));
     assert!(rx.try_recv().is_err());
-    with_state(uninstall_mouse_hook);
-    assert_eq!(stats.primary_buttons(), PrimaryButtons::default());
-    with_state(|s| publish_mouse_state(s));
+    assert!(!mouse_input(down, 550, 450));
+    let held = stats.primary_buttons().held.unwrap();
+    with_state(|s| set_foreground(s, false));
     assert!(!stats.mouse_hook_installed());
+    let buttons = stats.primary_buttons();
+    assert_eq!(buttons.held, None);
+    assert_eq!(buttons.released(held), None);
+    assert_eq!(buttons.released(first), Some(outside));
+    assert_eq!(buttons.released(next), Some(next.point));
     assert!(controls.set_scene(scene([])));
     STATE.with(|slot| *slot.borrow_mut() = None);
 }
