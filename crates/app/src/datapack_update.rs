@@ -448,4 +448,4 @@ fn startup_failure(game: Game, kind: FailureKind) -> PublicStartupError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -37,7 +37,10 @@ fn cfg() -> BuildConfig {
 fn scratch(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("datapack-build-tables")
-        .join(name);
+        .join(name)
+        // Wine은 `/`를 재분석 지점으로 알려 준다. `components`가 구분자를 `\`로 바꾼다.
+        .components()
+        .collect::<PathBuf>();
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

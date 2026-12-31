@@ -168,7 +168,25 @@ Windows 스크립트는 시작할 때 이 작업 트리의 `target/` 아래에�
 .\tools\ui-shots.ps1 -Only alarm     # 장면 하나만
 ```
 
-Linux에서는 `tools/ui-shots.sh [NAME...]`를 씁니다. Vulkan 드라이버(헤드리스 lavapipe 가능)가 필요하고 필요한 패키지는 워크플로 파일에 있습니다. 이 스크린샷 테스트(`exile-app`의 `ui_shots`)는 Linux에서도 돌지만, 그 밖의 앱 단위·통합 테스트는 Windows에서만 실행됩니다.
+Linux에서는 `tools/ui-shots.sh [NAME...]`를 씁니다. Vulkan 드라이버(헤드리스 lavapipe 가능)가 필요하고 필요한 패키지는 워크플로 파일에 있습니다.
+
+### 리눅스에서 Windows 테스트
+
+[tools/wine-tests.py](../tools/wine-tests.py)는 `x86_64-pc-windows-gnu`로 빌드한 테스트를 Wine 12에서 실행합니다. Ubuntu 24.04에서 루트 권한, 디스크 약 20GB, 메모리 8GB가 필요합니다. 클라우드 세션에서는 `setup`을 한 번 실행하고, 고친 뒤 나머지를 실행합니다.
+
+```sh
+tools/wine-tests.py setup                 # 설치. 도구를 고치면 다시 실행
+tools/wine-tests.py rust                  # cargo test --workspace와 같은 테스트
+tools/wine-tests.py rust hook::tests::    # 이름에 이 글자가 든 테스트만
+tools/wine-tests.py manual                # CI에서 돌지 않는 #[ignore] 시험
+tools/wine-tests.py scripts               # Windows용 PowerShell 검사와 점검 창
+tools/wine-tests.py all                   # Windows 대상 clippy와 위 전부
+```
+
+- [gaps.toml](../tools/wine/gaps.toml)에 Windows가 필요한 테스트와 이유가 있습니다. 목록에 없는 실패는 오류입니다. 목록의 테스트가 통과하거나 없어지면 지우라고 알립니다.
+- WinRT OCR, WGC 화면 읽기, GPUI의 실제 창과 글꼴은 Wine에서 확인할 수 없습니다. 화면은 `tools/ui-shots.sh`로 봅니다.
+- 통과해도 Windows에서 똑같이 동작한다는 증거는 아닙니다. 마지막 확인은 Windows CI가 맡습니다.
+- 작업 트리의 복사본에서 실행하므로 테스트가 저장소 파일을 바꾸지 않습니다. 설치 파일은 `/var/cache/exile-wine`에 있고 `EXILE_WINE_HOME`으로 옮길 수 있습니다.
 
 ### 실게임 점검 창
 

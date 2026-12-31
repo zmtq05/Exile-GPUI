@@ -2,3 +2,4 @@
 - Shift left.
 - First principles.
 - For Rust edits only, use every matching skill in `.github/scripts/formal_coverage.toml`. Paths omit `crates/<crate>/src/` and `.rs`.
+- On Linux, run the Windows tests with `tools/wine-tests.py` (`setup` once, then `all`).
