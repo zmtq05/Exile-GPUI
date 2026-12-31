@@ -24,17 +24,10 @@ pub async fn fetch_raw(
     reference: &PobbinRef,
     executor: &BackgroundExecutor,
 ) -> Result<String, PobError> {
-    fetch_raw_url(client, &link::raw_url(reference), executor).await
-}
-
-pub(crate) async fn fetch_raw_url(
-    client: Arc<dyn HttpClient>,
-    url: &str,
-    executor: &BackgroundExecutor,
-) -> Result<String, PobError> {
+    let url = link::raw_url(reference);
     let request = pin!(async {
         let response = client
-            .get(url, AsyncBody::empty(), false)
+            .get(&url, AsyncBody::empty(), false)
             .await
             .map_err(|_| PobError::Network(NetworkFailure::Transport))?;
         let status = response.status();

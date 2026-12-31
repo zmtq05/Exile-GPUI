@@ -298,6 +298,17 @@ impl Coordinator {
                             }
                         }
                     }
+                    OverlayInput::DismissLabImportBanner(id) => {
+                        if self
+                            .overlays
+                            .lab_import_banner
+                            .as_ref()
+                            .is_some_and(|banner| banner.id() == id)
+                        {
+                            self.lab.dismiss_import_guide();
+                            self.overlays.close_lab_import_banner(cx);
+                        }
+                    }
                     OverlayInput::Lab(window, action) => self.handle_lab_action(cx, window, action),
                     OverlayInput::Layout(window, generation, row) => {
                         if self.current_input(cx, generation) {

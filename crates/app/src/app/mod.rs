@@ -673,6 +673,7 @@ enum OverlayInput {
     NotepadHandle(HandleEvent),
     Alarm(WindowId, crate::ui::notepad::AlarmEvent),
     Lab(WindowId, crate::ui::lab::Action),
+    DismissLabImportBanner(WindowId),
     Widget(WindowId, Option<WidgetCommand>),
     GemCut(WindowId, String),
     GemCutClose(WindowId),

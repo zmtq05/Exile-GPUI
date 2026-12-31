@@ -566,6 +566,50 @@ impl Coordinator {
         })
     }
 
+    async fn sync_lab_import_banner(&mut self, cx: &mut AsyncApp, foreground: bool) {
+        use crate::ui::lab_import_banner::LabImportBannerWindow;
+
+        let Some((current, stage)) = self.attached.as_ref().zip(self.lab.guide()) else {
+            self.overlays.close_lab_import_banner(cx);
+            return;
+        };
+        if foreground || current.in_foreground() {
+            self.lab.clear_saved_guide();
+            self.overlays.close_lab_import_banner(cx);
+            return;
+        }
+        #[cfg(windows)]
+        let active = exile_platform::diag::foreground_window();
+        #[cfg(not(windows))]
+        let active = None;
+        let monitor = active
+            .and_then(|hwnd| window::monitor_rect(hwnd).ok())
+            .or_else(|| window::monitor_rect(current.game.hwnd).ok())
+            .unwrap_or(current.rect);
+        if let Some(banner) = &mut self.overlays.lab_import_banner {
+            if !banner.sync(cx, monitor, stage) {
+                self.overlays.close_lab_import_banner(cx);
+            }
+            return;
+        }
+        let tx = self.menu_tx.clone();
+        match LabImportBannerWindow::open(
+            cx,
+            monitor,
+            active.map_or(current.scale, game::dpi_scale),
+            stage,
+            || !current.in_foreground(),
+            move |id| {
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::DismissLabImportBanner(id)));
+            },
+        )
+        .await
+        {
+            Ok(banner) => self.overlays.lab_import_banner = banner,
+            Err(error) => log::warn!("미궁 가져오기 안내를 열지 못했습니다: {error:#}"),
+        }
+    }
+
     pub(super) async fn sync_panels(
         &mut self,
         cx: &mut AsyncApp,
@@ -594,6 +638,7 @@ impl Coordinator {
                     model.session.gem_pob_help_available(),
                 )
             });
+        self.sync_lab_import_banner(cx, foreground).await;
         let mut held = crate::ui::widgets::KeyHolds::default();
         if foreground && let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             held.menu = hook.escape_pressed_at();

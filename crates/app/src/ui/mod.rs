@@ -21,6 +21,7 @@ pub mod hotkey_record;
 pub mod item_menu;
 pub mod keep_all;
 pub(crate) mod lab;
+pub(crate) mod lab_import_banner;
 pub mod map_info;
 pub mod map_tracker;
 pub mod menu_widget;
@@ -194,7 +195,8 @@ pub(crate) mod stash_ninja;
 #[cfg(debug_assertions)]
 pub mod gallery {
     pub use super::{
-        lab::gallery as lab,
+        lab::{gallery as lab, gallery_empty as lab_empty},
+        lab_import_banner::gallery as lab_import,
         rune_ninja::{gallery as rune_ninja, gallery_debug as rune_ninja_debug},
         stash_ninja::gallery as stash_ninja,
     };

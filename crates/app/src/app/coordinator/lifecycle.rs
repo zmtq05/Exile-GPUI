@@ -699,6 +699,8 @@ impl Coordinator {
     }
 
     pub(super) async fn graceful_quit(mut self, cx: &mut AsyncApp) {
+        self.overlays.close_lab_import_banner(cx);
+        self.lab.dismiss_import_guide();
         let settings_saves = self
             .settings_store
             .update(cx, |store, cx| store.begin_quit(cx));

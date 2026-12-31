@@ -2296,6 +2296,11 @@ fn capture_ui() -> Result<()> {
                     )
                 })
                 .await;
+            let (size, card) = exile_app::ui::gallery::lab_empty(FONT_SIZE);
+            gallery.shot(cx, "lab-empty", size, |_, _| card).await;
+            for (name, size, banner) in exile_app::ui::gallery::lab_import(FONT_SIZE) {
+                gallery.shot(cx, name, size, |_, _| banner).await;
+            }
             let (size, badges) = exile_app::ui::gallery::rune_ninja(reward_rows(), 1080);
             gallery.shot(cx, "rune-ninja", size, |_, _| badges).await;
             gallery
