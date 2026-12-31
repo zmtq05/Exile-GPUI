@@ -11,7 +11,7 @@ use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VIRTUAL_KEY, VK_DECIMAL, VK_HANGUL,
-    VK_HANJA, VK_LCONTROL, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
+    VK_HANJA, VK_LCONTROL, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_RCONTROL, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -88,17 +88,7 @@ pub(super) fn async_key_down(index: u16) -> Option<bool> {
     if vk == 0 {
         return None;
     }
-    // 숫자 키패드는 Num Lock과 Shift에 따라 탐색 키나 숫자 키로 보고된다.
-    // Pause도 확장 비트 없는 0x45로 들어올 수 있다.
-    let alternate = match index {
-        0x45 => Some(VK_PAUSE.0),
-        0x47..=0x49 => Some(VK_NUMPAD0.0 + 7 + index - 0x47),
-        0x4b..=0x4d => Some(VK_NUMPAD0.0 + 4 + index - 0x4b),
-        0x4f..=0x51 => Some(VK_NUMPAD0.0 + 1 + index - 0x4f),
-        0x52 => Some(VK_NUMPAD0.0),
-        0x53 => Some(VK_DECIMAL.0),
-        _ => None,
-    };
+    let alternate = crate::keys::alternate_virtual_key(index);
     // SAFETY: 가상 키의 현재 상태를 상위 비트로 읽는다.
     Some(unsafe {
         GetAsyncKeyState(vk as i32) < 0

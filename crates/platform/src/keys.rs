@@ -7,8 +7,33 @@ use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyNameTextW, GetKeyState, GetLastInputInfo, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX,
-    MapVirtualKeyW,
+    MapVirtualKeyW, VK_PAUSE,
 };
+
+// Num Lock과 Shift에 따라 같은 키가 이동 키나 숫자패드 키로 보고된다.
+const NUMPAD_SCANS: &[(u8, u16)] = &[
+    (b'7', 0x47),
+    (b'8', 0x48),
+    (b'9', 0x49),
+    (b'4', 0x4B),
+    (b'5', 0x4C),
+    (b'6', 0x4D),
+    (b'1', 0x4F),
+    (b'2', 0x50),
+    (b'3', 0x51),
+    (b'0', 0x52),
+    (b'.', 0x53),
+];
+
+#[cfg(windows)]
+pub(crate) fn alternate_virtual_key(index: u16) -> Option<u16> {
+    // Pause도 확장 비트 없는 0x45로 들어올 수 있다.
+    if index == 0x45 {
+        return Some(VK_PAUSE.0);
+    }
+    let &(c, _) = NUMPAD_SCANS.iter().find(|&&(_, scan)| scan == index)?;
+    KeyName::Numpad(c).virtual_key()
+}
 
 /// 이동 키와 숫자패드의 스캔 코드와 확장 여부.
 ///
@@ -26,18 +51,14 @@ fn fixed_scan(key: KeyName) -> Option<(u16, bool)> {
         KeyName::PageDown => (0x51, true),
         KeyName::Insert => (0x52, true),
         KeyName::Delete => (0x53, true),
-        KeyName::Numpad(c) => match c {
-            b'7'..=b'9' => (0x47 + u16::from(c - b'7'), false),
-            b'4'..=b'6' => (0x4B + u16::from(c - b'4'), false),
-            b'1'..=b'3' => (0x4F + u16::from(c - b'1'), false),
-            b'0' => (0x52, false),
-            b'.' => (0x53, false),
-            b'*' => (0x37, false),
-            b'-' => (0x4A, false),
-            b'+' => (0x4E, false),
-            b'/' => (0x35, true),
-            _ => return None,
-        },
+        KeyName::Numpad(b'*') => (0x37, false),
+        KeyName::Numpad(b'-') => (0x4A, false),
+        KeyName::Numpad(b'+') => (0x4E, false),
+        KeyName::Numpad(b'/') => (0x35, true),
+        KeyName::Numpad(c) => {
+            let &(_, scan) = NUMPAD_SCANS.iter().find(|&&(key, _)| key == c)?;
+            (scan, false)
+        }
         KeyName::F(_)
         | KeyName::Letter(_)
         | KeyName::Digit(_)
@@ -224,6 +245,28 @@ pub fn last_input_age() -> Option<Duration> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_recovers_registered_numpad_digits_and_decimal_only_without_extension() {
+        for name in [
+            "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9",
+            "NumDot",
+        ] {
+            let key = resolve(&Hotkey::parse(name).unwrap()).unwrap();
+            assert_eq!(alternate_virtual_key(key.index()), Some(key.vk), "{name}");
+            assert_eq!(alternate_virtual_key(key.index() | 0x100), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn hook_checks_pause_but_no_alternate_for_numpad_operators() {
+        for name in ["NumMul", "NumSub", "NumAdd", "NumDiv"] {
+            let key = resolve(&Hotkey::parse(name).unwrap()).unwrap();
+            assert_eq!(alternate_virtual_key(key.index()), None, "{name}");
+        }
+        assert_eq!(alternate_virtual_key(0x45), Some(VK_PAUSE.0));
+        assert_eq!(alternate_virtual_key(0x145), None);
+    }
 
     #[test]
     fn truncated_or_invalid_key_names_use_the_actual_index() {
