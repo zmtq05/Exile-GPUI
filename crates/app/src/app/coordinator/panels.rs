@@ -1275,8 +1275,8 @@ fn cheatsheet_restores_a_release_between_polls_after_reopening() {
         x: client.x + 120,
         y: client.y + 60,
     });
-    c.poll_movers_at(&mut cx, Some(client), Some(press.point), buttons);
     c.close_cheatsheet(&mut cx);
+    c.poll_movers_at(&mut cx, Some(client), Some(press.point), buttons);
 
     let moved = PhysicalRect {
         x: 100,
