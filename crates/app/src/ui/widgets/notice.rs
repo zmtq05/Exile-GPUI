@@ -260,39 +260,14 @@ struct FieldMessageTooltip(SharedString);
 
 impl gpui::Render for FieldMessageTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        let text = keep_all(self.0.as_ref());
-        let mut style = window.text_style();
-        style.font_family = theme.font_family.clone();
-        let text_width = window
-            .text_system()
-            .shape_line(
-                text.clone(),
-                theme.px(FONT_SIZE, scale),
-                &[style.to_run(text.len())],
-                None,
-            )
-            .width;
-        let max_width = theme.px(280., scale);
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴과 줄바꿈 폭을 직접 지정한다.
-        let wraps = text_width > max_width - theme.px(PADDING * 2., scale);
-        super::panel(theme, scale)
-            .font(theme.font())
+        super::text_tooltip(&self.0, FONT_SIZE, 280., theme, window)
             .debug_selector({
                 let full = self.0.clone();
                 move || format!("settings-field-message-tooltip:{full}")
             })
             .bg(theme.colors.settings_chrome)
             .border_color(theme.colors.line_strong)
-            .map(|panel| {
-                if wraps {
-                    panel.w(max_width)
-                } else {
-                    panel.whitespace_nowrap()
-                }
-            })
-            .child(text)
     }
 }
 

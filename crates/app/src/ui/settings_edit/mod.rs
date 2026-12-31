@@ -198,49 +198,25 @@ impl gpui::Render for SettingHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        let panel = widgets::panel(theme, scale)
-            .font(theme.font())
-            .debug_selector(|| "settings-hint".into())
-            .bg(theme.colors.settings_chrome)
-            .border_color(theme.colors.line_strong);
-        let max_width = theme.px(280., scale);
-        let text = match self {
-            Self::Text(text) => crate::ui::keep_all::keep_all(text),
-            Self::Keys(rows) => {
-                return panel
-                    .w(max_width)
-                    .flex()
-                    .flex_col()
-                    .gap(theme.px(6., scale))
-                    .children(rows.iter().enumerate().map(|(i, line)| {
-                        widgets::key_hint(("settings-hint-row", i), line, theme, scale)
-                            .text_color(theme.colors.text)
-                    }));
+        const MAX_WIDTH: f32 = 280.;
+        match self {
+            Self::Text(text) => {
+                widgets::text_tooltip(text, theme::FONT_SIZE, MAX_WIDTH, theme, window)
             }
-        };
-        let mut style = window.text_style();
-        style.font_family = theme.font_family.clone();
-        let text_width = window
-            .text_system()
-            .shape_line(
-                text.clone(),
-                theme.px(theme::FONT_SIZE, scale),
-                &[style.to_run(text.len())],
-                None,
-            )
-            .width;
-        // GPUI lays tooltips out at min-content width, where text measures as one line. With only
-        // a max width the box keeps that height, so wrapped text needs a definite width.
-        let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
-        panel
-            .map(|panel| {
-                if wraps {
-                    panel.w(max_width)
-                } else {
-                    panel.whitespace_nowrap()
-                }
-            })
-            .child(text)
+            Self::Keys(rows) => widgets::panel(theme, scale)
+                .font(theme.font())
+                .w(theme.px(MAX_WIDTH, scale))
+                .flex()
+                .flex_col()
+                .gap(theme.px(6., scale))
+                .children(rows.iter().enumerate().map(|(i, line)| {
+                    widgets::key_hint(("settings-hint-row", i), line, theme, scale)
+                        .text_color(theme.colors.text)
+                })),
+        }
+        .debug_selector(|| "settings-hint".into())
+        .bg(theme.colors.settings_chrome)
+        .border_color(theme.colors.line_strong)
     }
 }
 

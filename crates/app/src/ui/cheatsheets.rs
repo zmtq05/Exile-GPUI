@@ -930,39 +930,11 @@ struct SheetTooltip(SharedString);
 
 impl Render for SheetTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
-        let text = keep_all(&self.0);
-        let mut style = window.text_style();
-        style.font_family = theme.font_family.clone();
-        let text_width = window
-            .text_system()
-            .shape_line(
-                text.clone(),
-                theme.px(theme::TEXT_SUB, scale),
-                &[style.to_run(text.len())],
-                None,
-            )
-            .width;
-        let max_width = theme.px(320., scale);
-        let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
-        widgets::panel(theme, scale)
-            .font(theme.font())
-            .text_size(theme.px(theme::TEXT_SUB, scale))
-            .text_color(theme.colors.text)
-            .debug_selector({
-                let full = self.0.clone();
-                move || format!("cheatsheet-tooltip:{full}")
-            })
-            .map(|panel| {
-                if wraps {
-                    panel.w(max_width)
-                } else {
-                    panel.whitespace_nowrap()
-                }
-            })
-            .child(text)
+        widgets::text_tooltip(&self.0, theme::TEXT_SUB, 320., theme, window).debug_selector({
+            let full = self.0.clone();
+            move || format!("cheatsheet-tooltip:{full}")
+        })
     }
 }
 
