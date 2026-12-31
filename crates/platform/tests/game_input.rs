@@ -14,7 +14,7 @@ use exile_core::settings::Settings;
 use exile_platform::hook::{GameTarget, HookEvent, HookHandle, HookInbox, HookThread};
 use exile_platform::window::{WindowMode, adopt, place_now, try_show};
 use exile_platform::{Hwnd, clipboard, keys, send};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -23,9 +23,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, GetWindowTextW, HMENU, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetCursorPos, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_POPUP, WS_VISIBLE,
+    GetMessageW, GetWindowTextW, GetWindowThreadProcessId, HMENU, MSG, PM_REMOVE, PeekMessageW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos, TranslateMessage, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_POPUP,
+    WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -298,7 +299,18 @@ fn send_input(input: INPUT) {
     assert_eq!(sent, 1);
 }
 
+fn assert_ours(hwnd: HWND) {
+    let mut pid = 0;
+    // SAFETY: 창이 사라졌으면 0을 돌려주고 pid를 쓰지 않는다.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    assert_eq!(pid, std::process::id(), "다른 앱에 입력하지 않게 멈춘다");
+}
+
 fn physical_key(scan: u16, pressed: bool) {
+    if pressed {
+        // SAFETY: 인자가 없다.
+        assert_ours(unsafe { GetForegroundWindow() });
+    }
     let up = if pressed {
         Default::default()
     } else {
@@ -339,6 +351,8 @@ fn click(at: (i32, i32)) {
         });
     };
     move_to(at);
+    // SAFETY: 좌표만 넘긴다.
+    assert_ours(unsafe { WindowFromPoint(POINT { x: at.0, y: at.1 }) });
     button(MOUSEEVENTF_LEFTDOWN);
     button(MOUSEEVENTF_LEFTUP);
 }
