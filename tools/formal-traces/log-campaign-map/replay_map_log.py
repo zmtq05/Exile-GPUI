@@ -93,12 +93,13 @@ def run_tlc(work, windows):
     (work / "MapLogWindows.tla").write_text(
         "---- MODULE MapLogWindows ----\nWindows == " + tla(list(map(encode, windows)))
         + "\n====\n", encoding="ascii")
-    result = subprocess.run(
-        ["java", "-Xmx512m", "-XX:+UseParallelGC", f"-Djava.io.tmpdir={work}",
-         "-cp", "tla2tools.jar", "tlc2.TLC", "-workers", "1", "-fp", "0",
-         "-config", "MapLogTrace.cfg", "MapLogTrace.tla"],
-        cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    )
+    with tempfile.TemporaryDirectory(dir=work) as meta:
+        result = subprocess.run(
+            ["java", "-Xmx512m", "-XX:+UseParallelGC", f"-Djava.io.tmpdir={work}",
+             "-cp", "tla2tools.jar", "tlc2.TLC", "-workers", "1", "-fp", "0",
+             "-metadir", meta, "-config", "MapLogTrace.cfg", "MapLogTrace.tla"],
+            cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
     log = result.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
     if result.returncode or "Model checking completed. No error has been found." not in log:
         reason = "model check failed"
