@@ -8,7 +8,7 @@ use exile_core::datapack::{
 };
 use exile_core::ids::{AreaId, GemId, ItemClassId, MonsterId, NpcId, QuestId};
 use exile_core::item_menu::poe2_equipment_class;
-use exile_core::item_text::is_poe2_augment_class;
+use exile_core::item_text::{POE2_UNCUT_CLASSES, is_poe2_augment_class, poe2_uncut_kind};
 use exile_core::rune_ninja::{RUNESHAPES_FILE, Runeshape};
 
 use crate::config::BuildConfig;
@@ -36,12 +36,6 @@ const POE2_PRICED_CLASSES: [&str; 9] = [
     "Expedition2Logbooks",
     "AtlasCurrency",
     "IncubatorStackable",
-];
-
-const POE2_UNCUT_CLASSES: [&str; 3] = [
-    "UncutSkillGemStackable",
-    "UncutSupportGemStackable",
-    "UncutReservationGemStackable",
 ];
 
 pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Result<TablesReport> {
@@ -141,7 +135,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
                 e.Id, e.ItemClass
             )
         })?;
-        if POE2_UNCUT_CLASSES.contains(&class.Id.as_str())
+        if poe2_uncut_kind(&class.Id).is_some()
             || (class.Id == POE2_CURRENCY_CLASS
                 && exile_core::anoints::poe2_emotion_tier(&e.Id).is_some())
         {
@@ -192,7 +186,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         );
     }
     items.uniques = unique_names(&raw::load_words(raw_dir)?, &mut item_name_warnings);
-    for id in POE2_UNCUT_CLASSES {
+    for (id, _) in POE2_UNCUT_CLASSES {
         if !items.bases.values().any(|base| base.class.as_str() == id) {
             ctx.err(format!(
                 "ItemClasses {id}: 미가공 젬 베이스가 없습니다(젬 세공·링크 판정에 필요)"

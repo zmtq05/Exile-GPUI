@@ -15,7 +15,7 @@ use crate::{
     datapack::{DataPack, Items, Names},
     detect::Image,
     geometry::{PhysicalPoint, PhysicalRect, pillarbox_offset},
-    stash_ninja::GroupId,
+    stash_ninja::{GroupId, valid_price},
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -775,7 +775,7 @@ impl PriceIndex {
             ..Self::default()
         };
         for (name, price, stale) in prices {
-            if !price.is_finite() || price < 0. {
+            if !valid_price(price) {
                 continue;
             }
             let en = normalize(name);
@@ -1758,6 +1758,22 @@ mod tests {
         assert_eq!(original.lookup("시험룬"), Some(2.));
         assert!(!original.knows("새 이름"));
     }
+
+    #[test]
+    fn zero_is_a_quote_but_negative_and_nonfinite_prices_are_not() {
+        let prices = BTreeMap::from([
+            ("Zero".into(), 0.),
+            ("Negative".into(), -1.),
+            ("Infinite".into(), f64::INFINITY),
+            ("Missing".into(), f64::NAN),
+        ]);
+        let index = PriceIndex::from_items(&prices, &Items::default());
+        assert_eq!(index.lookup("Zero"), Some(0.));
+        for name in ["Negative", "Infinite", "Missing"] {
+            assert_eq!(index.lookup(name), None);
+        }
+    }
+
     #[test]
     fn compact_alias_collisions_depend_on_the_current_quotes() {
         let pack = price_pack(&[

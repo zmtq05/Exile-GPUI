@@ -1446,36 +1446,30 @@ pub fn cycle_danger(danger: ModDanger) -> ModDanger {
     }
 }
 
+fn push_normalized_ascii(normalized: &mut String, b: u8) {
+    if !b.is_ascii_whitespace()
+        && b != 0x0b
+        && !b.is_ascii_digit()
+        && !matches!(
+            b,
+            b'#' | b'+' | b'-' | b'%' | b',' | b'.' | b'\'' | b'(' | b')'
+        )
+    {
+        normalized.push(char::from(b.to_ascii_lowercase()));
+    }
+}
+
 fn normalize(text: &str, normalized: &mut String) {
     normalized.clear();
     if text.is_ascii() {
         for &b in text.as_bytes() {
-            if !b.is_ascii_whitespace()
-                && b != 0x0b
-                && !b.is_ascii_digit()
-                && !matches!(
-                    b,
-                    b'#' | b'+' | b'-' | b'%' | b',' | b'.' | b'\'' | b'(' | b')'
-                )
-            {
-                normalized.push(char::from(b.to_ascii_lowercase()));
-            }
+            push_normalized_ascii(normalized, b);
         }
         return;
     }
     for ch in text.chars() {
         if ch.is_ascii() {
-            let b = ch as u8;
-            if !b.is_ascii_whitespace()
-                && b != 0x0b
-                && !b.is_ascii_digit()
-                && !matches!(
-                    b,
-                    b'#' | b'+' | b'-' | b'%' | b',' | b'.' | b'\'' | b'(' | b')'
-                )
-            {
-                normalized.push(char::from(b.to_ascii_lowercase()));
-            }
+            push_normalized_ascii(normalized, ch as u8);
         } else if !ch.is_whitespace() && !matches!(ch, '−' | '–' | '—' | '’') {
             if ('가'..='힣').contains(&ch) {
                 normalized.push(ch);
@@ -1487,11 +1481,12 @@ fn normalize(text: &str, normalized: &mut String) {
 }
 
 struct CompiledPatterns {
+    rules: &'static [MapModRule],
     matcher: AhoCorasick,
     pattern_to_rule: Vec<usize>,
 }
 
-fn compile(rules: &[MapModRule]) -> CompiledPatterns {
+fn compile(rules: &'static [MapModRule]) -> CompiledPatterns {
     let mut normalized = String::new();
     let mut patterns = Vec::new();
     let mut pattern_to_rule = Vec::new();
@@ -1503,13 +1498,14 @@ fn compile(rules: &[MapModRule]) -> CompiledPatterns {
         }
     }
     CompiledPatterns {
+        rules,
         matcher: AhoCorasick::new(patterns).expect("map mod literals fit in one matcher"),
         pattern_to_rule,
     }
 }
 
-static POE1_PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| compile(POE1_RULES));
-static POE2_PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| compile(POE2_RULES));
+static POE1_PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| compile(rules(Game::Poe1)));
+static POE2_PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| compile(rules(Game::Poe2)));
 
 static POE2_REWARDS: LazyLock<Vec<String>> = LazyLock::new(|| {
     POE2_REWARD_LINES
@@ -1617,10 +1613,11 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
     if !settings.enabled || !matches!(item.class.as_str(), "Map" | "MapKey") {
         return None;
     }
-    let (rules, patterns) = match game {
-        Game::Poe1 => (POE1_RULES, &*POE1_PATTERNS),
-        Game::Poe2 => (POE2_RULES, &*POE2_PATTERNS),
+    let patterns = match game {
+        Game::Poe1 => &*POE1_PATTERNS,
+        Game::Poe2 => &*POE2_PATTERNS,
     };
+    let rules = patterns.rules;
 
     let mut report = MapReport {
         title: item.name.clone(),

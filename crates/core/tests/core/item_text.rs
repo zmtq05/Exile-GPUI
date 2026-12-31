@@ -904,6 +904,18 @@ fn poe2_uncut_gems_use_localized_item_classes_instead_of_title_suffixes() {
                 ko: ko.into(),
             },
         );
+        let gem = poe2_clip(&pack, Some(ko), "ItemDisplayStringGem", name);
+        let gem = gem.strip_suffix("\n레벨: 5").unwrap();
+        assert_eq!(
+            parse(gem, &pack).unwrap().gem,
+            Some(GemItem::Uncut {
+                kind,
+                level: Some(level)
+            })
+        );
+        pack.meta.game = Game::Poe1;
+        assert_eq!(parse(gem, &pack).unwrap().gem, None);
+        pack.meta.game = Game::Poe2;
         let clip = poe2_clip(&pack, Some(ko), "ItemDisplayStringCurrency", name);
         let clip = clip.strip_suffix("\n레벨: 5").unwrap();
         for_each_newline(clip, &pack, |item| {

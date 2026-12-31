@@ -241,6 +241,18 @@ pub enum PoedbPage {
     AllClusters,
 }
 
+fn push_defence_suffixes(path: &mut String, base: &BaseEntry) {
+    for (flag, suffix) in [
+        (base.armour, "_str"),
+        (base.evasion, "_dex"),
+        (base.energy_shield, "_int"),
+    ] {
+        if flag {
+            path.push_str(suffix);
+        }
+    }
+}
+
 pub fn poedb_url(class_en: &str, base: Option<&BaseEntry>, page: PoedbPage) -> String {
     const ROOT: &str = "https://poedb.tw/kr/";
     let name = base.map_or("", |b| b.en.as_str());
@@ -278,15 +290,7 @@ pub fn poedb_url(class_en: &str, base: Option<&BaseEntry>, page: PoedbPage) -> S
             || requires_base_page(class_en);
         let mut path = String::from(if use_base { name } else { class_en });
         if !use_base && let Some(b) = base {
-            if b.armour {
-                path.push_str("_str");
-            }
-            if b.evasion {
-                path.push_str("_dex");
-            }
-            if b.energy_shield {
-                path.push_str("_int");
-            }
+            push_defence_suffixes(&mut path, b);
         }
         push_url_component(&mut url, &path);
     }
@@ -407,23 +411,50 @@ fn poe2db_class_page(class_en: &str, split: bool, base: Option<&BaseEntry>) -> O
         _ => class_en.to_owned(),
     };
     if split {
-        let base = base?;
-        for (flag, suffix) in [
-            (base.armour, "_str"),
-            (base.evasion, "_dex"),
-            (base.energy_shield, "_int"),
-        ] {
-            if flag {
-                path.push_str(suffix);
-            }
-        }
+        push_defence_suffixes(&mut path, base?);
     }
     let mut url = String::from("https://poe2db.tw/kr/");
     push_url_component(&mut url, &path);
     Some(url)
 }
 
-fn build_poe2(item: &ItemText, pack: &DataPack, stats: Option<&item_info::ItemStats>) -> ItemMenu {
+fn item_name_en<'a>(
+    item: &ItemText,
+    pack: &'a DataPack,
+    base_en: Option<&'a str>,
+    unique_name: &str,
+) -> Option<&'a str> {
+    if item.is_unique()? {
+        return pack.unique_en(unique_name);
+    }
+    if item.base.as_deref() == Some(&item.name) {
+        return base_en;
+    }
+    pack.base_in_class(&item.name, &item.class)
+        .map(|b| b.en.as_str())
+}
+
+fn wiki_target<'a>(
+    item: &'a ItemText,
+    name_en: Option<&'a str>,
+    base_en: Option<&'a str>,
+    unique_name: &'a str,
+    allow_without_base: bool,
+) -> Option<(&'a str, &'a str)> {
+    let rarity = item.rarity.as_ref()?;
+    if *rarity == Rarity::Unique {
+        return item.is_identified().then_some((name_en?, unique_name));
+    }
+    if let Some(base) = item.base.as_deref() {
+        return Some((base_en?, base));
+    }
+    if !allow_without_base && matches!(rarity, Rarity::Magic | Rarity::Rare | Rarity::Currency) {
+        return None;
+    }
+    Some((name_en?, &item.name))
+}
+
+fn build_poe2(item: &ItemText, pack: &DataPack, base: Option<&BaseEntry>) -> ItemMenu {
     let mut menu = ItemMenu::default();
     let Some(class) = pack
         .names
@@ -433,57 +464,12 @@ fn build_poe2(item: &ItemText, pack: &DataPack, stats: Option<&item_info::ItemSt
     else {
         return menu;
     };
-    let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
-    let base = item.base.as_deref().and_then(base_by_name);
-    // 이름과 아이템 종류가 같아 팩에 방어 조합 하나만 남는 갑옷이다.
-    let variant = base
-        .filter(|base| {
-            matches!(
-                base.en.as_str(),
-                "Runemastered Grasping Mail"
-                    | "Runeforged Grasping Mail"
-                    | "Runeforged Sacrificial Regalia"
-            )
-        })
-        .zip(stats)
-        .filter(|(_, stats)| {
-            stats.armour.is_some() || stats.evasion.is_some() || stats.energy_shield.is_some()
-        })
-        .map(|(base, stats)| BaseEntry {
-            armour: stats.armour.is_some(),
-            evasion: stats.evasion.is_some(),
-            energy_shield: stats.energy_shield.is_some(),
-            ..base.clone()
-        });
-    let base = variant.as_ref().or(base);
     let base_en = base.map(|b| b.en.as_str());
-    let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
-    let identified = item.unidentified == Some(false);
-    let name = match unique {
-        Some(true) => pack.unique_en(&item.name),
-        None => None,
-        Some(false) if item.base.as_deref() == Some(&item.name) => base_en,
-        Some(false) => base_by_name(&item.name).map(|b| b.en.as_str()),
-    };
+    let unique = item.is_unique();
+    let name = item_name_en(item, pack, base_en, &item.name);
     let augment = is_poe2_augment_class(&class.en);
-    if (unique == Some(false) || identified)
-        && (item.base.is_some()
-            || !matches!(
-                item.rarity,
-                Some(Rarity::Magic | Rarity::Rare | Rarity::Currency)
-            )
-            || (item.rarity == Some(Rarity::Currency) && !augment))
-        && let Some(target) = if unique == Some(false) && item.base.is_some() {
-            base_en
-        } else {
-            name
-        }
-    {
-        let name = if unique == Some(false) {
-            item.base.as_deref().unwrap_or(&item.name)
-        } else {
-            &item.name
-        };
+    let currency = item.rarity == Some(Rarity::Currency) && !augment;
+    if let Some((target, name)) = wiki_target(item, name, base_en, &item.name, currency) {
         menu.add(format!("{WIKI}{name}"), poe2_wiki_url(target), None);
     }
 
@@ -499,7 +485,7 @@ fn build_poe2(item: &ItemText, pack: &DataPack, stats: Option<&item_info::ItemSt
                 url.push_str("#ModifiersCalc");
                 menu.add("PoE2DB: 속성 부여", url, item.item_level);
             }
-            if identified && base.is_some() {
+            if item.is_identified() && base.is_some() {
                 menu.add(
                     "Craft of Exile",
                     "https://www.craftofexile.com/?game=poe2",
@@ -564,23 +550,37 @@ fn build_links(
     stats: Option<&item_info::ItemStats>,
     pack: &DataPack,
 ) -> ItemMenu {
-    if pack.meta.game == Game::Poe2 {
-        return build_poe2(item, pack, stats);
-    }
-    let mut menu = ItemMenu::default();
-    let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
-    let base = item.base.as_deref().and_then(base_by_name);
+    let base = item
+        .base
+        .as_deref()
+        .and_then(|ko| pack.base_in_class(ko, &item.class));
     // 방어 조합이 다른 세 종류의 이름이 같아 데이터팩에는 하나만 남는다. 복사한 수치로 가른다.
-    let two_toned = base
-        .filter(|b| b.en == "Two-Toned Boots")
+    let variant = base
         .zip(stats)
+        .filter(|(base, stats)| match pack.meta.game {
+            Game::Poe1 => base.en == "Two-Toned Boots",
+            Game::Poe2 => {
+                matches!(
+                    base.en.as_str(),
+                    "Runemastered Grasping Mail"
+                        | "Runeforged Grasping Mail"
+                        | "Runeforged Sacrificial Regalia"
+                ) && (stats.armour.is_some()
+                    || stats.evasion.is_some()
+                    || stats.energy_shield.is_some())
+            }
+        })
         .map(|(b, stats)| BaseEntry {
             armour: stats.armour.is_some(),
             evasion: stats.evasion.is_some(),
             energy_shield: stats.energy_shield.is_some(),
             ..b.clone()
         });
-    let base = two_toned.as_ref().or(base);
+    let base = variant.as_ref().or(base);
+    if pack.meta.game == Game::Poe2 {
+        return build_poe2(item, pack, base);
+    }
+    let mut menu = ItemMenu::default();
     let base_en = base.map(|b| b.en.as_str());
     let class = pack
         .names
@@ -600,7 +600,7 @@ fn build_links(
         }
         return menu;
     }
-    let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
+    let unique = item.is_unique();
     let equipment = class.and_then(|class| {
         EQUIPMENT_CLASSES
             .iter()
@@ -610,7 +610,7 @@ fn build_links(
     let armour_base = base_en.filter(|_| {
         unique == Some(false) && matches!(equipment, Some("Helmets" | "Gloves" | "Boots"))
     });
-    let identified = item.unidentified == Some(false);
+    let identified = item.is_identified();
     // 변이 고유(`삿된 …`)는 원래 고유의 위키 문서를 열고 그 이름을 보인다.
     let unique_name = pack
         .names
@@ -619,31 +619,10 @@ fn build_links(
         .and_then(|entry| entry.ko.split_once("{0}"))
         .and_then(|(prefix, _)| item.name.strip_prefix(prefix))
         .unwrap_or(&item.name);
-    let name = match unique {
-        Some(true) => pack.unique_en(unique_name),
-        None => None,
-        Some(false) if item.base.as_deref() == Some(&item.name) => base_en,
-        Some(false) => base_by_name(&item.name).map(|b| b.en.as_str()),
-    };
+    let name = item_name_en(item, pack, base_en, unique_name);
     let english_name = name.unwrap_or("");
-    if (unique == Some(false) || identified)
-        && (item.base.is_some()
-            || english_name.contains("Splinter")
-            || !matches!(
-                item.rarity,
-                Some(Rarity::Magic | Rarity::Rare | Rarity::Currency)
-            ))
-        && let Some(target) = if unique == Some(false) && item.base.is_some() {
-            base_en
-        } else {
-            name
-        }
-    {
-        let name = if unique == Some(false) {
-            item.base.as_deref().unwrap_or(&item.name)
-        } else {
-            unique_name
-        };
+    let splinter = english_name.contains("Splinter");
+    if let Some((target, name)) = wiki_target(item, name, base_en, unique_name, splinter) {
         menu.wiki(target, name, armour_base, equipment, false);
     }
 

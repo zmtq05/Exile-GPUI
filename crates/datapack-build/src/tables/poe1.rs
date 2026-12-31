@@ -7,6 +7,7 @@ use exile_core::datapack::{
     AreaEntry, Choice, GemEntry, Gems, NameEntry, Names, Offer, QuestEntry, QuestRewards,
 };
 use exile_core::ids::{AreaId, ClassId, GemId, ItemClassId, MonsterId, NpcId, OfferId, QuestId};
+use exile_core::item_text::CUT_GEM_CLASSES;
 use serde::Deserialize;
 
 use crate::config::BuildConfig;
@@ -22,7 +23,6 @@ use super::{
 };
 
 const CONFIRM_AREA_KO: &str = "라이온아이 초소";
-const GEM_ITEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
 
 fn is_campaign_area(id: &str) -> bool {
     let b = id.as_bytes();
@@ -390,7 +390,7 @@ pub fn run(
             .map(|(id, e)| (id.as_str(), e.en.as_str())),
         &mut ctx,
     );
-    for class in GEM_ITEM_CLASSES {
+    for (class, _) in CUT_GEM_CLASSES {
         match names.item_classes.get(&ItemClassId::from(class)) {
             None => ctx.err(format!(
                 "ItemClasses {class}: 한국어 이름이 있는 행이 없습니다"

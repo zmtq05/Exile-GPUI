@@ -286,23 +286,17 @@ impl TabLayout {
 /// 상류 PoE1 배치 자료는 이름을 줄여 적는다(`Init_stash` 121~133행). 정수는 앞자리 숫자가 등급,
 /// 기름·섬망 구슬·촉매·화석은 뒤 단어를 붙인다.
 fn poe1_name(tab: Tab, raw: &str) -> String {
-    const ESSENCES: [&str; 7] = [
-        "whispering",
-        "muttering",
-        "weeping",
-        "wailing",
-        "screaming",
-        "shrieking",
-        "deafening",
-    ];
     match tab {
-        Tab::Essences => match raw.chars().next().and_then(|c| c.to_digit(10)) {
-            Some(tier @ 1..=7) => raw.replace(
-                char::from_digit(tier, 10).expect("한 자리 숫자"),
-                &format!("{} essence of", ESSENCES[tier as usize - 1]),
-            ),
-            _ => raw.into(),
-        },
+        Tab::Essences => {
+            if let Some(digit) = raw.chars().next()
+                && let Some(index) = digit.to_digit(10).and_then(|n| n.checked_sub(1))
+                && let Some(tier) = crate::essence::TIERS.get(index as usize)
+            {
+                raw.replace(digit, &format!("{tier} essence of"))
+            } else {
+                raw.into()
+            }
+        }
         Tab::Blight if !raw.contains("extractor") => format!("{raw} oil"),
         Tab::Delirium if !raw.contains("simulacrum") => format!("{raw} delirium orb"),
         Tab::Ultimatum => format!("{raw} catalyst"),
@@ -573,8 +567,12 @@ mod price_units {
     }
 }
 
+pub(crate) fn valid_price(value: f64) -> bool {
+    value.is_finite() && value >= 0.
+}
+
 fn unit_quote(value: Option<f64>) -> Option<f64> {
-    value.filter(|v| v.is_finite() && *v >= 0.)
+    value.filter(|&v| valid_price(v))
 }
 
 impl Price {
@@ -615,7 +613,7 @@ fn round_price(value: f64, compact: bool) -> f64 {
 
 /// 합계 등 단가보다 큰 값도 소수 둘째 자리까지 표시한다.
 pub fn price_text(value: f64) -> String {
-    if !value.is_finite() || value < 0. {
+    if !valid_price(value) {
         return view::NO_PRICE.into();
     }
     if value > 0. && value < SMALLEST_PRICE {
@@ -711,7 +709,7 @@ pub fn parse_overview(
     let mut prices: BTreeMap<_, _> = lines
         .into_iter()
         .filter_map(|line| {
-            let value = line.value.filter(|v| v.is_finite() && *v >= 0.)?;
+            let value = unit_quote(line.value)?;
             let trend = line.sparkline.and_then(|s| s.data).unwrap_or_default();
             let price = Price {
                 name: names.remove(&line.id).unwrap_or_default(),
@@ -778,12 +776,13 @@ fn read_retries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Strin
 }
 
 impl PriceGroup {
+    fn expires_at(&self) -> u64 {
+        self.fetched_unix_secs.saturating_add(PRICE_TTL_SECS)
+    }
+
     pub fn refresh_at(&self, league: &str) -> Option<u64> {
         if self.league == league {
-            return Some(
-                self.retry_unix_secs
-                    .unwrap_or_else(|| self.fetched_unix_secs.saturating_add(PRICE_TTL_SECS)),
-            );
+            return Some(self.retry_unix_secs.unwrap_or_else(|| self.expires_at()));
         }
         self.other_retries.get(league).copied()
     }
@@ -993,7 +992,7 @@ impl PriceCache {
             let expires = if group.retry_unix_secs.is_some() {
                 0
             } else {
-                group.fetched_unix_secs.saturating_add(PRICE_TTL_SECS)
+                group.expires_at()
             };
             for price in group.prices.values() {
                 if let Some(value) = price.value(Unit::Exalted)

@@ -12,6 +12,20 @@ pub fn is_poe2_augment_class(class_en: &str) -> bool {
     class_en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)
 }
 
+pub const CUT_GEM_CLASSES: [(&str, bool); 2] =
+    [("Active Skill Gem", false), ("Support Skill Gem", true)];
+pub const POE2_UNCUT_CLASSES: [(&str, GemKind); 3] = [
+    ("UncutSkillGemStackable", GemKind::Skill),
+    ("UncutSupportGemStackable", GemKind::Support),
+    ("UncutReservationGemStackable", GemKind::Spirit),
+];
+
+pub fn poe2_uncut_kind(class: &str) -> Option<GemKind> {
+    POE2_UNCUT_CLASSES
+        .into_iter()
+        .find_map(|(id, kind)| (class == id).then_some(kind))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemItem {
     Cut(Option<GemId>),
@@ -44,6 +58,16 @@ pub struct ItemText {
     pub sockets: u8,
     pub map_reward: Option<String>,
     pub unique_modifier: bool,
+}
+
+impl ItemText {
+    pub(crate) fn is_unique(&self) -> Option<bool> {
+        self.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique)
+    }
+
+    pub(crate) fn is_identified(&self) -> bool {
+        self.unidentified == Some(false)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,25 +304,21 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let unique_modifier =
         client_string("ModDescriptionLineUnique").is_some_and(|label| clip.contains(label));
     let class_id = class.as_ref().map(ItemClassId::as_str);
-    let support = match class_id {
-        Some("Active Skill Gem") => Some(false),
-        Some("Support Skill Gem") => Some(true),
-        _ => None,
-    };
+    let support = CUT_GEM_CLASSES
+        .into_iter()
+        .find_map(|(id, support)| (class_id == Some(id)).then_some(support));
     let cut = || Some(GemItem::Cut(gems::resolve_korean(name, support, pack)));
-    let uncut = |kind| {
-        Some(GemItem::Uncut {
-            kind,
-            level: uncut_rank(clip, name, pack),
-        })
-    };
-    let gem = match (pack.meta.game, class_id) {
-        (Game::Poe1, _) if support.is_some() => cut(),
-        (Game::Poe2, Some("UncutSkillGemStackable")) => uncut(GemKind::Skill),
-        (Game::Poe2, Some("UncutSupportGemStackable")) => uncut(GemKind::Support),
-        (Game::Poe2, Some("UncutReservationGemStackable")) => uncut(GemKind::Spirit),
-        (Game::Poe2, _) if rarity == Some(Rarity::Gem) => cut(),
-        _ => None,
+    let gem = match pack.meta.game {
+        Game::Poe1 if support.is_some() => cut(),
+        Game::Poe1 => None,
+        Game::Poe2 => match class_id.and_then(poe2_uncut_kind) {
+            Some(kind) => Some(GemItem::Uncut {
+                kind,
+                level: uncut_rank(clip, name, pack),
+            }),
+            None if rarity == Some(Rarity::Gem) => cut(),
+            None => None,
+        },
     };
     let class = match class {
         Some(class) => class,

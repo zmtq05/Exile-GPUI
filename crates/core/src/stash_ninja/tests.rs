@@ -670,6 +670,18 @@ fn poe1_short_names_expand_like_upstream() {
 }
 
 #[test]
+fn poe1_essence_slots_match_tooltip_tiers_and_keep_unknown_prefixes() {
+    for tier in 1..=7 {
+        let name = poe1_name(Tab::Essences, &format!("{tier} hatred"));
+        assert_eq!(name, name.to_ascii_lowercase());
+        assert_eq!(crate::essence::poe1_table_for(&name).unwrap().tier, tier);
+    }
+    for raw in ["", "0 hatred", "8 hatred", "essence of horror"] {
+        assert_eq!(poe1_name(Tab::Essences, raw), raw);
+    }
+}
+
+#[test]
 fn poe1_resonators_are_taller_and_powerful_ones_wider() {
     let layout = Layout::poe1();
     let slots = tab_slots(&layout, Tab::Delve, placement(&layout, Tab::Delve, 1440));
@@ -965,7 +977,12 @@ fn rune_prices_come_from_the_shared_cache_by_english_name() {
             .collect::<BTreeMap<_, _>>()
     };
     assert_eq!(values(&cache), expected);
+    assert_eq!(
+        cache.exalted_by_name("A")["Iron Rune"].expires,
+        200 + PRICE_TTL_SECS
+    );
     // 다시 받다 실패해도 남은 시세를 쓴다.
     cache.failed(GroupId::Runes, "A", 400);
     assert_eq!(values(&cache), expected);
+    assert_eq!(cache.exalted_by_name("A")["Iron Rune"].expires, 0);
 }
