@@ -37,7 +37,6 @@ pub(super) struct PriceState {
     pub(super) cache: PriceCache,
     pub(super) rune_expiry: Option<u64>,
     requests: Requests,
-    auto_retries: BTreeMap<(String, GroupId), u64>,
     issued_revision: u64,
     league_revision: u64,
     disk: Disk,
@@ -96,15 +95,6 @@ impl PriceState {
             }
         }
         self.requests.use_prices(group, league, &self.cache);
-        if let Some(deadline) = self.auto_retries.get_mut(&(league.into(), group))
-            && let Some(refresh) = self
-                .cache
-                .groups
-                .get(&group)
-                .and_then(|g| g.refresh_at(league))
-        {
-            *deadline = (*deadline).min(refresh);
-        }
     }
 
     /// 새 창이 열렸으면 이전 조회가 목록까지 되돌리지 못하게 한다.
@@ -134,8 +124,7 @@ impl PriceState {
                 .first()
                 .is_some_and(|league| self.requests.confirm_auto(setting, &league.name))
         } else if previous != self.display_league(setting) {
-            // 임시 리그끼리는 설정이 모두 빈 문자열이므로 이전 요청과 재시도 시각을 버린다.
-            self.requests = Requests::default();
+            self.requests.reset_fallback();
             true
         } else {
             false
@@ -165,16 +154,8 @@ impl PriceState {
             }
         }
         let confirmed = discovery.is_some_and(|(_, list)| list.confirmed);
-        let reply = self
-            .requests
-            .finish(group, request, setting, league, confirmed, now);
-        if reply.accepted() && self.requests.league(setting).is_empty() {
-            self.auto_retries.insert(
-                (league.into(), group),
-                now.saturating_add(exile_core::stash_ninja::RETRY_SECS),
-            );
-        }
-        reply
+        self.requests
+            .finish(group, request, setting, league, confirmed, now)
     }
 
     fn discovered_leagues(
@@ -213,9 +194,6 @@ impl PriceState {
 
     pub(super) fn cancel_other_leagues(&mut self, setting: &str) {
         self.requests.cancel_other_leagues(setting);
-        if !setting.trim().is_empty() {
-            self.auto_retries.clear();
-        }
     }
 
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
@@ -225,7 +203,6 @@ impl PriceState {
         }
         self.cancel_other_leagues(setting);
         let league = self.requests.league(setting);
-        self.auto_retries.retain(|_, at| *at > now);
         let fallback = if league.is_empty() {
             self.requests
                 .fallback_league(&self.cache)
@@ -237,7 +214,7 @@ impl PriceState {
         let mut pending = Vec::new();
         for &group in groups {
             let needed = if league.is_empty() {
-                !self.auto_retries.contains_key(&(fallback.clone(), group))
+                !self.requests.waiting(group, &fallback, now)
             } else {
                 self.cache.stale(group, &league, now)
             };
@@ -670,7 +647,10 @@ mod tests {
             let reply = state.finish_request(group, token, "", &batch.fallback, None, 101);
             assert_eq!(reply, expected);
             assert!(state.requests.idle());
-            assert_eq!(state.requests.waiting(group, 102), reply.accepted());
+            assert_eq!(
+                state.requests.waiting(group, &batch.fallback, 102),
+                reply.accepted()
+            );
             if !reply.accepted() {
                 assert_eq!(state.begin(&[group], "", 102).unwrap().fallback, "B");
             }
@@ -1135,7 +1115,7 @@ mod tests {
             state.finish_leagues(1, 1, "", primary(vec![league("Fate"), league("Standard")])),
             LeagueLookup::Updated { refresh: true }
         );
-        assert!(!state.requests.waiting(group, 1001));
+        assert!(!state.requests.waiting(group, "Standard", 1001));
         assert_eq!(state.display_league(""), "Fate");
         assert!(state.rune_prices("").is_empty());
         assert_eq!(state.begin(&[group], "", 1001).unwrap().league, "Fate");
