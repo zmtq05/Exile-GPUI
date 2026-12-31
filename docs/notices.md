@@ -25,6 +25,10 @@ Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [L
 - **PoE1 에센스 장비별 효과 (`crates/core/data/essences-poe1.txt`):** [RePoE](https://github.com/repoe-fork/repoe-fork.github.io) 한국어 추출본(PoE 3.30, 커밋 `d106df2`)에서 `tools/essences/poe1.py`로 만들었습니다. 문구는 **Grinding Gear Games(GGG)** 게임 자료입니다. 표 구성은 [Exile-UI](https://github.com/Lailloken/Exile-UI)의 에센스 표(MIT)를 따릅니다.
 - **화면 보정 참고 그림 (`crates/app/assets/screen-checks/`):** **Grinding Gear Games(GGG)**의 한국어 게임 화면(PoE1 「스킬」, PoE2 「룬형태 조합」)을 이미지 생성 도구로 편집해 보정할 영역에 빨간 테두리를 표시했습니다. 화면 감지에는 이 그림을 쓰지 않습니다.
 
+## README 화면 그림
+
+`docs/images/`의 그림은 앱의 UI 갤러리로 그렸습니다. `image-guide.png`는 데이터 팩에 있는 [Exile-UI](https://github.com/Lailloken/Exile-UI) 이미지 가이드(MIT)를 표시한 화면이며, 배경은 **Grinding Gear Games(GGG)** 게임 화면입니다.
+
 ## 제3자 크레이트 고지
 
 저장소의 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에는 앱 아이콘과 직접 차용한 소스 코드의 고지가 들어 있습니다.
