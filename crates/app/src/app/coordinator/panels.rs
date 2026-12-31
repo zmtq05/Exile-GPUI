@@ -38,7 +38,7 @@ use crate::{
     copy::feature,
     session::UiNotice,
     ui::{
-        acquire_popup::{AcquireWindow, PopupPosition},
+        acquire_popup::{ACQUIRE_ON_SCREEN, AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
         drag_handle::HandleEvent,
         map_info::MapInfoPlacement,
@@ -73,7 +73,70 @@ struct Placed {
     waiting: bool,
 }
 
+fn last_drag_release(
+    input: Option<(PhysicalRect, PrimaryButtons)>,
+    mut poll: impl FnMut(PhysicalRect, PrimaryButtons) -> Option<PhysicalRect>,
+) -> Option<PhysicalRect> {
+    let (client, buttons) = input?;
+    std::iter::from_fn(|| poll(client, buttons)).last()
+}
+
 impl Coordinator {
+    fn drag_snapshot(&self) -> Option<(PhysicalRect, PrimaryButtons)> {
+        let current = self.attached.as_ref()?;
+        Some((
+            current.rect,
+            current.hook.as_ref()?.shared_stats().primary_buttons(),
+        ))
+    }
+
+    pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if self.overlays.cheatsheet.is_some() {
+            self.close_cheatsheet_at(cx, self.drag_snapshot());
+        }
+    }
+
+    fn close_cheatsheet_at(
+        &mut self,
+        cx: &mut AsyncApp,
+        input: Option<(PhysicalRect, PrimaryButtons)>,
+    ) {
+        let released = last_drag_release(input, |client, buttons| {
+            self.overlays
+                .cheatsheet
+                .as_mut()?
+                .poll_drag(Some(client), None, buttons)
+        });
+        if let Some(tab) = self.overlays.close_cheatsheet(cx) {
+            self.qol.last_cheatsheet_tab = tab;
+            self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
+        }
+        if released.is_some() {
+            self.save_window_rect(cx, CHEATSHEET_IN_CLIENT, released);
+        }
+    }
+
+    pub(super) fn close_current_alarm(&mut self, cx: &mut AsyncApp) {
+        if let Some(mut alarm) = self.overlays.alarm.take() {
+            let released = last_drag_release(self.drag_snapshot(), |client, buttons| {
+                alarm.poll_drag(cx, Some(client), None, buttons)
+            });
+            if released.is_some() {
+                self.save_window_rect(cx, ALARM_IN_CLIENT, released);
+            }
+            alarm.close(cx);
+        }
+    }
+
+    pub(super) fn save_acquire_drag(&mut self, cx: &AsyncApp, popup: &mut AcquireWindow) {
+        let released = last_drag_release(self.drag_snapshot(), |client, buttons| {
+            popup.poll_release(client, buttons)
+        });
+        if released.is_some() {
+            self.save_window_rect(cx, ACQUIRE_ON_SCREEN, released);
+        }
+    }
+
     pub(super) fn sync_presets(&mut self, cx: &mut AsyncApp) {
         if let (Some((popup, _)), Some((raw, _))) =
             (&mut self.overlays.map_info, &self.overlays.last_map_info)
@@ -1275,17 +1338,61 @@ fn cheatsheet_restores_a_release_between_polls_after_reopening() {
         x: client.x + 120,
         y: client.y + 60,
     });
-    c.close_cheatsheet(&mut cx);
-    c.poll_movers_at(&mut cx, Some(client), Some(press.point), buttons);
+    c.close_cheatsheet_at(&mut cx, Some((client, buttons)));
 
     let moved = PhysicalRect {
         x: 100,
         y: 80,
         ..client
     };
-    let second = open(&mut app, &mut c, moved);
-    let restored = window::outer_rect(second.hwnd()).unwrap();
+    let mut current = open(&mut app, &mut c, moved);
+    let restored = window::outer_rect(current.hwnd()).unwrap();
     assert_eq!((restored.x, restored.y), (moved.x + 100, moved.y + 50));
+
+    let press = PrimaryPress {
+        point: restored.center(),
+        time: 2,
+    };
+    let drop = PhysicalPoint {
+        x: press.point.x + 25,
+        ..press.point
+    };
+    for cancelled in [false, true] {
+        c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+        buttons.held = Some(press);
+        c.poll_movers_at(&mut cx, Some(moved), Some(drop), buttons);
+        if cancelled {
+            buttons = PrimaryButtons::default();
+        }
+        c.close_cheatsheet_at(&mut cx, Some((moved, buttons)));
+        current = open(&mut app, &mut c, moved);
+        assert_eq!(window::outer_rect(current.hwnd()).unwrap(), restored);
+    }
+
+    for time in [3, 4] {
+        let press = PrimaryPress { time, ..press };
+        c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+        buttons.held = Some(press);
+        buttons.release(drop);
+    }
+    c.close_cheatsheet_at(&mut cx, Some((moved, buttons)));
+    current = open(&mut app, &mut c, moved);
+    assert_eq!(
+        window::outer_rect(current.hwnd()).unwrap().x,
+        restored.x + 50
+    );
+
+    let press = PrimaryPress { time: 5, ..press };
+    c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+    buttons.held = Some(press);
+    buttons.release(drop);
+    c.poll_movers_at(&mut cx, Some(moved), Some(press.point), buttons);
+    c.close_cheatsheet(&mut cx);
+    current = open(&mut app, &mut c, moved);
+    assert_eq!(
+        window::outer_rect(current.hwnd()).unwrap().x,
+        restored.x + 75
+    );
     c.close_cheatsheet(&mut cx);
 }
 

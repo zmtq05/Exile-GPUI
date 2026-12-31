@@ -546,6 +546,7 @@ impl Coordinator {
         self.rune_ninja.cancel(cx);
         self.close_stash(cx);
         self.close_cheatsheet(cx);
+        self.close_current_alarm(cx);
         self.close_anoints(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays.close_transient(cx, hook);
@@ -712,6 +713,7 @@ impl Coordinator {
         self.close_anoints(cx);
         self.windows.hide();
         self.close_acquire(cx);
+        self.close_current_alarm(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(hook) = hook {
             hook.set_scene(Default::default());

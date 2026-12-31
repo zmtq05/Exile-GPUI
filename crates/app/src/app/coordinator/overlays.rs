@@ -244,7 +244,7 @@ impl TransientOverlays {
         }
     }
 
-    fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
+    pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
         let popup = self.cheatsheet.take()?;
         let tab = popup.active_tab(cx);
         popup.close(cx);
@@ -536,13 +536,6 @@ fn opener_rows(settings: &Settings, layout: bool) -> DigitRow {
 }
 
 impl Coordinator {
-    pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
-        if let Some(tab) = self.overlays.close_cheatsheet(cx) {
-            self.qol.last_cheatsheet_tab = tab;
-            self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
-        }
-    }
-
     pub(super) async fn sync_guide_hint(
         &mut self,
         cx: &mut AsyncApp,
@@ -566,7 +559,8 @@ impl Coordinator {
     }
 
     pub(super) fn close_acquire(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.acquire.take() {
+        if let Some(mut popup) = self.overlays.acquire.take() {
+            self.save_acquire_drag(cx, &mut popup);
             self.publish_scene(cx);
             popup.close(cx);
         }
@@ -574,6 +568,7 @@ impl Coordinator {
 
     pub(super) fn hide_acquire(&mut self, cx: &AsyncApp) {
         if let Some(mut popup) = self.overlays.acquire.take_if(|p| p.visible()) {
+            self.save_acquire_drag(cx, &mut popup);
             self.publish_scene(cx);
             popup.hide();
             self.overlays.acquire = Some(popup);
