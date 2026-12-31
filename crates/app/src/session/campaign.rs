@@ -152,6 +152,7 @@ impl Session {
             self.sample_campaign_timer(now, false, input_age);
         }
         self.log_paused = !self.log_paused;
+        self.initial_area_allowed = false;
         if !self.log_paused {
             // 멈춘 동안의 접속 줄은 버려진다.
             self.reconnect();

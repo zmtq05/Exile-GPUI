@@ -245,9 +245,12 @@ impl Session {
         self.guide_area.is_none()
     }
 
-    pub(crate) fn restore_guide_area(&mut self, area: &AreaId) {
-        if self.guide_waits_for_area() {
+    pub(crate) fn restore_guide_area(&mut self, area: &AreaId) -> bool {
+        if self.guide_waits_for_area() && !self.log_paused && self.initial_area_allowed {
             self.observe_guide_area(area);
+            true
+        } else {
+            false
         }
     }
 
@@ -945,6 +948,7 @@ impl Session {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
         self.guide_area = None;
+        self.initial_area_allowed = !self.log_paused;
         self.guide_peek = false;
         self.last_observed_area_seed = None;
         self.take_slot_select_request();

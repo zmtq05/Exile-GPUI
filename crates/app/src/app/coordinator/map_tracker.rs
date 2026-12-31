@@ -256,7 +256,7 @@ impl LogCutoff {
                     attachment_id,
                     ref area,
                 } => {
-                    if departing == Some(attachment_id) && !session.log_paused() {
+                    if departing == Some(attachment_id) {
                         session.restore_guide_area(area);
                     }
                 }

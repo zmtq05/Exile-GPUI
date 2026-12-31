@@ -72,8 +72,7 @@ impl Coordinator {
             } => {
                 if current == Some(attachment_id) {
                     self.model.update(cx, |model, cx| {
-                        if !model.session.log_paused() {
-                            model.session.restore_guide_area(&area);
+                        if model.session.restore_guide_area(&area) {
                             cx.notify();
                         }
                     });
@@ -242,6 +241,36 @@ fn initial_area_waits_for_earlier_log_status_recovery() {
         futures::executor::block_on(c.handle_tracking_input(&mut cx, input));
     }
     assert!(c.model.read_with(&cx, |m, _| m.session.town_confirmed()));
+}
+
+#[test]
+fn delayed_initial_area_after_log_pause_resume_is_ignored() {
+    use super::super::user_window_tests::{attached, coordinator};
+    use crate::app::{MenuInput, pumps::log_pump};
+    use exile_platform::log_reader::LogMessage;
+
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let mut cx = app.to_async();
+    c.model.update(&mut cx, |m, _| m.session.attach_log());
+    c.attached = Some(attached());
+    let (logs, rx) = async_channel::unbounded();
+    let (notices, _rx) = async_channel::unbounded();
+    let _pump =
+        app.update(|cx| log_pump(cx, c.model.clone(), 1, 0, rx, notices, c.menu_tx.clone()));
+    for _ in 0..2 {
+        c.model.update(&mut cx, |m, _| {
+            m.session.toggle_log_pause(Instant::now(), None)
+        });
+    }
+    logs.try_send(LogMessage::InitialArea("1_1_town".into()))
+        .unwrap();
+    app.run_until_parked();
+
+    while let Some(MenuInput::Tracking(input)) = c.inbox.next(None, || false) {
+        futures::executor::block_on(c.handle_tracking_input(&mut cx, input));
+    }
+    assert!(!c.model.read_with(&cx, |m, _| m.session.town_confirmed()));
 }
 
 #[test]
