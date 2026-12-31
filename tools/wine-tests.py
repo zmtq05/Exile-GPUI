@@ -329,6 +329,7 @@ def main():
     parser.add_argument("command", choices=["setup", "rust", "manual", "scripts", "all", "prepare"])
     parser.add_argument("names", nargs="*")
     options = parser.parse_args()
+    os.umask(0o022)  # 빌드 결과를 chroot의 tester도 읽어야 한다
     if os.geteuid() != 0:
         sys.exit("chroot와 마운트를 쓰므로 루트로 실행하세요")
     if not options.inside:

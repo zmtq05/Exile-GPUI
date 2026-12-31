@@ -49,9 +49,14 @@ cargo test -p exile-platform --test clipboard -- --include-ignored
 # 대화형 Windows 데스크톱의 저수준 훅 시작·종료
 cargo test -p exile-platform --test hook_thread -- --ignored
 
+# 가짜 게임 창에 키와 클릭 보내기 (기존 클립보드 내용을 덮어씁니다)
+cargo test -p exile-platform --test game_input -- --ignored
+
 # 네이티브 데스크톱과 저수준 훅으로 연결 해제·재연결 확인
 cargo test -p exile-app --lib attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect -- --ignored
 ```
+
+`game_input`은 받은 키와 클릭을 기록하는 창을 게임 대신 띄우고 실제 훅과 오버레이 창 설정으로 [실게임 점검표](owner-checks-todo.md)의 입력 조건을 재현합니다. 게임이 받은 키로 무엇을 하는지, 화면 위 아이템을 어떤 글로 복사하는지는 여전히 게임에서 확인해야 합니다.
 
 앱의 수동 시험은 열린 맵 정보 창을 훅 스레드 종료 전에 닫고 다시 연결할 수 있는지 확인합니다. [시험 코드](../../crates/app/src/app/tests/settings_and_hooks.rs)
 
