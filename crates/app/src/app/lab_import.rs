@@ -15,12 +15,10 @@ use exile_core::lab::{Compass, is_compass_url, layout_crop, looks_like_compass_j
 use exile_platform::{clipboard, game};
 use futures::future::{Either, select};
 use gpui::{BackgroundExecutor, RenderImage};
-use http_client::HttpClient;
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder, imageops};
 use tempfile::NamedTempFile;
 
 use super::MenuInput;
-use crate::pobbin::fetch_raw_url;
 
 pub(super) const POELAB: &str = "https://www.poelab.com/";
 const WATCH_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -216,11 +214,12 @@ fn persist(staged: NamedTempFile, path: &Path) -> io::Result<()> {
 
 #[derive(Clone)]
 pub(super) enum CompassFailure {
-    Download(String),
+    LinkOnly(String),
     Invalid,
 }
 
 pub(super) enum ImportUpdate {
+    ImageCopied,
     Pending(
         Arc<RenderImage>,
         futures::channel::oneshot::Sender<()>,
@@ -238,7 +237,6 @@ pub(super) struct ImportJob {
     pub(super) pid: u32,
     pub(super) launch_sequence: u32,
     pub(super) files: Arc<LabFiles>,
-    pub(super) client: Arc<dyn HttpClient>,
     pub(super) tx: async_channel::Sender<MenuInput>,
 }
 
@@ -302,14 +300,19 @@ impl ImportJob {
                     inspect_clipboard(&mut last_sequence, current, &mut read_image)
                 {
                     match prepare_image(picture) {
-                        Ok(prepared) => image = Some(prepared),
+                        Ok(prepared) => {
+                            image = Some(prepared);
+                            if !in_game {
+                                self.send(ImportUpdate::ImageCopied);
+                            }
+                        }
                         Err(error) => log::warn!("복사한 그림을 처리하지 못했습니다: {error:#}"),
                     }
                 }
             } else if let Some(text) =
                 inspect_clipboard(&mut last_sequence, current, &mut read_text)
             {
-                match self.read_compass(text, executor).await {
+                match read_compass(text) {
                     Ok(result) => pair = result,
                     Err(reason) => {
                         if !in_game {
@@ -365,26 +368,18 @@ impl ImportJob {
         }));
         Ok(())
     }
+}
 
-    async fn read_compass(
-        &self,
-        text: String,
-        executor: &BackgroundExecutor,
-    ) -> Result<Option<(String, Compass)>, CompassFailure> {
-        if is_compass_url(&text) {
-            let url = text.trim().to_owned();
-            let raw = fetch_raw_url(Arc::clone(&self.client), &url, executor).await;
-            let pair = raw
-                .ok()
-                .and_then(|raw| Compass::parse(&raw).ok().map(|compass| (raw, compass)));
-            pair.map(Some).ok_or(CompassFailure::Download(url))
-        } else if looks_like_compass_json(&text) {
-            Compass::parse(&text)
-                .map(|compass| Some((text, compass)))
-                .map_err(|_| CompassFailure::Invalid)
-        } else {
-            Ok(None)
-        }
+/// Poelab은 봇 확인으로 앱의 요청을 막는다. 링크는 받지 않고 브라우저로 열게 넘긴다.
+fn read_compass(text: String) -> Result<Option<(String, Compass)>, CompassFailure> {
+    if is_compass_url(&text) {
+        Err(CompassFailure::LinkOnly(text.trim().to_owned()))
+    } else if looks_like_compass_json(&text) {
+        Compass::parse(&text)
+            .map(|compass| Some((text, compass)))
+            .map_err(|_| CompassFailure::Invalid)
+    } else {
+        Ok(None)
     }
 }
 
@@ -530,7 +525,6 @@ pub(super) mod tests {
                 pid: 1,
                 launch_sequence: 10,
                 files,
-                client: http_client::FakeHttpClient::with_404_response(),
                 tx,
             },
             rx,
@@ -559,6 +553,16 @@ pub(super) mod tests {
         confirm_after_limit(true);
     }
 
+    fn assert_image_copied(rx: &async_channel::Receiver<MenuInput>) {
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(MenuInput::LabImport {
+                token: 1,
+                update: ImportUpdate::ImageCopied
+            })
+        ));
+    }
+
     fn confirm_after_limit(return_to_game: bool) {
         use futures::FutureExt as _;
         let dir = tempfile::tempdir().unwrap();
@@ -578,6 +582,7 @@ pub(super) mod tests {
             app.advance_clock(WATCH_INTERVAL);
             assert!(watch.as_mut().now_or_never().is_none());
         }
+        assert_image_copied(&rx);
         assert_eq!(rx.len(), usize::from(return_to_game));
         app.advance_clock(WATCH_LIMIT);
         assert!(
@@ -713,6 +718,7 @@ pub(super) mod tests {
             compass_json("Normal")
         );
         assert!(result.is_none());
+        assert_image_copied(&rx);
         let MenuInput::LabImport {
             update: ImportUpdate::Pending(_, confirm, None),
             ..
@@ -735,6 +741,7 @@ pub(super) mod tests {
         let app = gpui::TestAppContext::single();
         let mut watch = pin!(watch_copied_image(&job, app.background_executor()));
         assert!(watch.as_mut().now_or_never().is_none());
+        assert_image_copied(&rx);
         let MenuInput::LabImport {
             update: ImportUpdate::Pending(_, confirm, None),
             ..
@@ -750,23 +757,31 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn compass_url_before_return_commits_the_downloaded_pair() {
+    fn a_copied_link_is_handed_over_and_the_opened_json_completes_the_import() {
         let dir = tempfile::tempdir().unwrap();
         let files = Arc::new(LabFiles::new(dir.path()));
-        let (mut job, rx) = test_job(files.clone());
+        let (job, rx) = test_job(files.clone());
         let app = gpui::TestAppContext::single();
         const URL: &str = "https://www.poelab.com/layout.json";
-        job.client = http_client::FakeHttpClient::create(|request| async move {
-            assert_eq!(request.uri().to_string(), URL);
-            Ok(http_client::Response::new(compass_json("Cruel").into()))
-        });
-        let mut observations = [(false, 11), (false, 12)].into_iter();
+        let mut observations = [(false, 11), (false, 12), (false, 13)].into_iter();
+        let mut copies = [(12, format!(" {URL}\n")), (13, compass_json("Cruel"))].into_iter();
         futures::executor::block_on(job.watch(
             app.background_executor(),
             None,
             || observations.next().unwrap(),
             copied_image,
-            || Ok((12, Some(URL.into()))),
+            || {
+                let (sequence, text) = copies.next().unwrap();
+                Ok((sequence, Some(text)))
+            },
+        ));
+        assert_image_copied(&rx);
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            MenuInput::LabImport {
+                update: ImportUpdate::CompassFailed(CompassFailure::LinkOnly(url)),
+                ..
+            } if url == URL
         ));
         assert!(matches!(
             rx.try_recv().unwrap(),
@@ -798,6 +813,7 @@ pub(super) mod tests {
                 Ok((12, Some(compass_json("Cruel"))))
             },
         ));
+        assert_image_copied(&rx);
         assert!(matches!(
             rx.try_recv().unwrap(),
             MenuInput::LabImport {
@@ -850,10 +866,16 @@ pub(super) mod tests {
         });
         assert!(matches!(
             updates.as_slice(),
-            [MenuInput::LabImport {
-                token: 1,
-                update: ImportUpdate::Pending(..),
-            }]
+            [
+                MenuInput::LabImport {
+                    token: 1,
+                    update: ImportUpdate::ImageCopied
+                },
+                MenuInput::LabImport {
+                    token: 1,
+                    update: ImportUpdate::Pending(..),
+                }
+            ]
         ));
     }
 
