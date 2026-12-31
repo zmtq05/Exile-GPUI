@@ -117,6 +117,52 @@ pub(super) fn sync_item_menu_placement(
     }
 }
 
+pub(super) fn place_menu_window<V: gpui::Render + 'static>(
+    window: &OverlayWindow<V>,
+    current: &Attached,
+    placed: &mut Option<PhysicalRect>,
+    rect: PhysicalRect,
+    prepared: impl FnOnce(u64) -> Option<bool>,
+    activate: impl FnOnce(u64, PhysicalRect),
+) -> ItemMenuPlacement {
+    let id = window.handle().window_id().as_u64();
+    let hwnd = window.hwnd();
+    sync_item_menu_placement(
+        placed,
+        rect,
+        || window::outer_rect(hwnd),
+        || prepared(id),
+        || {
+            (place_overlay_and_measure(hwnd, rect) == Some(rect) && current.in_foreground())
+                .then_some(rect)
+        },
+        || activate(id, rect),
+        || match window::try_show(hwnd) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                false
+            }
+        },
+    )
+}
+
+pub(super) fn close_menu_window<V: gpui::Render + 'static>(
+    cx: &mut AsyncApp,
+    window: OverlayWindow<V>,
+    placed: Option<PhysicalRect>,
+    hook: Option<&HookHandle>,
+    clear: impl FnOnce(&HookHandle, u64),
+) {
+    if placed.is_some() {
+        window::hide(window.hwnd());
+    }
+    if let Some(hook) = hook {
+        clear(hook, window.handle().window_id().as_u64());
+    }
+    window.close(cx);
+}
+
 pub(super) enum ItemMenuChoice {
     Link(ItemLinks),
     Chat(String),
@@ -257,25 +303,13 @@ impl OpenItemMenu {
             let (width, height) = self.layout.physical_size(font_size, current.rect.width);
             cursor_menu_rect(current.rect, self.cursor, width, height)
         });
-        let id = self.window.handle().window_id().as_u64();
-        let hwnd = self.window.hwnd();
-        sync_item_menu_placement(
+        place_menu_window(
+            &self.window,
+            current,
             &mut self.placed,
             rect,
-            || window::outer_rect(hwnd),
-            || hook.item_menu_mouse_prepared(id),
-            || {
-                (place_overlay_and_measure(hwnd, rect) == Some(rect) && current.in_foreground())
-                    .then_some(rect)
-            },
-            || hook.activate_item_menu(id, rect),
-            || match window::try_show(hwnd) {
-                Ok(()) => true,
-                Err(error) => {
-                    log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-                    false
-                }
-            },
+            |id| hook.item_menu_mouse_prepared(id),
+            |id, rect| hook.activate_item_menu(id, rect),
         )
     }
 
@@ -285,12 +319,12 @@ impl OpenItemMenu {
     }
 
     pub(super) fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
-        if self.placed.is_some() {
-            window::hide(self.window.hwnd());
-        }
-        if let Some(hook) = hook {
-            hook.clear_item_menu(self.window.handle().window_id().as_u64());
-        }
-        self.window.close(cx);
+        close_menu_window(
+            cx,
+            self.window,
+            self.placed,
+            hook,
+            HookHandle::clear_item_menu,
+        );
     }
 }

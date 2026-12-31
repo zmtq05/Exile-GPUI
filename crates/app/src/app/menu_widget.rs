@@ -14,11 +14,11 @@ use gpui::{AsyncApp, Subscription, WindowId};
 
 use super::{
     MenuInput, OverlayInput,
-    item_menu::{ItemMenuPlacement, sync_item_menu_placement},
+    item_menu::{ItemMenuPlacement, close_menu_window, place_menu_window},
     windows::Attached,
 };
 use crate::{
-    overlay::{OverlayWindow, WindowTheme, open_hidden_overlay_with, place_overlay_and_measure},
+    overlay::{OverlayWindow, WindowTheme, open_hidden_overlay_with},
     ui::{
         menu_widget::{MenuWidget, WidgetActive, WidgetEvent, WidgetModules},
         theme::Theme,
@@ -106,7 +106,6 @@ impl OpenMenuWidget {
         else {
             return ItemMenuPlacement::Close;
         };
-        let hwnd = self.window.hwnd();
         let rect = self.rect;
         if self.placed.is_some() {
             let left = cursor_physical().is_some_and(|cursor| !rect.contains(cursor));
@@ -121,24 +120,13 @@ impl OpenMenuWidget {
                 return ItemMenuPlacement::Close;
             }
         }
-        let id = self.window.handle().window_id().as_u64();
-        sync_item_menu_placement(
+        place_menu_window(
+            &self.window,
+            current,
             &mut self.placed,
             rect,
-            || window::outer_rect(hwnd),
-            || hook.escape_menu_mouse_prepared(id),
-            || {
-                (place_overlay_and_measure(hwnd, rect) == Some(rect) && current.in_foreground())
-                    .then_some(rect)
-            },
-            || hook.activate_escape_menu(id, rect),
-            || match window::try_show(hwnd) {
-                Ok(()) => true,
-                Err(error) => {
-                    log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-                    false
-                }
-            },
+            |id| hook.escape_menu_mouse_prepared(id),
+            |id, rect| hook.activate_escape_menu(id, rect),
         )
     }
 
@@ -147,12 +135,12 @@ impl OpenMenuWidget {
     }
 
     pub(super) fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
-        if self.placed.is_some() {
-            window::hide(self.window.hwnd());
-        }
-        if let Some(hook) = hook {
-            hook.clear_escape_menu(self.window.handle().window_id().as_u64());
-        }
-        self.window.close(cx);
+        close_menu_window(
+            cx,
+            self.window,
+            self.placed,
+            hook,
+            HookHandle::clear_escape_menu,
+        );
     }
 }
