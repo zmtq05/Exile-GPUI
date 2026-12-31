@@ -19,7 +19,10 @@ use super::{
     MAP_EVENT_NOTICE_SECS_RANGE, OVERLAY_OPACITY_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings,
     SettingsSaveError, TOLERANCE_RANGE, VENDOR_ALERT_MAX_LEVEL_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
-use super::{MAP_ROLL_THRESHOLD_RANGE, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP};
+use super::{
+    MAP_ROLL_THRESHOLD_RANGE, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, RUNE_NINJA_FONT_SIZE_RANGE,
+    STASH_NINJA_FONT_SIZE_RANGE,
+};
 
 pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let ms = u32::deserialize(d)?;
@@ -41,16 +44,38 @@ pub(super) fn ocr_language<'de, D: Deserializer<'de>>(d: D) -> Result<String, D:
         .map(|_| s)
         .ok_or_else(|| de::Error::custom("OCR 언어는 auto, ko, en 중 하나여야 합니다"))
 }
+
+impl SettingKey {
+    pub fn price_font_size_error(self, value: u32) -> Option<String> {
+        if self == Self::RuneNinjaFontSize && !RUNE_NINJA_FONT_SIZE_RANGE.contains(&value) {
+            Some(range_message(&RUNE_NINJA_FONT_SIZE_RANGE))
+        } else if self == Self::StashNinjaFontSize
+            && value != 0
+            && !STASH_NINJA_FONT_SIZE_RANGE.contains(&value)
+        {
+            Some(format!(
+                "0 또는 {}",
+                range_message(&STASH_NINJA_FONT_SIZE_RANGE)
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+fn price_font_size<'de, D: Deserializer<'de>>(d: D, key: SettingKey) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if let Some(message) = key.price_font_size_error(value) {
+        return Err(de::Error::custom(message));
+    }
+    Ok(value)
+}
+
 pub(super) fn rune_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    in_range(d, 10..=48)
+    price_font_size(d, SettingKey::RuneNinjaFontSize)
 }
 pub(super) fn stash_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    let value = u32::deserialize(d)?;
-    if value == 0 || (8..=48).contains(&value) {
-        Ok(value)
-    } else {
-        Err(de::Error::custom("0 또는 8~48 사이여야 합니다"))
-    }
+    price_font_size(d, SettingKey::StashNinjaFontSize)
 }
 pub(super) fn theme_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
@@ -409,6 +434,15 @@ fn validate_for_game(
     use SettingKey::*;
 
     let mut errors = Vec::new();
+    for key in [RuneNinjaFontSize, StashNinjaFontSize] {
+        if let Some(message) = key.price_font_size_error(key.number(pending)) {
+            errors.push(FieldError {
+                key: Some(key),
+                message,
+                warning: false,
+            });
+        }
+    }
     for key in [LayoutScale, HintScale] {
         if !valid_picture_scale(key.number(pending)) {
             errors.push(FieldError {

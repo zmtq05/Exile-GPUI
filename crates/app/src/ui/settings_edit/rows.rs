@@ -776,7 +776,7 @@ impl SettingsWindow {
             .recording
             .as_ref()
             .filter(|recording| recording.target == target);
-        let clear = value.is_some() && recording.is_none() && may_be_empty(target);
+        let clear = value.is_some() && recording.is_none() && target.can_clear(settings);
         let face = match recording {
             Some(Recording {
                 refused: Some(RefusedKey::Conflict { pressed, .. }),
@@ -1276,32 +1276,6 @@ pub(super) fn edit_button(
         cx,
         click,
     )
-}
-
-/// 비워 둘 수 있는 단축키.
-fn may_be_empty(target: HotkeyTarget) -> bool {
-    match target {
-        HotkeyTarget::ChatGroup(_) => true,
-        HotkeyTarget::Setting(key) => matches!(
-            key,
-            GuideHint
-                | ZoneLayout
-                | Universal
-                | ToggleGuide
-                | ToggleGuideSelect
-                | ToggleSettings
-                | MenuWidget
-                | ToggleDebug
-                | ToggleCheatSheet
-                | ToggleNotepad
-                | QuickNote
-                | ToggleAlarm
-                | ToggleAnoints
-                | ToggleMapTracker
-                | MapInfoRecall
-                | PortalReminder
-        ),
-    }
 }
 
 pub(super) fn bind_edit_button(

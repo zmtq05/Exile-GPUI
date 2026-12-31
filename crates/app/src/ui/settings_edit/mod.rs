@@ -142,14 +142,14 @@ const MAP_THRESHOLDS: [NumberField; 3] = [
 const RUNE_FONT: NumberField = NumberField {
     key: RuneNinjaFontSize,
     label: "가격 글자 크기 (px)",
-    range: 10..=48,
+    range: exile_core::settings::RUNE_NINJA_FONT_SIZE_RANGE,
     step: 1,
 };
 /// 0이면 앱 글자 크기를 따른다. 단추로 0에서 올리면 8이 된다.
 const STASH_FONT: NumberField = NumberField {
     key: StashNinjaFontSize,
     label: "글자 크기 (px, 0이면 앱 글자 크기)",
-    range: 8..=48,
+    range: exile_core::settings::STASH_NINJA_FONT_SIZE_RANGE,
     step: 1,
 };
 const MAP_EVENT_SECS: NumberField = NumberField {

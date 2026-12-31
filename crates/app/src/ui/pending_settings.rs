@@ -140,6 +140,10 @@ impl PendingSettings {
             self.set_invalid_text(key, "숫자를 입력하세요".into());
             return;
         };
+        if let Some(message) = key.price_font_size_error(value) {
+            self.set_invalid_text(key, message);
+            return;
+        }
         let range = if key == LookaheadSteps {
             Some(LOOKAHEAD_STEPS_RANGE)
         } else if key == MapEventNoticeSecs {
@@ -149,24 +153,15 @@ impl PendingSettings {
             MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
         ) {
             Some(MAP_ROLL_THRESHOLD_RANGE)
-        } else if key == RuneNinjaFontSize {
-            Some(10..=48)
-        } else if key == StashNinjaFontSize && value != 0 {
-            Some(8..=48)
         } else {
             None
         };
         if let Some(range) = range
             && !range.contains(&value)
         {
-            let prefix = if key == StashNinjaFontSize {
-                "0 또는 "
-            } else {
-                ""
-            };
             self.set_invalid_text(
                 key,
-                format!("{prefix}{}~{} 사이여야 합니다", range.start(), range.end()),
+                format!("{}~{} 사이여야 합니다", range.start(), range.end()),
             );
             return;
         }
