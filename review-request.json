@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "c1c70744626beeda958f2059eca6c247",
-  "pr_number": 469,
-  "head_sha": "b3cedc26857b056c519f61eb372876878b642037",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b3cedc2`\n\n새 지적은 없습니다.",
-  "comments": []
+  "request_id": "e0dd5146d1d242c99c7fbd3f5b1692cc",
+  "pr_number": 464,
+  "head_sha": "ffb3a6d8d381a123a1f33bdd3a6ced3d44b86286",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ffb3a6d`\n\n테스트 분할에서 기능상 결함은 발견되지 않았습니다. P3 유지보수 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "line": 134,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> Release의 캐시 공유 설명이 실제 구성과 다릅니다**\n\n세 Windows 매트릭스 작업은 같은 캐시 키를 사용하지만 Release는 별도 `v0-rust-windows-release-...` 키를 사용합니다. Release까지 같은 캐시를 읽는다는 주석은 실제 동작과 다르므로 캐시 적중 여부나 빌드 시간 차이를 분석할 때 잘못된 전제가 됩니다."
+    }
+  ]
 }
