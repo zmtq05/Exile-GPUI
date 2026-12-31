@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "6b0a2bb7df184d7588650fbd44c20f88",
+  "request_id": "df1b20fce7abe35c92b6ee40c18c0350",
   "pr_number": 454,
-  "head_sha": "a60d21b64dea55b2076f9c7514df32bfb0864fca",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a60d21b`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/window_mover.rs",
-      "line": 140,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 드래그 직후 다시 클릭하면 마지막 이동 위치가 사라집니다**\n\n버튼을 놓고 다음 창 위치 갱신 전에 같은 드래그 손잡이를 다시 누르면, 두 번째 드래그 시작이 첫 번째 드래그 상태를 덮어씁니다. 이미 기록된 첫 번째 버튼 해제 좌표를 적용하지 못하므로 두 번째 클릭에서 마우스를 움직이지 않아도 창이 첫 번째 드래그의 실제 종료 위치에 정착하지 않습니다."
-    }
-  ]
+  "head_sha": "b67f2030492e14042d99c9d51d4b7059d0b93b95",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b67f203`\n\n이전 지적은 해결됐습니다. 새 지적은 없습니다.",
+  "comments": []
 }
