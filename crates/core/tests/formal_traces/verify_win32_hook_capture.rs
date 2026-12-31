@@ -342,6 +342,8 @@ fn verify_win32_hook_capture() {
             wheel("border", "scroll", "none", "bare"),
             wheel("note", "off", "note", "front"),
             wheel("search", "fixed", "takes", "front"),
+            wheel("popup_only", "off", "popup", "front"),
+            wheel("cover_only", "off", "cover", "front"),
             wheel("popup", "fixed", "popup", "front"),
             wheel("cover", "fixed", "cover", "front"),
             wheel("anoints", "fixed", "anoints", "front"),

@@ -1,15 +1,61 @@
 use std::rc::Rc;
 
 use exile_core::geometry::{PhysicalPoint, PhysicalRect, drag_into};
+use exile_platform::{
+    hook::{HookHandle, PrimaryButtons, PrimaryPress},
+    mouse_pos::{cursor_physical, primary_button_down},
+};
 
 use crate::ui::drag_handle::{HandleState, HitAreas};
 
 const NEAR_MARGIN: i64 = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Drag {
-    start: PhysicalPoint,
+pub(crate) struct Drag {
+    press: PrimaryPress,
     rect: PhysicalRect,
+}
+
+impl Drag {
+    pub(crate) fn new(press: PrimaryPress, rect: PhysicalRect) -> Self {
+        Self { press, rect }
+    }
+
+    pub(crate) fn input(hook: Option<&HookHandle>) -> (Option<PhysicalPoint>, PrimaryButtons) {
+        let cursor = cursor_physical();
+        let Some(hook) = hook else {
+            return (cursor, PrimaryButtons::default());
+        };
+        let down = primary_button_down();
+        let mut buttons = hook.shared_stats().primary_buttons();
+        if !down {
+            buttons.held = None;
+        }
+        (cursor, buttons)
+    }
+
+    pub(crate) fn sample(
+        drag: &mut Option<Self>,
+        client: PhysicalRect,
+        cursor: Option<PhysicalPoint>,
+        buttons: PrimaryButtons,
+    ) -> Option<(PhysicalRect, bool)> {
+        let initial = (*drag)?;
+        let place = |point| drag_into(initial.rect, initial.press.point, point, client);
+        if let Some((_, up)) = buttons
+            .released
+            .filter(|(press, _)| *press == initial.press)
+        {
+            *drag = None;
+            let rect = place(up);
+            return (rect != initial.rect).then_some((rect, true));
+        }
+        if buttons.held != Some(initial.press) {
+            *drag = None;
+            return None;
+        }
+        Some((place(cursor?), false))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,12 +135,9 @@ impl WindowMover {
         self.near || self.drag.is_some()
     }
 
-    pub(crate) fn start(&mut self, cursor: PhysicalPoint, placed: Option<PhysicalRect>) {
+    pub(crate) fn start(&mut self, press: PrimaryPress, placed: Option<PhysicalRect>) {
         if let Some(rect) = placed.filter(|_| self.interactive) {
-            self.drag = Some(Drag {
-                start: cursor,
-                rect,
-            });
+            self.drag = Some(Drag::new(press, rect));
         }
     }
 
@@ -106,10 +149,9 @@ impl WindowMover {
         &mut self,
         bounds: Option<(PhysicalRect, PhysicalRect)>,
         cursor: Option<PhysicalPoint>,
-        down: bool,
+        buttons: PrimaryButtons,
         set_mode: impl FnOnce(bool) -> bool,
     ) -> MoveStep {
-        let mut step = MoveStep::Idle;
         self.areas.pointer_over.set(
             bounds
                 .zip(cursor)
@@ -121,31 +163,17 @@ impl WindowMover {
             self.set_over_timer(false);
             self.set_interactive(false, set_mode);
             self.update_handle(false);
-            return step;
+            return MoveStep::Idle;
         };
-        if let Some(drag) = self.drag {
-            match cursor {
-                Some(cursor) => {
-                    let rect = drag_into(drag.rect, drag.start, cursor, client);
-                    if down {
-                        step = MoveStep::Moved(rect);
-                    } else {
-                        self.drag = None;
-                        step = if rect == drag.rect {
-                            MoveStep::Idle
-                        } else {
-                            MoveStep::Released(PhysicalRect {
-                                x: rect.x.saturating_sub(client.x),
-                                y: rect.y.saturating_sub(client.y),
-                                ..rect
-                            })
-                        };
-                    }
-                }
-                None if !down => self.drag = None,
-                None => {}
-            }
-        }
+        let step = match Drag::sample(&mut self.drag, client, cursor, buttons) {
+            Some((rect, false)) => MoveStep::Moved(rect),
+            Some((rect, true)) => MoveStep::Released(PhysicalRect {
+                x: rect.x.saturating_sub(client.x),
+                y: rect.y.saturating_sub(client.y),
+                ..rect
+            }),
+            None => MoveStep::Idle,
+        };
         self.near = cursor.is_some_and(|cursor| contains(guide, NEAR_MARGIN, cursor));
         let over = |area: PhysicalRect| {
             cursor.is_some_and(|cursor| {
@@ -258,6 +286,10 @@ mod tests {
         Some(PhysicalPoint { x, y })
     }
 
+    fn press(point: PhysicalPoint) -> PrimaryPress {
+        PrimaryPress { time: 17, point }
+    }
+
     fn observe(
         mover: &mut WindowMover,
         guide: Option<PhysicalRect>,
@@ -265,7 +297,12 @@ mod tests {
         down: bool,
     ) -> (MoveStep, Option<bool>) {
         let mut mode = None;
-        let step = mover.poll(guide.map(|g| (g, CLIENT)), cursor, down, |wanted| {
+        let press = mover.drag.map(|d| d.press);
+        let buttons = PrimaryButtons {
+            held: press.filter(|_| down),
+            released: press.filter(|_| !down).zip(cursor),
+        };
+        let step = mover.poll(guide.map(|g| (g, CLIENT)), cursor, buttons, |wanted| {
             mode = Some(wanted);
             true
         });
@@ -276,14 +313,19 @@ mod tests {
     fn failed_mode_changes_retry_without_accepting_a_drag() {
         let mut mover = mover();
         let cursor = at(1145, 1045);
-        mover.poll(Some((GUIDE, CLIENT)), cursor, false, |_| false);
-        mover.start(cursor.unwrap(), Some(GUIDE));
+        mover.poll(
+            Some((GUIDE, CLIENT)),
+            cursor,
+            PrimaryButtons::default(),
+            |_| false,
+        );
+        mover.start(press(cursor.unwrap()), Some(GUIDE));
         assert!(!mover.dragging());
         assert_eq!(
             observe(&mut mover, Some(GUIDE), cursor, false).1,
             Some(true)
         );
-        mover.poll(None, None, false, |_| false);
+        mover.poll(None, None, PrimaryButtons::default(), |_| false);
         assert_eq!(observe(&mut mover, None, None, false).1, Some(false));
         assert_eq!(observe(&mut mover, None, None, false).1, None);
     }
@@ -348,15 +390,87 @@ mod tests {
     #[test]
     fn a_press_outside_interactive_mode_does_not_start_a_drag() {
         let mut mover = mover();
-        mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
+        mover.start(press(PhysicalPoint { x: 1145, y: 1045 }), Some(GUIDE));
         assert!(!mover.dragging());
+    }
+
+    #[test]
+    fn drag_release_ignores_later_motion_even_after_a_click() {
+        for always in [false, true] {
+            for held in [0, 20] {
+                let mut m = if always {
+                    WindowMover::always_clickable(mover().areas)
+                } else {
+                    mover()
+                };
+                let start = at(1145, 1045).unwrap();
+                observe(&mut m, Some(GUIDE), Some(start), false);
+                m.start(press(start), Some(GUIDE));
+                if held != 0 {
+                    observe(&mut m, Some(GUIDE), at(start.x + held, start.y), true);
+                }
+                let up = PhysicalPoint {
+                    x: start.x + held,
+                    ..start
+                };
+                let later = PhysicalPoint {
+                    x: up.x + 60,
+                    ..start
+                };
+                let buttons = PrimaryButtons {
+                    held: None,
+                    released: Some((press(start), up)),
+                };
+                let step = m.poll(Some((GUIDE, CLIENT)), Some(later), buttons, |_| true);
+                let saved = step.settle(m.dragging(), &mut None).1;
+                assert_eq!(saved.map(|r| r.x - GUIDE.x), (held != 0).then_some(held));
+                assert!(!m.dragging());
+            }
+        }
+    }
+
+    #[test]
+    fn drag_ends_at_the_first_release_even_if_another_press_is_held() {
+        let first = press(PhysicalPoint { x: 1145, y: 1045 });
+        let next = PrimaryPress {
+            time: first.time + 1,
+            ..first
+        };
+        let up = PhysicalPoint {
+            x: 1165,
+            ..first.point
+        };
+        let later = at(1400, 1000);
+        let mut drag = Some(Drag::new(first, GUIDE));
+        let buttons = PrimaryButtons {
+            held: Some(next),
+            released: Some((first, up)),
+        };
+        assert_eq!(
+            Drag::sample(&mut drag, CLIENT, later, buttons),
+            Some((
+                PhysicalRect {
+                    x: GUIDE.x + 20,
+                    ..GUIDE
+                },
+                true
+            ))
+        );
+        assert!(drag.is_none());
+        let mut drag = Some(Drag::new(next, GUIDE));
+        assert_eq!(
+            Drag::sample(&mut drag, CLIENT, Some(next.point), buttons),
+            Some((GUIDE, false))
+        );
+        assert!(Drag::sample(&mut drag, CLIENT, later, PrimaryButtons::default()).is_none());
+        assert!(drag.is_none());
     }
 
     #[test]
     fn dragging_follows_the_cursor_and_saves_on_release() {
         let mut mover = mover();
         observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
-        mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
+        mover.start(press(PhysicalPoint { x: 1145, y: 1045 }), Some(GUIDE));
         assert!(mover.dragging());
         let poll = observe(&mut mover, Some(GUIDE), at(645, 545), true);
         let moved = PhysicalRect {
@@ -384,8 +498,8 @@ mod tests {
         };
         let start = PhysicalPoint { x: 1145, y: 1045 };
         let bounds = Some((GUIDE, client));
-        mover.poll(bounds, Some(start), false, |_| true);
-        mover.start(start, Some(GUIDE));
+        mover.poll(bounds, Some(start), PrimaryButtons::default(), |_| true);
+        mover.start(press(start), Some(GUIDE));
         let cursor = at(1405, 785);
         let moved = PhysicalRect {
             x: 1000,
@@ -393,11 +507,27 @@ mod tests {
             ..GUIDE
         };
         assert_eq!(
-            mover.poll(bounds, cursor, true, |_| true),
+            mover.poll(
+                bounds,
+                cursor,
+                PrimaryButtons {
+                    held: Some(press(start)),
+                    released: None
+                },
+                |_| true
+            ),
             MoveStep::Moved(moved)
         );
         assert_eq!(
-            mover.poll(Some((moved, client)), cursor, false, |_| true),
+            mover.poll(
+                Some((moved, client)),
+                cursor,
+                PrimaryButtons {
+                    held: None,
+                    released: Some((press(start), cursor.unwrap()))
+                },
+                |_| true
+            ),
             MoveStep::Released(PhysicalRect {
                 x: 1400,
                 y: 500,
@@ -410,7 +540,7 @@ mod tests {
     fn a_drag_stays_inside_the_game_window() {
         let mut mover = mover();
         observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
-        mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
+        mover.start(press(PhysicalPoint { x: 1145, y: 1045 }), Some(GUIDE));
         let poll = observe(&mut mover, Some(GUIDE), at(5000, -5000), true);
         assert_eq!(
             poll.0,
@@ -426,7 +556,7 @@ mod tests {
     fn a_click_without_moving_saves_nothing() {
         let mut mover = mover();
         observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
-        mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
+        mover.start(press(PhysicalPoint { x: 1145, y: 1045 }), Some(GUIDE));
         let poll = observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
         assert_eq!(poll.0, MoveStep::Idle);
     }
@@ -435,7 +565,7 @@ mod tests {
     fn a_window_that_always_takes_clicks_starts_a_drag_before_the_first_poll() {
         let mut mover = WindowMover::always_clickable(mover().areas);
         let grip = at(1145, 1045);
-        mover.start(grip.unwrap(), Some(GUIDE));
+        mover.start(press(grip.unwrap()), Some(GUIDE));
         assert!(mover.dragging());
         let (step, mode) = observe(&mut mover, Some(GUIDE), at(1045, 945), true);
         let moved = PhysicalRect {
@@ -446,7 +576,7 @@ mod tests {
         assert_eq!((step, mode), (MoveStep::Moved(moved), None));
         assert_eq!(observe(&mut mover, None, grip, false).1, None);
         assert!(!mover.dragging());
-        mover.start(grip.unwrap(), Some(GUIDE));
+        mover.start(press(grip.unwrap()), Some(GUIDE));
         assert!(mover.dragging());
     }
 
@@ -475,7 +605,7 @@ mod tests {
     fn hiding_the_guide_ends_the_drag_and_lets_clicks_through() {
         let mut mover = mover();
         observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
-        mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
+        mover.start(press(PhysicalPoint { x: 1145, y: 1045 }), Some(GUIDE));
         let poll = observe(&mut mover, None, at(1145, 1045), true);
         assert_eq!(poll.0, MoveStep::Idle);
         assert_eq!(poll.1, Some(false));
@@ -486,7 +616,12 @@ mod tests {
     fn the_handle_lights_up_only_while_it_can_be_grabbed() {
         let mut mover = mover();
         let grip = at(1145, 1045);
-        mover.poll(Some((GUIDE, CLIENT)), grip, false, |_| false);
+        mover.poll(
+            Some((GUIDE, CLIENT)),
+            grip,
+            PrimaryButtons::default(),
+            |_| false,
+        );
         assert_eq!(mover.handle_state(), HandleState::Idle);
         observe(&mut mover, Some(GUIDE), grip, false);
         assert_eq!(mover.handle_state(), HandleState::Hovered);
@@ -494,7 +629,7 @@ mod tests {
         assert_eq!(mover.handle_state(), HandleState::Idle);
 
         observe(&mut mover, Some(GUIDE), grip, false);
-        mover.start(grip.unwrap(), Some(GUIDE));
+        mover.start(press(grip.unwrap()), Some(GUIDE));
         observe(&mut mover, Some(GUIDE), at(100, 100), true);
         assert_eq!(mover.handle_state(), HandleState::Dragging);
         observe(&mut mover, Some(GUIDE), at(100, 100), false);

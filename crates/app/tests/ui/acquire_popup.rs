@@ -336,7 +336,6 @@ fn open_purchase(
     });
     let (view, cx) = app.add_window_view(|_, cx| {
         AcquireView::new(model.clone(), purchase, width, measured, Rc::new(input), cx)
-            .with_cursor(|| Some(PhysicalPoint { x: 120, y: 50 }))
     });
     cx.simulate_resize(size(px(width as f32), px(100.)));
     cx.run_until_parked_with_frame();
@@ -666,12 +665,11 @@ fn acquire_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
 #[test]
 fn the_popup_shows_a_grip_and_pressing_it_starts_one_drag() {
     let mut app = TestAppContext::single();
-    let drags = Rc::new(Cell::new(0));
-    let count = Rc::clone(&drags);
+    let drags = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&drags);
     let (_, ref mut cx) = open_acquire_view(&mut app, Rc::default(), move |_, input| {
-        if let Input::Drag(point) = input {
-            assert_eq!(point, PhysicalPoint { x: 120, y: 50 });
-            count.set(count.get() + 1);
+        if let Input::Drag(press) = input {
+            captured.borrow_mut().push(press.point);
         }
     });
     let grip = cx.debug_bounds("purchase-grip").expect("끌기 손잡이");
@@ -692,5 +690,13 @@ fn the_popup_shows_a_grip_and_pressing_it_starts_one_drag() {
     assert_ne!(fills(cx), rest, "커서를 올리면 손잡이 바탕이 보인다");
     cx.simulate_mouse_down(grip.center(), MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    assert_eq!(drags.get(), 1);
+    let expected = cx.update(|window, _| {
+        let p = window.bounds().origin + grip.center();
+        let scale = window.scale_factor();
+        PhysicalPoint {
+            x: (f32::from(p.x) * scale).round() as i32,
+            y: (f32::from(p.y) * scale).round() as i32,
+        }
+    });
+    assert_eq!(&*drags.borrow(), &[expected]);
 }
