@@ -41,9 +41,6 @@ NATIVE_SCRIPT = "tools/tests/publish-datapack.ps1"
 SCRIPTS = [
     ["tools/tests/check-docs.ps1"],
     ["tools/tests/demo-reset.ps1"],
-    ["tools/tests/owner-checks.ps1"],
-    ["tools/tests/owner-game.ps1"],
-    ["tools/owner-checks.ps1", "-SmokeTest"],
 ]
 # Wine의 글꼴 조회는 여러 스레드가 함께 부르면 가끔 프로세스가 죽는다.
 ONE_AT_A_TIME = "platform/lib::fonts::tests::"

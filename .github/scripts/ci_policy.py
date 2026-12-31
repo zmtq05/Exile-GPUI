@@ -13,7 +13,7 @@ from formal_coverage import COVERAGE
 NO_RUST = re.compile(
     rb"\.md\Z|^docs/|^\.agents/|^LICENSE-|^\.github/|^\.githooks/"
     rb"|^(deny\.toml|about\.toml|about\.hbs|paseo\.json|\.gitignore|\.rgignore)\Z"
-    rb"|^tools/(tests/|wine/|owner-checks/|release/|market-mirror/|essences/|map-mods/|[^/]+\.(ps1|sh|py)\Z)"
+    rb"|^tools/(tests/|wine/|release/|market-mirror/|essences/|map-mods/|[^/]+\.(ps1|sh|py)\Z)"
     rb"|^tools/extract/(src/|schema/|package(-lock)?\.json\Z|tsconfig[^/]*\.json\Z)"
 )
 # datapack-build/Cargo.toml is checked by the app's invariant tests.
@@ -80,7 +80,7 @@ def python_tests(paths):
 
 def classify(paths, deleted=False):
     if paths is None or b".github/workflows/ci.yml" in paths:
-        checks = ("rust", "app", "extract", "docs", "links", "demo", "owner", "formal", "license", "publish", "market")
+        checks = ("rust", "app", "extract", "docs", "links", "demo", "formal", "license", "publish", "market")
         return dict.fromkeys(checks, True) | {"models": "", "python": "discover"}
 
     paths = set(paths)
@@ -91,10 +91,6 @@ def classify(paths, deleted=False):
         for p in paths
     )
     demo = bool(paths & {b"tools/demo.ps1", b"tools/tests/demo-reset.ps1"})
-    owner = any(p.startswith(b"tools/owner-checks/") or p in (
-        b"docs/testing/owner-checks-todo.md", b"tools/owner-checks.ps1",
-        b"tools/tests/owner-checks.ps1", b"tools/tests/owner-game.ps1",
-    ) for p in paths)
     formal, models = formal_models(paths)
     replay = formal and (not models or any(
         source.startswith("crates/core/") for model in models.split() for source in COVERAGE[model]
@@ -104,10 +100,9 @@ def classify(paths, deleted=False):
         "rust": replay or any(not p.startswith((b"crates/app/", b"crates/platform/")) for p in rust),
         "app": any(not DATAPACK_ONLY.match(path) for path in rust),
         "extract": any(p.startswith(b"tools/extract/") for p in paths),
-        "docs": links or demo or owner,
+        "docs": links or demo,
         "links": links,
         "demo": demo,
-        "owner": owner,
         "formal": formal,
         "models": models,
         "license": bool(paths & {b"about.toml", b"deny.toml", b"tools/check-license-lists.py"}),
