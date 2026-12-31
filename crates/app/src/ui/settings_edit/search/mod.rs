@@ -16,8 +16,8 @@ use exile_core::{
     detect::CaptureContext,
     game::Game,
     search_strings::{
-        Condition, Entry, EntryBody, LevelRange, List, SearchStrings, UNIVERSAL_ID, default_toml,
-        new_list_id_error,
+        Condition, Cursor, Entry, EntryBody, LevelRange, List, NumberTemplate, SearchStrings,
+        UNIVERSAL_ID, default_toml, new_list_id_error,
     },
 };
 use gpui::{
@@ -351,20 +351,22 @@ impl ReadyState {
     /// `string`번 문자열. 숫자 항목이면 시작 값을 넣은 글이다.
     fn copy_expression(&self, string: usize) -> Option<String> {
         let entry = self.entry()?;
-        let mut cursor = entry.first();
-        match &entry.body {
+        let rendered = match &entry.body {
             EntryBody::Strings(strings) => {
-                cursor.index = string;
-                strings.get(cursor.index)?;
+                strings.get(string)?;
+                entry.render(Cursor {
+                    index: string,
+                    n: 0,
+                })
             }
             EntryBody::Template { template, n } => {
-                if template.matches("{n}").count() != 1 || !(n.min..=n.max).contains(&n.start) {
+                if !n.contains_start() {
                     return None;
                 }
+                NumberTemplate::split(template).ok()?.render(n.start)
             }
-        }
-        entry
-            .render(cursor)
+        };
+        rendered
             .ok()
             .filter(|text| !text.trim().is_empty() && !text.contains('\0'))
     }
