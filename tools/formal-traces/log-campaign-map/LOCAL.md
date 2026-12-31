@@ -20,7 +20,7 @@ target/debug/datapack-build --game poe2 analyze-map-log tools/replay/poe2-maps.t
 cat "$out_dir/demo.map-log.json"
 ```
 
-Windows PowerShell에서 PoE2의 [기본 설치 경로](../../../docs/usage.md)로 실행하는 예다. 입력 프롬프트에 로그 경로를 따옴표 없이 넣는다.
+Windows PowerShell에서 PoE2의 [기본 설치 경로](../../../docs/develop/app-files.md)로 실행하는 예다. 입력 프롬프트에 로그 경로를 따옴표 없이 넣는다.
 
 ```powershell
 $tool = ".\target\debug\datapack-build.exe"

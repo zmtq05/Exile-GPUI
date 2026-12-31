@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""리눅스에서 Windows 빌드를 Wine으로 시험한다. 사용법은 docs/development.md의 `리눅스에서 Windows 테스트`.
+"""리눅스에서 Windows 빌드를 Wine으로 시험한다. 사용법은 docs/testing/manual.md의 `리눅스에서 Windows 테스트`.
 
   tools/wine-tests.py setup                  한 번만. 루트 권한과 네트워크가 필요하다
   tools/wine-tests.py rust [이름…]           cargo test --workspace와 같은 테스트
@@ -88,11 +88,16 @@ def setup():
     (ROOT / "wine").mkdir()
     fonts = ROOT / "usr/share/fonts/exile"
     fonts.mkdir(parents=True)
-    run("/usr/bin/python3", "-I", HERE / "test-font.py",
-        REPO / "crates/app/assets/fonts/Pretendard-Regular.otf", fonts / "malgun.otf")
-
     pwsh = Path(f"{DRIVE_Z}{PWSH}")
-    run("dotnet", "publish", HERE / "pwsh", "-o", pwsh, "--artifacts-path", HOME / "dotnet", env=env)
+    with tempfile.TemporaryDirectory() as build:
+        caller = as_caller(env)
+        os.chown(build, caller.get("user", -1), caller.get("group", -1))
+        font, published = f"{build}/malgun.otf", f"{build}/pwsh"
+        run("/usr/bin/python3", "-I", HERE / "test-font.py",
+            REPO / "crates/app/assets/fonts/Pretendard-Regular.otf", font, **caller)
+        run("dotnet", "publish", HERE / "pwsh", "-o", published, "--artifacts-path", f"{build}/dotnet", **caller)
+        shutil.copy(font, fonts)
+        shutil.copytree(published, pwsh)
     run("dotnet", "tool", "update", "--tool-path", HOME / "tools", "PowerShell", "--version", "7.6.11", env=env)
     shutil.copytree(pwsh / "runtimes/win/lib/net10.0/Modules", pwsh / "Modules")
 

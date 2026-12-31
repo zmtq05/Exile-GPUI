@@ -29,10 +29,6 @@ DATAPACK_ONLY = re.compile(
 DOC_INPUTS = {
     b"Cargo.toml", b"Cargo.lock", b"rust-toolchain.toml",
     b"tools/check-docs.ps1", b"tools/tests/check-docs.ps1",
-    b"crates/app/src/tray.rs", b"crates/app/src/copy.rs",
-    b"crates/app/src/ui/widgets/hold_confirm.rs", b"crates/core/src/names.rs",
-    b"crates/platform/src/hook/dispatch.rs", b"crates/core/src/settings/mod.rs",
-    b"crates/core/src/settings/hotkey.rs",
     b"crates/datapack-build/src/hints.rs", b"tools/datapack/hints/poe2/NOTICE-Exile-UI-hints.txt",
 }
 
@@ -96,7 +92,7 @@ def classify(paths, deleted=False):
     )
     demo = bool(paths & {b"tools/demo.ps1", b"tools/tests/demo-reset.ps1"})
     owner = any(p.startswith(b"tools/owner-checks/") or p in (
-        b"docs/owner-checks-todo.md", b"tools/owner-checks.ps1",
+        b"docs/testing/owner-checks-todo.md", b"tools/owner-checks.ps1",
         b"tools/tests/owner-checks.ps1", b"tools/tests/owner-game.ps1",
     ) for p in paths)
     formal, models = formal_models(paths)
