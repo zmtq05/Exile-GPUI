@@ -115,7 +115,6 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
             saved: load_or_default(&dirs.state.join("app.json")),
             guide_fade: Default::default(),
             debug_open: false,
-            tray_calibration: false,
         },
         windows: Windows {
             guide_placement: Some(PhysicalRect {
@@ -167,8 +166,6 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
         dirs,
         shown: Default::default(),
         settings_door: SettingsDoor::new(),
-        settings_folder_task: Task::ready(()),
-        map_runs_folder_task: Task::ready(()),
         health: AttachmentHealth::default(),
         schedule: TickSchedule {
             next_fullscreen_check: now,

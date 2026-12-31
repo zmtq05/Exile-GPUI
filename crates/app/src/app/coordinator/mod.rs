@@ -251,8 +251,6 @@ struct Coordinator {
     templates: TemplateState,
     shown: PanelVisibility,
     settings_door: SettingsDoor<OpenSettings>,
-    settings_folder_task: Task<()>,
-    map_runs_folder_task: Task<()>,
     health: AttachmentHealth,
     schedule: TickSchedule,
 }
@@ -867,8 +865,6 @@ pub(super) async fn start(
             },
             shown: PanelVisibility::default(),
             settings_door: SettingsDoor::new(),
-            settings_folder_task: Task::ready(()),
-            map_runs_folder_task: Task::ready(()),
             update_restart: Default::default(),
             health: AttachmentHealth::default(),
             schedule: TickSchedule {
@@ -881,7 +877,7 @@ pub(super) async fn start(
         };
         (coordinator, startup_notices)
     });
-    let tray = Tray::create(game)
+    let tray = Tray::create()
         .and_then(|tray| {
             for &(hwnd, mode, kind, name) in fixed_panels.values() {
                 adopt_overlay(hwnd, mode, kind).map_err(|error| {

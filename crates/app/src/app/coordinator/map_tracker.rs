@@ -394,7 +394,7 @@ impl Coordinator {
         }
         self.apply_map_tracker_switch(cx, previous.enabled);
         self.map.configure(&self.settings.map_tracker);
-        if self.cancel_map_tracker_open_for_pause(cx) {
+        if self.map_tracker_hidden_for_pause(cx) {
             self.close_map_tracker(cx);
         }
         cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
@@ -410,7 +410,6 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             self.map.tracker.discard_active();
             self.flush_map_tracker(cx);
-            self.overlays.map_tracker.cancel_queued();
             self.close_map_tracker(cx);
             return;
         }
@@ -431,12 +430,12 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             return;
         }
-        if self.overlays.map_tracker.is_open() {
+        if self.overlays.map_tracker.is_some() {
             self.close_map_tracker(cx);
-        } else if self.cancel_map_tracker_open_for_pause(cx) {
+        } else if self.map_tracker_hidden_for_pause(cx) {
             self.windows.notices.push(UiNotice::new(
                 "map-tracker-paused",
-                "맵을 기록하려면 트레이 메뉴에서 ‘로그 멈춤’을 해제하세요",
+                "맵 기록 창을 열려면 트레이에서 ‘게임 로그 읽기 일시정지’를 끄세요",
                 NoticeLevel::Info,
             ));
         } else {
@@ -457,16 +456,12 @@ impl Coordinator {
     }
 
     pub(super) async fn open_map_tracker(&mut self, cx: &mut AsyncApp) {
-        if self.cancel_map_tracker_open_for_pause(cx) {
-            return;
-        }
-        if !self.settings.map_tracker.enabled {
+        if self.map_tracker_hidden_for_pause(cx) || !self.settings.map_tracker.enabled {
             return;
         }
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        self.overlays.map_tracker.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let status = self
@@ -499,7 +494,7 @@ impl Coordinator {
         )
         .await
         {
-            Ok(popup) => self.overlays.map_tracker.set_open(popup),
+            Ok(popup) => self.overlays.map_tracker = Some(popup),
             Err(_) => {
                 log::warn!("맵 기록 창 열기 실패");
                 self.windows
@@ -510,21 +505,8 @@ impl Coordinator {
     }
 
     pub(super) fn close_map_tracker(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.map_tracker.take_open() {
+        if let Some(popup) = self.overlays.map_tracker.take() {
             popup.close(cx);
-        }
-    }
-
-    pub(super) async fn sync_pending_map_tracker_open(&mut self, cx: &mut AsyncApp) {
-        if !self.settings.map_tracker.enabled {
-            return;
-        }
-        if self
-            .overlays
-            .map_tracker
-            .take_queued(|| self.attached.as_ref().is_some_and(Attached::in_foreground))
-        {
-            self.open_map_tracker(cx).await;
         }
     }
 
@@ -601,7 +583,7 @@ impl Coordinator {
         });
         if !changed
             || (matches!(input, TrackingInput::Foreground { .. })
-                && !self.overlays.map_tracker.is_open())
+                && self.overlays.map_tracker.is_none())
         {
             return;
         }
@@ -1665,7 +1647,6 @@ mod tests {
             saved: load_or_default::<AppState>(&path),
             guide_fade: Default::default(),
             debug_open: false,
-            tray_calibration: false,
         };
         let save = |state: &mut RuntimeAppState, tracker: &MapTracker| {
             let (done, _done_rx) = async_channel::unbounded();

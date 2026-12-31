@@ -97,10 +97,7 @@ impl Coordinator {
             hold.map_tracker = self.overlays.map_tracker.as_ref().map(|popup| popup.id());
         }
         if views.alarm {
-            self.overlays.alarm.queue();
-            self.sync_alarm_foreground(cx).await;
-            // 그사이 전경을 잃었으면 나중에 저절로 열리지 않게 한다.
-            self.overlays.alarm.cancel_queued();
+            self.open_alarm(cx).await;
             hold.alarm = self.overlays.alarm.as_ref().map(|popup| popup.id());
         }
         if views.map_info {
@@ -193,14 +190,14 @@ impl Coordinator {
             zone_layout,
             faded_guide,
             notepad: pinned && !self.app_state.saved.value.notepad_visible,
-            alarm: alarms && !self.overlays.alarm.is_open(),
+            alarm: alarms && self.overlays.alarm.is_none(),
             map_info: mapping
                 && !reading
                 && self.overlays.last_map_info.is_some()
                 && self.overlays.map_info.is_none(),
             map_tracker: mapping
                 && !self.map.tracker.is_empty()
-                && !self.overlays.map_tracker.is_open()
+                && self.overlays.map_tracker.is_none()
                 && !map_tracker_hidden_for_pause(&self.settings.map_tracker, paused),
         })
     }

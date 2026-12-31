@@ -15,10 +15,7 @@ use exile_core::{
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
-use crate::{
-    session::{NoticeLevel, Session, UiNotice},
-    tray::OverlayMenuState,
-};
+use crate::session::{NoticeLevel, Session, UiNotice};
 
 use super::{
     super::{
@@ -50,114 +47,6 @@ pub(super) fn overlay_open_failed(name: &str) -> UiNotice {
         format!("{name} 창을 열지 못했습니다. 다시 누르세요"),
         NoticeLevel::Error,
     )
-}
-
-#[derive(Debug, Default)]
-pub(super) enum OverlaySlot<W> {
-    #[default]
-    Closed,
-    Queued,
-    Open(W),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum OverlayToggle {
-    Close,
-    OpenNow,
-    None,
-}
-
-impl<W> OverlaySlot<W> {
-    pub(super) fn is_open(&self) -> bool {
-        matches!(self, Self::Open(_))
-    }
-
-    pub(super) fn is_queued(&self) -> bool {
-        matches!(self, Self::Queued)
-    }
-
-    pub(super) fn as_ref(&self) -> Option<&W> {
-        match self {
-            Self::Open(window) => Some(window),
-            Self::Closed | Self::Queued => None,
-        }
-    }
-
-    pub(super) fn as_mut(&mut self) -> Option<&mut W> {
-        match self {
-            Self::Open(window) => Some(window),
-            Self::Closed | Self::Queued => None,
-        }
-    }
-
-    pub(super) fn set_open(&mut self, window: W) {
-        *self = Self::Open(window);
-    }
-
-    pub(super) fn take_open(&mut self) -> Option<W> {
-        self.take_open_if(|_| true)
-    }
-
-    pub(super) fn take_open_if(&mut self, matches: impl FnOnce(&W) -> bool) -> Option<W> {
-        if self.as_ref().is_some_and(matches)
-            && let Self::Open(window) = std::mem::take(self)
-        {
-            return Some(window);
-        }
-        None
-    }
-
-    pub(super) fn cancel_queued(&mut self) {
-        if self.is_queued() {
-            *self = Self::Closed;
-        }
-    }
-
-    pub(super) fn queue(&mut self) {
-        if matches!(self, Self::Closed) {
-            *self = Self::Queued;
-        }
-    }
-
-    pub(super) fn menu_state(&self, attached: bool) -> OverlayMenuState {
-        if !attached {
-            return OverlayMenuState::Idle;
-        }
-        match self {
-            Self::Closed => OverlayMenuState::Idle,
-            Self::Queued => OverlayMenuState::Queued,
-            Self::Open(_) => OverlayMenuState::Open,
-        }
-    }
-
-    pub(super) fn request_tray_toggle(
-        &mut self,
-        foreground: impl FnOnce() -> Option<bool>,
-    ) -> OverlayToggle {
-        match self {
-            Self::Open(_) => OverlayToggle::Close,
-            Self::Queued => {
-                *self = Self::Closed;
-                OverlayToggle::None
-            }
-            Self::Closed => match foreground() {
-                Some(true) => OverlayToggle::OpenNow,
-                Some(false) => {
-                    *self = Self::Queued;
-                    OverlayToggle::None
-                }
-                None => OverlayToggle::None,
-            },
-        }
-    }
-
-    pub(super) fn take_queued(&mut self, foreground: impl FnOnce() -> bool) -> bool {
-        if self.is_queued() && foreground() {
-            *self = Self::Closed;
-            return true;
-        }
-        false
-    }
 }
 
 #[derive(Default)]
@@ -212,10 +101,10 @@ pub(super) struct TransientOverlays {
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, MapInfoOrigin)>,
     pub(super) last_map_info: Option<(MapReport, ItemMenu)>,
-    pub(super) cheatsheet: OverlaySlot<CheatSheetWindow>,
-    pub(super) alarm: OverlaySlot<crate::ui::notepad::AlarmWindow>,
-    pub(super) anoints: OverlaySlot<crate::ui::anoints::AnointsWindow>,
-    pub(super) map_tracker: OverlaySlot<MapTrackerWindow>,
+    pub(super) cheatsheet: Option<CheatSheetWindow>,
+    pub(super) alarm: Option<crate::ui::notepad::AlarmWindow>,
+    pub(super) anoints: Option<crate::ui::anoints::AnointsWindow>,
+    pub(super) map_tracker: Option<MapTrackerWindow>,
     pub(super) menu_widget: Option<OpenMenuWidget>,
     pub(super) guide_hint: GuideHint,
     pub(super) hold_view: Option<HoldView>,
@@ -284,22 +173,15 @@ impl TransientOverlays {
             item_menu: None,
             map_info: None,
             last_map_info: None,
-            cheatsheet: OverlaySlot::Closed,
-            alarm: OverlaySlot::Closed,
-            anoints: OverlaySlot::Closed,
-            map_tracker: OverlaySlot::Closed,
+            cheatsheet: None,
+            alarm: None,
+            anoints: None,
+            map_tracker: None,
             menu_widget: None,
             guide_hint: GuideHint::default(),
             hold_view: None,
             tree,
         }
-    }
-
-    pub(super) fn cancel_all_queued(&mut self) {
-        self.cheatsheet.cancel_queued();
-        self.anoints.cancel_queued();
-        self.map_tracker.cancel_queued();
-        self.alarm.cancel_queued();
     }
 
     pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) {
@@ -363,18 +245,18 @@ impl TransientOverlays {
     }
 
     fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
-        let popup = self.cheatsheet.take_open()?;
+        let popup = self.cheatsheet.take()?;
         let tab = popup.active_tab(cx);
         popup.close(cx);
         tab
     }
 
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
-        if let Some(alarm) = self.alarm.take_open() {
+        if let Some(alarm) = self.alarm.take() {
             alarm.close(cx);
         }
         self.close_map_info(cx);
-        if let Some(popup) = self.map_tracker.take_open() {
+        if let Some(popup) = self.map_tracker.take() {
             popup.close(cx);
         }
         self.close_essence_table(cx);
@@ -1014,12 +896,8 @@ mod tests {
         let mut app = gpui::TestAppContext::single();
         crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
         let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
-        overlays
-            .map_tracker
-            .set_open(MapTrackerWindow::test_open(&mut app));
-        overlays
-            .alarm
-            .set_open(crate::ui::notepad::AlarmWindow::test_open(&mut app));
+        overlays.map_tracker = Some(MapTrackerWindow::test_open(&mut app));
+        overlays.alarm = Some(crate::ui::notepad::AlarmWindow::test_open(&mut app));
         use crate::overlay::TestHwnd;
         use exile_platform::window::WindowMode;
         let native = |kind| {
@@ -1052,15 +930,11 @@ mod tests {
             None,
             "숨은 젬 링크는 ESC를 받지 않는다"
         );
-        overlays
-            .anoints
-            .set_open(crate::ui::anoints::AnointsWindow::test_open(
-                &mut app,
-                oils.hwnd(),
-            ));
-        overlays
-            .cheatsheet
-            .set_open(CheatSheetWindow::test_open(&mut app, sheet.hwnd()));
+        overlays.anoints = Some(crate::ui::anoints::AnointsWindow::test_open(
+            &mut app,
+            oils.hwnd(),
+        ));
+        overlays.cheatsheet = Some(CheatSheetWindow::test_open(&mut app, sheet.hwnd()));
         for w in [&stash, &slots, &sheet, &oils, &links] {
             window::try_show(w.hwnd()).unwrap();
         }
@@ -1069,11 +943,7 @@ mod tests {
         overlays.close_gem_links(&mut app.to_async(), id);
         assert!(overlays.gem_links.is_none());
         assert_eq!(front(&overlays), SurfaceKind::Anoints);
-        let saved = overlays
-            .anoints
-            .take_open()
-            .unwrap()
-            .close(&mut app.to_async());
+        let saved = overlays.anoints.take().unwrap().close(&mut app.to_async());
         assert!(saved.is_some());
         assert_eq!(front(&overlays), SurfaceKind::CheatSheet);
         assert!(overlays.close_cheatsheet(&mut app.to_async()).is_some());
@@ -1081,7 +951,7 @@ mod tests {
         window::hide(slots.hwnd());
         assert_eq!(front(&overlays), SurfaceKind::Stash);
         window::hide(stash.hwnd());
-        assert!(overlays.map_tracker.is_open() && overlays.alarm.is_open());
+        assert!(overlays.map_tracker.is_some() && overlays.alarm.is_some());
         assert_eq!(scene(&overlays).escape(false), None);
     }
 
@@ -1276,73 +1146,6 @@ mod tests {
     }
     use super::*;
 
-    #[test]
-    fn queued_overlay_waits_for_foreground_and_consumes_the_request_once() {
-        let mut slot = OverlaySlot::<()>::default();
-        assert!(matches!(slot, OverlaySlot::Closed));
-        assert_eq!(
-            slot.request_tray_toggle(|| Some(false)),
-            OverlayToggle::None
-        );
-        assert!(slot.is_queued());
-        assert!(!slot.take_queued(|| false));
-        assert!(slot.is_queued());
-        assert!(slot.take_queued(|| true));
-        assert!(!slot.take_queued(|| panic!("request already consumed")));
-    }
-
-    #[test]
-    fn closed_overlay_only_requests_an_immediate_open_when_attached_and_foreground() {
-        let mut slot = OverlaySlot::<()>::default();
-        assert_eq!(slot.request_tray_toggle(|| None), OverlayToggle::None);
-        assert!(matches!(slot, OverlaySlot::Closed));
-        assert_eq!(
-            slot.request_tray_toggle(|| Some(true)),
-            OverlayToggle::OpenNow
-        );
-        assert!(matches!(slot, OverlaySlot::Closed));
-    }
-
-    #[test]
-    fn taking_an_open_window_preserves_a_queued_request() {
-        let mut slot = OverlaySlot::<()>::Queued;
-        assert_eq!(slot.take_open(), None);
-        assert!(slot.is_queued());
-    }
-
-    #[test]
-    fn closing_from_the_window_ignores_stale_ids_and_lets_one_toggle_reopen() {
-        let mut slot = OverlaySlot::Closed;
-        slot.set_open(7);
-        assert_eq!(slot.take_open_if(|&id| id == 3), None);
-        assert_eq!(
-            slot.request_tray_toggle(|| Some(true)),
-            OverlayToggle::Close
-        );
-
-        assert_eq!(slot.take_open_if(|&id| id == 7), Some(7));
-        assert_eq!(slot.menu_state(true), OverlayMenuState::Idle);
-        assert_eq!(
-            slot.request_tray_toggle(|| Some(true)),
-            OverlayToggle::OpenNow
-        );
-    }
-
-    #[test]
-    fn setting_open_replaces_the_queue_and_canceling_only_clears_queued_requests() {
-        let mut slot = OverlaySlot::Queued;
-        slot.set_open(42);
-        slot.cancel_queued();
-        slot.queue();
-        assert_eq!(slot.take_open(), Some(42));
-        assert!(matches!(slot, OverlaySlot::Closed));
-
-        slot.queue();
-        slot.cancel_queued();
-        slot.cancel_queued();
-        assert!(matches!(slot, OverlaySlot::Closed));
-    }
-
     fn enter_layout_area(
         session: &mut Session,
         lab: &mut LabState,
@@ -1455,12 +1258,9 @@ mod tests {
             assert!(c.any_user_window(&cx, true));
             assert_eq!(c.guide_fade(&cx, expired).0, reveal);
             if !reveal {
-                c.overlays.alarm.queue();
-                c.overlays
-                    .alarm
-                    .set_open(crate::ui::notepad::AlarmWindow::test_open(&mut app));
+                c.overlays.alarm = Some(crate::ui::notepad::AlarmWindow::test_open(&mut app));
                 assert!(!c.guide_fade(&cx, expired).0, "함께 뜬 알람");
-                c.overlays.alarm.take_open().unwrap().close(&mut cx);
+                c.overlays.alarm.take().unwrap().close(&mut cx);
                 // 전경을 잃은 바로 그 바퀴에는 퀵뷰만 먼저 끝난다.
                 let hold = c.overlays.hold_view.take();
                 assert!(!c.guide_fade(&cx, expired).0, "아직 닫지 않은 배치도");
@@ -1514,19 +1314,14 @@ mod tests {
         let mut cx = app.to_async();
         c.shown.guide = true;
         c.shown.notepad = true;
-        c.overlays.alarm.queue();
         assert!(!c.any_user_window(&cx, true));
-        c.overlays.alarm.set_open(AlarmWindow::test_open(&mut app));
+        c.overlays.alarm = Some(AlarmWindow::test_open(&mut app));
         assert!(c.any_user_window(&cx, true));
-        c.overlays.alarm.take_open().unwrap().close(&mut cx);
-        c.overlays
-            .anoints
-            .set_open(AnointsWindow::test_open(&mut app, Hwnd(0)));
+        c.overlays.alarm.take().unwrap().close(&mut cx);
+        c.overlays.anoints = Some(AnointsWindow::test_open(&mut app, Hwnd(0)));
         assert!(c.any_user_window(&cx, true));
-        c.overlays.anoints.take_open().unwrap().close(&mut cx);
-        c.overlays
-            .cheatsheet
-            .set_open(CheatSheetWindow::test_open(&mut app, Hwnd(0)));
+        c.overlays.anoints.take().unwrap().close(&mut cx);
+        c.overlays.cheatsheet = Some(CheatSheetWindow::test_open(&mut app, Hwnd(0)));
         assert!(c.any_user_window(&cx, true));
         c.close_cheatsheet(&mut cx);
         c.overlays.gem_links = Some(links_popup(&mut app, Hwnd(0), |_| {}).0);

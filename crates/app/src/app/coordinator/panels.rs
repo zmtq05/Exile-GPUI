@@ -15,7 +15,7 @@ use exile_core::{
 };
 use exile_platform::{
     Hwnd, game,
-    hook::tick_ms,
+    hook::{PrimaryButtons, tick_ms},
     window::{self, WindowMode},
 };
 use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, WindowId};
@@ -44,7 +44,7 @@ use crate::{
         map_info::MapInfoPlacement,
         notepad::{AlarmWindow, QuickPanel},
     },
-    window_mover::WindowMover,
+    window_mover::{Drag, WindowMover},
 };
 
 /// 평소 클릭이 게임으로 통과하는 창이 클릭을 받을지 바꾼다. 바꾸지 못하면 false.
@@ -97,8 +97,7 @@ impl Coordinator {
         if !self.settings.anoints.enabled {
             return;
         }
-        self.overlays.anoints.cancel_queued();
-        if self.overlays.anoints.is_open() {
+        if self.overlays.anoints.is_some() {
             self.close_anoints(cx);
         } else {
             self.open_anoints(cx).await;
@@ -106,7 +105,7 @@ impl Coordinator {
     }
 
     pub(super) async fn open_anoints(&mut self, cx: &mut AsyncApp) {
-        if !self.settings.anoints.enabled || self.overlays.anoints.is_open() {
+        if !self.settings.anoints.enabled || self.overlays.anoints.is_some() {
             return;
         }
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
@@ -144,7 +143,7 @@ impl Coordinator {
         .await
         {
             Ok(popup) => {
-                self.overlays.anoints.set_open(popup);
+                self.overlays.anoints = Some(popup);
             }
             Err(error) => {
                 log::warn!("조합 창 열기 실패: {error}");
@@ -156,7 +155,7 @@ impl Coordinator {
     }
 
     pub(super) fn close_anoints(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.anoints.take_open()
+        if let Some(popup) = self.overlays.anoints.take()
             && let Some((stock, search)) = popup.close(cx)
         {
             self.qol.anoints_stock = stock;
@@ -183,7 +182,6 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        self.overlays.cheatsheet.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
@@ -220,7 +218,7 @@ impl Coordinator {
         )
         .await
         {
-            Ok(popup) => self.overlays.cheatsheet.set_open(popup),
+            Ok(popup) => self.overlays.cheatsheet = Some(popup),
             Err(_) => {
                 log::warn!("치트시트 창 열기 실패");
                 self.windows
@@ -234,20 +232,14 @@ impl Coordinator {
     pub(super) fn poll_movers(&mut self, cx: &mut AsyncApp) -> bool {
         let shown =
             self.shown.guide || self.shown.notepad || self.overlays.alarm.as_ref().is_some();
-        let client = self
+        let current = self
             .attached
             .as_ref()
-            .filter(|current| shown && current.in_foreground())
-            .map(|current| current.rect);
-        let (cursor, down) = if client.is_some() {
-            (
-                exile_platform::mouse_pos::cursor_physical(),
-                exile_platform::mouse_pos::primary_button_down(),
-            )
-        } else {
-            (None, false)
-        };
-        self.poll_movers_at(cx, client, cursor, down)
+            .filter(|current| shown && current.in_foreground());
+        let (cursor, buttons) = current
+            .map(|a| Drag::input(a.hook.as_deref()))
+            .unwrap_or_default();
+        self.poll_movers_at(cx, current.map(|a| a.rect), cursor, buttons)
     }
 
     fn poll_movers_at(
@@ -255,7 +247,7 @@ impl Coordinator {
         cx: &mut AsyncApp,
         client: Option<PhysicalRect>,
         cursor: Option<PhysicalPoint>,
-        down: bool,
+        buttons: PrimaryButtons,
     ) -> bool {
         let guide = self
             .windows
@@ -277,7 +269,7 @@ impl Coordinator {
                             .is_some_and(|guide| note.raised > guide.raised)
                     })
         });
-        let step = self.guide_mover.poll(guide, guide_cursor, down, |on| {
+        let step = self.guide_mover.poll(guide, guide_cursor, buttons, |on| {
             take_clicks(self.windows.hwnds[Panel::Guide], on)
         });
         let (guide_moved, guide_saved) =
@@ -287,7 +279,7 @@ impl Coordinator {
         }
 
         let before = self.notepad_mover.handle_state();
-        let step = self.notepad_mover.poll(notepad, cursor, down, |on| {
+        let step = self.notepad_mover.poll(notepad, cursor, buttons, |on| {
             take_clicks(self.windows.hwnds[Panel::Notepad], on)
         });
         let (_, notepad_saved) = step.settle(
@@ -302,7 +294,7 @@ impl Coordinator {
             .overlays
             .alarm
             .as_mut()
-            .and_then(|alarm| alarm.poll_drag(cx, client, cursor, down));
+            .and_then(|alarm| alarm.poll_drag(cx, client, cursor, buttons));
 
         for (key, rect) in [
             (GUIDE_IN_CLIENT, guide_saved),
@@ -351,9 +343,9 @@ impl Coordinator {
     /// 가이드 창을 다시 놓아야 하면 true.
     pub(super) fn guide_handle(&mut self, cx: &AsyncApp, event: HandleEvent) -> bool {
         match event {
-            HandleEvent::DragStart(point) => {
+            HandleEvent::DragStart(press) => {
                 let placed = self.windows.guide_placement.filter(|_| self.shown.guide);
-                self.guide_mover.start(point, placed);
+                self.guide_mover.start(press, placed);
                 false
             }
             HandleEvent::ResetPosition => {
@@ -366,9 +358,9 @@ impl Coordinator {
 
     pub(super) fn notepad_handle(&mut self, cx: &AsyncApp, event: HandleEvent) {
         match event {
-            HandleEvent::DragStart(point) => {
+            HandleEvent::DragStart(press) => {
                 let placed = self.notepad_placement();
-                self.notepad_mover.start(point, placed);
+                self.notepad_mover.start(press, placed);
             }
             HandleEvent::ResetPosition => {
                 self.notepad_mover.cancel();
@@ -388,7 +380,7 @@ impl Coordinator {
             return;
         };
         match event {
-            HandleEvent::DragStart(point) => alarm.start_drag(point),
+            HandleEvent::DragStart(press) => alarm.start_drag(press),
             HandleEvent::ResetPosition => {
                 alarm.cancel_drag();
                 self.forget_window_rect(cx, ALARM_IN_CLIENT);
@@ -403,7 +395,7 @@ impl Coordinator {
         let attached = self.attached.is_some();
         let user_opened = |kind| match kind {
             Guide | StickyNote | Notice => false,
-            MapTracker => overlays.map_tracker.is_open(),
+            MapTracker => overlays.map_tracker.is_some(),
             // 전경을 잃어도 펼친 노트가 가이드와 함께 돌아와야 한다.
             PobNotes => {
                 attached
@@ -424,11 +416,11 @@ impl Coordinator {
             ItemMenu => overlays.item_menu.is_some(),
             GemCut => overlays.gem_cut.is_some(),
             MapInfo => overlays.map_info.is_some(),
-            Alarm => overlays.alarm.is_open(),
+            Alarm => overlays.alarm.is_some(),
             Stash => self.stash_settings_tab().is_some(),
             GuideSelect => self.slots.borrow().is_open(),
-            CheatSheet => overlays.cheatsheet.is_open(),
-            Anoints => overlays.anoints.is_open(),
+            CheatSheet => overlays.cheatsheet.is_some(),
+            Anoints => overlays.anoints.is_some(),
         };
         self.settings_door.open.is_some()
             || (attached && self.app_state.debug_open)
@@ -750,6 +742,7 @@ impl Coordinator {
         let placed = popup.place(
             cx,
             current.rect,
+            current.hook.as_deref(),
             PopupPosition {
                 saved: &mut self.app_state.saved,
                 file: &self.app_file,
@@ -822,7 +815,6 @@ impl Coordinator {
                     MapInfoPlacement::Unchanged => {}
                 }
             }
-            let mode = current.hook.as_ref().map(|hook| hook.mode());
             let quick_note = self.shown.quick_note
                 && self
                     .qol
@@ -831,7 +823,7 @@ impl Coordinator {
             if let Some(popup) = self.overlays.anoints.as_mut() {
                 raise_notices |= popup.place(
                     cx,
-                    mode,
+                    current.hook.as_ref().map(|hook| hook.mode()),
                     quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::Anoints),
@@ -841,7 +833,7 @@ impl Coordinator {
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
                 raise_notices |= popup.place(
                     cx,
-                    mode,
+                    current.hook.as_deref(),
                     quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
@@ -1034,6 +1026,11 @@ impl Coordinator {
             || self.overlays.menu_widget.is_some()
             || self
                 .overlays
+                .cheatsheet
+                .as_ref()
+                .is_some_and(CheatSheetWindow::dragging)
+            || self
+                .overlays
                 .acquire
                 .as_ref()
                 .is_some_and(AcquireWindow::dragging)
@@ -1162,7 +1159,7 @@ fn single_page_note_drag_ends_purchase_wheel() {
         surfaces.extend(note_surfaces(panel, &[(3, false)], 14, 1.));
         let scene = Scene::new(surfaces);
         assert_eq!(scene.acquire_passes(rect.center(), true), !interactive);
-        assert!(!scene.needs_mouse());
+        assert!(scene.needs_mouse());
     }
 }
 
@@ -1250,16 +1247,17 @@ fn covering_the_timer_with_a_note_cancels_the_hold() {
     c.windows.guide_placement = Some(rect);
     c.shown.guide = true;
     window::try_show(guide.hwnd()).unwrap();
-    c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), false);
+    let buttons = PrimaryButtons::default();
+    c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), buttons);
     c.shown.notepad = true;
     window::try_show(note.hwnd()).unwrap();
     for _ in 0..2 {
-        c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), false);
+        c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), buttons);
         assert_eq!(areas.timer_exits.get(), 1);
     }
     window::try_show(guide.hwnd()).unwrap();
-    c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), false);
-    c.poll_movers_at(&mut cx, Some(rect), None, false);
+    c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), buttons);
+    c.poll_movers_at(&mut cx, Some(rect), None, buttons);
     assert_eq!(areas.timer_exits.get(), 2);
 }
 

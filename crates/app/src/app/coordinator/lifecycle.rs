@@ -426,10 +426,9 @@ impl Coordinator {
                 )
                 .await;
             self.poll_settings_calibration(cx);
-            self.sync_pending_map_tracker_open(cx).await;
             self.poll_campaign_timer(cx);
             self.expire_rune_prices(cx);
-            self.sync_alarm_foreground(cx).await;
+            self.sync_alarm_foreground(cx);
             if self.shown.search
                 && self.menu_state.open.is_some()
                 && self.menu_state.exit.left(
@@ -537,7 +536,7 @@ impl Coordinator {
             && self.attached.is_some()
             && self.settings.map_tracker.enabled
             && self.map.tracker.sample(now, foreground, last_input_age())
-            && self.overlays.map_tracker.is_open()
+            && self.overlays.map_tracker.is_some()
         {
             cx.update(|cx| self.map.publish(cx, true));
         }
@@ -707,7 +706,6 @@ impl Coordinator {
         self.close_stash(cx);
         self.rune_ninja.close_all_and_drain(cx).await;
         let cutoff = LogCutoff::now();
-        self.overlays.cancel_all_queued();
         self.close_cheatsheet(cx);
         self.app_state.saved.value.cheatsheet_tab =
             Some(self.qol.last_cheatsheet_tab.token().to_owned());
@@ -1447,14 +1445,12 @@ mod update_tests {
         let mut poll = |c: &super::Coordinator, cx: &gpui::AsyncApp| {
             state.poll(true, c.update_restart_blocked(cx))
         };
-        c.overlays.alarm.set_open(AlarmWindow::test_open(&mut app));
-        c.overlays
-            .map_tracker
-            .set_open(MapTrackerWindow::test_open(&mut app));
+        c.overlays.alarm = Some(AlarmWindow::test_open(&mut app));
+        c.overlays.map_tracker = Some(MapTrackerWindow::test_open(&mut app));
         assert_eq!(poll(&c, &cx), Action::None);
-        c.overlays.alarm.take_open().unwrap().close(&mut cx);
+        c.overlays.alarm.take().unwrap().close(&mut cx);
         assert_eq!(poll(&c, &cx), Action::None);
-        c.overlays.map_tracker.take_open().unwrap().close(&mut cx);
+        c.overlays.map_tracker.take().unwrap().close(&mut cx);
         assert_eq!(poll(&c, &cx), Action::RestartNow(update));
         assert_eq!(poll(&c, &cx), Action::None);
     }

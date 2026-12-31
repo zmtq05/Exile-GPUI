@@ -1,8 +1,8 @@
 //! 키보드 훅 판정기. Win32 호출이 없는 순수 로직이며 `on_key`·`on_deadline`·`next_deadline`은 할당하지 않는다.
 
 use std::num::NonZeroU64;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
 use exile_core::input::scene::{DigitRow, DigitTarget, SurfaceId, TextTarget};
@@ -243,6 +243,40 @@ pub struct Verdict {
     pub record: InputRecord,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrimaryPress {
+    pub time: u32,
+    pub point: PhysicalPoint,
+}
+
+pub(super) enum PrimaryEvent {
+    Down(PrimaryPress),
+    Up(PhysicalPoint),
+    Cancel,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrimaryButtons {
+    pub held: Option<PrimaryPress>,
+    releases: [Option<(PrimaryPress, PhysicalPoint)>; 4],
+}
+
+impl PrimaryButtons {
+    pub fn release(&mut self, point: PhysicalPoint) {
+        if let Some(press) = self.held.take() {
+            self.releases.rotate_right(1);
+            self.releases[0] = Some((press, point));
+        }
+    }
+
+    pub fn released(&self, press: PrimaryPress) -> Option<PhysicalPoint> {
+        self.releases
+            .iter()
+            .flatten()
+            .find_map(|&(start, up)| (start == press).then_some(up))
+    }
+}
+
 #[derive(Default)]
 pub struct HookStats {
     /// Last keyboard callback, used by the keyboard watchdog.
@@ -253,12 +287,41 @@ pub struct HookStats {
     pub last_install_error: AtomicU32,
     /// 비트 0은 마우스 훅 설치, 비트 1은 휠 게이트 활성 상태다.
     pub mouse_state: AtomicU8,
+    primary: Mutex<PrimaryButtons>,
+    primary_lost: AtomicBool,
     pub(super) focus_taken: AtomicU64,
     pub(super) keys_consumed: AtomicU64,
     pub(super) releases_recovered: AtomicU64,
 }
 
 impl HookStats {
+    pub(super) fn primary_button(&self, event: PrimaryEvent) {
+        let Ok(mut buttons) = self.primary.try_lock() else {
+            self.primary_lost.store(true, Ordering::Release);
+            return;
+        };
+        if self.primary_lost.swap(false, Ordering::AcqRel) {
+            *buttons = PrimaryButtons::default();
+        }
+        match event {
+            PrimaryEvent::Down(press) => buttons.held = Some(press),
+            PrimaryEvent::Up(point) => buttons.release(point),
+            PrimaryEvent::Cancel => *buttons = PrimaryButtons::default(),
+        }
+    }
+
+    pub fn primary_buttons(&self) -> PrimaryButtons {
+        let buttons = self.primary.lock().expect("primary buttons");
+        if self.primary_lost.load(Ordering::Acquire) || !self.mouse_hook_installed() {
+            return PrimaryButtons::default();
+        }
+        *buttons
+    }
+
+    pub fn mouse_hook_installed(&self) -> bool {
+        self.mouse_state.load(Ordering::Acquire) & 1 != 0
+    }
+
     pub fn take_counts(&self) -> SafetyCounts {
         let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed);
         SafetyCounts {
@@ -1473,6 +1536,25 @@ impl Dispatcher {
 mod tests {
     use super::*;
     use exile_core::{input::build_tables, settings::Settings};
+
+    #[test]
+    fn missed_primary_release_invalidates_the_press_without_blocking_the_hook() {
+        let stats = HookStats::default();
+        stats.mouse_state.store(1, Ordering::Release);
+        let press = PrimaryPress {
+            time: 4,
+            point: PhysicalPoint { x: -40, y: 60 },
+        };
+        stats.primary_button(PrimaryEvent::Down(press));
+        let read = stats.primary.lock().unwrap();
+        stats.primary_button(PrimaryEvent::Up(press.point));
+        drop(read);
+        assert_eq!(stats.primary_buttons(), PrimaryButtons::default());
+        assert!(stats.mouse_hook_installed());
+        let next = PrimaryPress { time: 8, ..press };
+        stats.primary_button(PrimaryEvent::Down(next));
+        assert_eq!(stats.primary_buttons().held, Some(next));
+    }
 
     #[test]
     fn escape_hold_publishes_only_the_pending_menu_press() {

@@ -295,8 +295,6 @@ pub(crate) mod notice {
         "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요";
     pub const SETTINGS_FOLDER_OPEN_FAILED: &str =
         "설정 폴더를 열지 못했습니다. 폴더 접근 권한을 확인하세요.";
-    pub const MAP_FOLDER_OPEN_FAILED: &str =
-        "맵 기록 폴더를 열지 못했습니다. 폴더 접근 권한을 확인하세요.";
     pub const RELEASES_OPEN_FAILED: &str =
         "릴리스 페이지를 열지 못했습니다. 기본 브라우저 설정을 확인하세요.";
     pub const SETTINGS_OPEN_FAILED: &str = "설정 창을 열지 못했습니다. 다시 시도하세요";
@@ -314,16 +312,6 @@ pub(crate) mod notice {
             "퀵메모는 {}자까지 쓸 수 있습니다.",
             exile_core::notepad::MAX_NOTE_LINE_CHARS
         )
-    }
-}
-
-pub(crate) mod overlay_toggle {
-    pub fn cancel_open(feature: &str) -> String {
-        format!("{feature} (열기 취소)")
-    }
-
-    pub fn close(feature: &str) -> String {
-        format!("{feature} (닫기)")
     }
 }
 

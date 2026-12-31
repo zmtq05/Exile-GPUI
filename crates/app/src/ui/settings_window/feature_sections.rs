@@ -5,7 +5,7 @@ use exile_core::{
     map_tracker::LeagueMechanic,
     settings::{Feature, SettingKey},
 };
-use exile_platform::instance::{open_folder, reveal_file_or_folder};
+use exile_platform::instance::open_folder;
 use gpui::{Context, Div, Task, div, prelude::*};
 
 use super::{SettingsSection, SettingsWindow};
@@ -38,13 +38,8 @@ impl SettingsWindow {
             theme,
             scale,
         );
-        let folder = widgets::settings_card_row(theme, scale).child(self.shortcut(
-            action::OPEN_MAP_RUNS_FOLDER,
+        let folder = widgets::settings_card_row(theme, scale).child(self.open_map_runs_shortcut(
             "settings-open-map-runs",
-            |this, cx| {
-                let home = this.game_home(cx)?;
-                Ok(move || reveal_file_or_folder(&home.join("map-runs.csv"), &home))
-            },
             scale,
             cx,
         ));

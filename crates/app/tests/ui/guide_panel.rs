@@ -684,9 +684,24 @@ fn assert_inside(area: PhysicalRect, drawn: gpui::Bounds<gpui::Pixels>, scale: f
 #[test]
 fn drag_handle_reports_where_it_was_drawn() {
     let (mut app, model) = clickable_app(clickable_session(false));
-    let (panel, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let presses = Rc::new(RefCell::new(Vec::new()));
+    let seen = presses.clone();
+    let (panel, mut cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            if let GuidePanelEvent::Handle(exile_app::ui::drag_handle::HandleEvent::DragStart(
+                press,
+            )) = event
+            {
+                seen.borrow_mut().push(*press);
+            }
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
     cx.run_until_parked_with_frame();
     let drawn = cx.debug_bounds("guide-drag-handle").unwrap();
+    cx.simulate_click(drawn.center(), gpui::Modifiers::default());
+    assert_eq!(presses.borrow().len(), 1);
     let areas = panel.read_with(&cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
     assert_inside(areas.grip.get().unwrap(), drawn, scale);

@@ -86,11 +86,10 @@ fn deliver_alarm_notices(
 
 impl Coordinator {
     pub(super) fn apply_qol_settings(&mut self, cx: &mut AsyncApp) {
-        if !Feature::Alarm.is_on(&self.settings) {
-            self.overlays.alarm.cancel_queued();
-            if let Some(alarm) = self.overlays.alarm.take_open() {
-                alarm.close(cx);
-            }
+        if !Feature::Alarm.is_on(&self.settings)
+            && let Some(alarm) = self.overlays.alarm.take()
+        {
+            alarm.close(cx);
         }
         if !Feature::Notepad.is_on(&self.settings) {
             self.edit_quick_note(cx, QolModel::dismiss_quick_note);
@@ -118,67 +117,60 @@ impl Coordinator {
                 .read_with(cx, |model, _| model.debug.game_foreground)
     }
 
-    pub(super) async fn toggle_alarm(&mut self, cx: &mut AsyncApp) {
-        if let Some(alarm) = self.overlays.alarm.take_open() {
-            alarm.close(cx);
-        } else if self.overlays.alarm.is_queued()
-            || (Feature::Alarm.is_on(&self.settings) && self.attached.is_some())
+    pub(super) async fn open_alarm(&mut self, cx: &mut AsyncApp) {
+        if !Feature::Alarm.is_on(&self.settings)
+            || self.overlays.alarm.is_some()
+            || !self.alarm_foreground(cx)
         {
-            if self.overlays.alarm.is_queued() {
-                self.overlays.alarm.cancel_queued();
-            } else {
-                self.overlays.alarm.queue();
-            }
-            self.sync_alarm_foreground(cx).await;
+            return;
+        }
+        let Some(current) = &self.attached else {
+            return;
+        };
+        let tx = self.menu_tx.clone();
+        match AlarmWindow::open(
+            cx,
+            self.qol.model.clone(),
+            current.rect,
+            current.scale,
+            move |window_id, event| {
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Alarm(window_id, event)));
+            },
+        )
+        .await
+        {
+            Ok(popup) => self.overlays.alarm = Some(popup),
+            Err(error) => self.windows.notices.push(UiNotice::failure(
+                "alarm-window",
+                "알람 창을 열지 못했습니다. 다시 시도하세요",
+                error,
+            )),
+        }
+    }
+
+    pub(super) async fn toggle_alarm(&mut self, cx: &mut AsyncApp) {
+        if let Some(alarm) = self.overlays.alarm.take() {
+            alarm.close(cx);
+        } else {
+            self.open_alarm(cx).await;
         }
     }
 
     pub(super) fn close_alarm(&mut self, cx: &mut AsyncApp, window_id: WindowId) {
-        if let Some(alarm) = self
-            .overlays
-            .alarm
-            .take_open_if(|alarm| alarm.id() == window_id)
-        {
+        if let Some(alarm) = self.overlays.alarm.take_if(|alarm| alarm.id() == window_id) {
             alarm.close(cx);
         }
     }
 
-    pub(super) async fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
+    pub(super) fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
         let foreground = self.alarm_foreground(cx);
         for notice in
             deliver_alarm_notices(&mut self.qol.pending_alarm_notices, Vec::new(), foreground)
         {
             self.windows.notices.push(notice);
         }
-        if !foreground {
-            if let Some(alarm) = self.overlays.alarm.take_open() {
-                alarm.close(cx);
-            }
-            return;
-        }
-        if self.overlays.alarm.take_queued(|| true)
-            && Feature::Alarm.is_on(&self.settings)
-            && let Some(current) = &self.attached
-        {
-            let tx = self.menu_tx.clone();
-            match AlarmWindow::open(
-                cx,
-                self.qol.model.clone(),
-                current.rect,
-                current.scale,
-                move |window_id, event| {
-                    let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Alarm(window_id, event)));
-                },
-            )
-            .await
-            {
-                Ok(popup) => self.overlays.alarm.set_open(popup),
-                Err(error) => self.windows.notices.push(UiNotice::failure(
-                    "alarm-window",
-                    "알람 창을 열지 못했습니다. 다시 시도하세요",
-                    error,
-                )),
-            }
+        if !foreground && let Some(alarm) = self.overlays.alarm.take() {
+            alarm.close(cx);
         }
     }
 

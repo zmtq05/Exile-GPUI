@@ -7,11 +7,11 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, WH_MOUSE_LL,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_XBUTTONDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
-use super::dispatch::{HookEvent, modifier_bits_from_sides};
+use super::dispatch::{HookEvent, PrimaryEvent, PrimaryPress, modifier_bits_from_sides};
 use super::foreground::refresh_foreground;
 use super::keyboard::{physical_modifier_sides, queue_key_tap};
 use super::mode::{end_mode, load_mode, mode_from_token, refresh_wheel, wheel_epoch};
@@ -44,6 +44,7 @@ pub(super) fn remove_mouse_hook(s: &mut State) {
 
 pub(super) fn uninstall_mouse_hook(s: &mut State) {
     if s.mouse_hook.is_some() && release_hook(&mut s.mouse_hook, s.unhook_mouse).is_ok() {
+        s.stats.primary_button(PrimaryEvent::Cancel);
         s.controls.clear_menu_ready();
     }
 }
@@ -121,6 +122,21 @@ pub(super) fn handle_mouse_with_modifiers(
             x: mouse.pt.x,
             y: mouse.pt.y,
         };
+        if matches!(
+            message,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP
+        ) && crate::mouse_pos::is_primary(matches!(message, WM_RBUTTONDOWN | WM_RBUTTONUP))
+        {
+            s.stats
+                .primary_button(if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+                    PrimaryEvent::Down(PrimaryPress {
+                        time: mouse.time,
+                        point,
+                    })
+                } else {
+                    PrimaryEvent::Up(point)
+                });
+        }
         if message != WM_MOUSEMOVE
             && !refresh_foreground(s)
             && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP)

@@ -7,7 +7,7 @@
 | `on_event(Up)`, `reset` | `RtRelease(FALSE)`, `RtWheelCancel`, `RtIgnored` | `Short`, `Long`, 응답 없음, 남은 기한과 열림 상태 |
 | `on_hold_event`, `cancel_hold`, `on_deadline` | `HoldDown`, `HoldUp`, `HoldCancel`, `HoldTimer` | 안내와 배치도의 열림, 반복, 시각 순환, 짧은 뗌의 늦은 도착, 열기 전후의 취소 |
 | 두 `KeyMachine`의 `on_hold_event`, `on_deadline`, `cancel_hold` | `PictureDown`, `PictureTick`, `PictureEnd` | 각 키의 원시 응답, 기한, 열림 상태를 한 쌍으로 비교한다. |
-| `Scene::new`, `needs_mouse` | `WriteScene`, `PublishSceneFlag` | 세트 선택 또는 페이지 메모가 마우스를 요구하는지 확인한다. |
+| `Scene::new`, `needs_mouse` | `WriteScene`, `PublishSceneFlag` | 세트 선택, 페이지 메모, 젬 획득 팝업이 마우스 훅을 요청하는지 확인한다. |
 | `Scene::wheel`, `passes_during_paste` | 두 모드의 `WheelInput` | 세트, 메모, 통과 여부. Rust에서도 창 ID와 메모 번호를 확인한다. |
 
 시각은 시작 틱에 대한 부호 있는 오프셋으로 기록한다. `-1`인 기한은 대기 중인 타이머가 없음을 뜻한다. 재시도에서는 한 칸짜리 채널과 재전송 칸에 남은 이벤트를 `RtConsume`, `RtWatchdog`으로 넘긴 뒤 다음 실제 누름을 대조한다. `Pending`과 `Release`는 플랫폼이 보낸다. 코어는 기한에서 이미 `Long`을 반환한 뒤 뗄 때 추가 동작을 반환하지 않는다. 뗄 때 처음 `Long`을 반환한 경우에도 모델은 뒤따르는 `Release`를 요구한다.

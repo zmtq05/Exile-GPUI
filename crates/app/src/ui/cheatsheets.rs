@@ -13,12 +13,15 @@ use exile_core::{
         filter_tab_rows, quick_filters, retain_typed_rows, reward_key, sheet,
     },
     game::Game,
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     input::Mode,
     settings::OverlayKind,
     typed_text::TypedText,
 };
-use exile_platform::{clipboard::ClipboardImage, hook::TextKey};
+use exile_platform::{
+    clipboard::ClipboardImage,
+    hook::{HookHandle, PrimaryButtons, PrimaryPress, TextKey},
+};
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, Rgba,
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId,
@@ -27,6 +30,7 @@ use gpui::{
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 
 use super::{
+    drag_handle::primary_press,
     guide_hint::{DecodedPicture, load_picture},
     keep_all::keep_all,
     rank_digit::RankDigit,
@@ -38,6 +42,7 @@ use crate::copy::{action, feature};
 use crate::overlay::WindowTheme;
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 use crate::session::NoticeLevel;
+use crate::window_mover::Drag;
 
 pub struct UserSheetEntry {
     pub name: String,
@@ -229,6 +234,7 @@ impl RankCell {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheatSheetEvent {
+    DragStart(PrimaryPress),
     SelectPreset(String),
     Close,
     Hover(Option<u64>),
@@ -274,6 +280,7 @@ pub struct CheatSheetView {
     ranked: Option<RankDigit<RankCell>>,
     preset_revision: u64,
     reset_hold: HoldConfirm<()>,
+    drag_enabled: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
@@ -362,6 +369,7 @@ impl CheatSheetView {
             ranked: None,
             preset_revision: 0,
             reset_hold: HoldConfirm::default(),
+            drag_enabled: false,
             game_in_front: Box::new(|_| false),
             user_dir: None,
             clipboard: read_clipboard_image,
@@ -1222,6 +1230,7 @@ impl Render for CheatSheetView {
                     scale,
                 )
                 .debug_selector(move || format!("cheat-sheet-tab-{label}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .pressable(
                     label,
                     true,
@@ -1243,6 +1252,7 @@ impl Render for CheatSheetView {
                 .min_w(theme.px(34., scale))
                 .max_w(theme.px(160., scale))
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 // 시트가 많으면 이름 끝의 번호부터 잘린다.
                 .pressable(
                     Arc::<Path>::from(sheet.path.as_path()),
@@ -1275,11 +1285,15 @@ impl Render for CheatSheetView {
                 scale,
             )
             .debug_selector(|| "cheat-sheet-paste".into())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .pressable(
                 "cheat-sheet-paste",
                 !pasting,
                 cx.listener(|view, _, _, cx| view.paste(cx)),
             )
+        });
+        let start = cx.listener(|_, event, window, cx| {
+            cx.emit(CheatSheetEvent::DragStart(primary_press(event, window)));
         });
         let close = widgets::OverlayTitleBar::new(
             feature::CHEAT_SHEETS,
@@ -1288,6 +1302,9 @@ impl Render for CheatSheetView {
                 cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
             ),
         )
+        .draggable(self.drag_enabled, move |bar| {
+            bar.on_mouse_down(MouseButton::Left, start)
+        })
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
         // 기본값 복원 버튼과 데이터 버전을 제외하고도 캡처 키 세 개가 들어가도록 한다.
@@ -1666,8 +1683,60 @@ pub(crate) struct CheatSheetWindow {
     _subscription: Subscription,
     pub(crate) generation: u64,
     placement: TransientPlacement,
+    position: SheetPosition,
     pub(crate) digits: Option<(u8, u64)>,
     pub(crate) text: Option<u64>,
+}
+
+#[derive(Default)]
+struct SheetPosition {
+    drag: Drag,
+    offset: Option<PhysicalPoint>,
+}
+
+impl SheetPosition {
+    fn rect(&self, client: PhysicalRect, font_size: u8) -> PhysicalRect {
+        let centered = cheat_sheet_rect(client, font_size);
+        let Some(offset) = self.offset else {
+            return centered;
+        };
+        clamp_into(
+            PhysicalRect {
+                x: client.x.saturating_add(offset.x),
+                y: client.y.saturating_add(offset.y),
+                ..centered
+            },
+            client,
+        )
+    }
+
+    fn layout(
+        &mut self,
+        client: PhysicalRect,
+        font_size: u8,
+        cursor: Option<PhysicalPoint>,
+        buttons: PrimaryButtons,
+    ) -> PhysicalRect {
+        let rect = self.rect(client, font_size);
+        let Some((moved, released)) = self.drag.sample(client, cursor, buttons) else {
+            return rect;
+        };
+        let placed = clamp_into(
+            PhysicalRect {
+                x: moved.x,
+                y: moved.y,
+                ..rect
+            },
+            client,
+        );
+        if released {
+            self.offset = Some(PhysicalPoint {
+                x: placed.x.saturating_sub(client.x),
+                y: placed.y.saturating_sub(client.y),
+            });
+        }
+        placed
+    }
 }
 
 fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -1719,6 +1788,7 @@ impl CheatSheetWindow {
             _subscription: subscription,
             generation,
             placement: TransientPlacement::Hidden,
+            position: SheetPosition::default(),
             digits: None,
             text: None,
         })
@@ -1737,6 +1807,7 @@ impl CheatSheetWindow {
             _subscription: Subscription::new(|| {}),
             generation: 0,
             placement: TransientPlacement::Hidden,
+            position: SheetPosition::default(),
             digits: None,
             text: None,
         }
@@ -1865,19 +1936,39 @@ impl CheatSheetWindow {
         });
     }
 
+    pub(crate) fn start_drag(&mut self, press: PrimaryPress) {
+        if let Some(rect) = self.placement.rect() {
+            self.position.drag.start(press, rect);
+        }
+    }
+
+    pub(crate) fn dragging(&self) -> bool {
+        self.position.drag.active()
+    }
+
     pub fn place(
         &mut self,
         cx: &mut AsyncApp,
-        mode: Option<Mode>,
+        hook: Option<&HookHandle>,
         quick_note: bool,
         client: PhysicalRect,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
+        let enabled = hook.is_some_and(|h| h.shared_stats().mouse_hook_installed());
         let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.set_search_input(mode, quick_note, cx)
+            view.set_search_input(hook.map(HookHandle::mode), quick_note, cx);
+            if view.drag_enabled != enabled {
+                view.drag_enabled = enabled;
+                cx.notify();
+            }
         });
-        let rect = cheat_sheet_rect(client, font_size);
+        let rect = if self.dragging() {
+            let (cursor, buttons) = Drag::input(hook);
+            self.position.layout(client, font_size, cursor, buttons)
+        } else {
+            self.position.rect(client, font_size)
+        };
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
     }

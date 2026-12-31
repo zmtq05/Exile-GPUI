@@ -437,6 +437,10 @@ pub mod mouse_pos {
         None
     }
 
+    pub fn message_time() -> u32 {
+        0
+    }
+
     pub fn primary_button_down() -> bool {
         false
     }

@@ -1346,7 +1346,6 @@ fn dragging_or_resetting_the_guide_drops_its_old_screen_position() {
             },
             guide_fade: GuideFadeWatch::default(),
             debug_open: false,
-            tray_calibration: false,
         };
         state.save_window_rect("notepad_in_client", rect, 1, Path::new("app.json"), None);
         assert_eq!(state.saved.value.window_rects["guide"], old);

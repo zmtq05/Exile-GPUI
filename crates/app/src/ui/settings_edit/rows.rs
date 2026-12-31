@@ -1393,6 +1393,9 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
                 "스마트키로 마지막에 확인한 경로석의 정보를 엽니다. 맵 안에서도 위험 모드를 볼 수 있습니다."
             }
         },
+        MapTrackerHideWhenPaused => {
+            "일시정지는 트레이 메뉴에서 켭니다. 숨기지 않아도 맵 기록은 멈춥니다."
+        }
         MapTrackerUntrackedMechanics => {
             "끄면 맵 기록과 포털 리마인더에서 제외합니다. 기존 기록은 유지됩니다."
         }
@@ -1474,7 +1477,6 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         | MapInfoEnabled
         | MapInfoRecallHold
         | MapTrackerEnabled
-        | MapTrackerHideWhenPaused
         | MapTrackerTrackSideAreas
         | MapEventsEnabled
         | MapEventHideoutT1

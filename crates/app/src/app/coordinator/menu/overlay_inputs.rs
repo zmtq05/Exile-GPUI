@@ -49,15 +49,15 @@ impl Coordinator {
             .read_with(cx, |m, _| self.app_state.guide_visible(&m.session));
         let active = WidgetActive {
             guide,
-            cheatsheets: self.overlays.cheatsheet.is_open(),
-            anoints: self.overlays.anoints.is_open(),
+            cheatsheets: self.overlays.cheatsheet.is_some(),
+            anoints: self.overlays.anoints.is_some(),
             notepad: self.app_state.saved.value.notepad_visible
                 && self
                     .qol
                     .model
                     .read_with(cx, |data, _| data.notes.has_pinned_tab()),
-            alarm: self.overlays.alarm.is_open() || self.overlays.alarm.is_queued(),
-            map_tracker: self.overlays.map_tracker.is_open(),
+            alarm: self.overlays.alarm.is_some(),
+            map_tracker: self.overlays.map_tracker.is_some(),
         };
         match OpenMenuWidget::open(
             cx,
@@ -144,25 +144,6 @@ impl Coordinator {
     }
 
     pub(super) async fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
-        if self.settings.cheatsheets.enabled
-            && self.overlays.cheatsheet.take_queued(|| {
-                self.foreground_epoch.accepts(generation)
-                    && self.attached.as_ref().is_some_and(Attached::in_foreground)
-            })
-        {
-            self.open_cheatsheet(cx).await;
-        }
-        if self.settings.anoints.enabled
-            && self.overlays.anoints.take_queued(|| {
-                self.foreground_epoch.accepts(generation)
-                    && self.attached.as_ref().is_some_and(Attached::in_foreground)
-            })
-        {
-            self.open_anoints(cx).await;
-        }
-        if self.foreground_epoch.accepts(generation) {
-            self.sync_pending_map_tracker_open(cx).await;
-        }
         if self.foreground_epoch.accepts(generation)
             && self.attached.as_ref().is_some_and(Attached::in_foreground)
         {
@@ -286,6 +267,7 @@ impl Coordinator {
             return;
         };
         match event {
+            CheatSheetEvent::DragStart(press) => popup.start_drag(press),
             CheatSheetEvent::SelectPreset(id) => {
                 self.edit_preset(cx, |model| model.betrayal.select(&id));
             }

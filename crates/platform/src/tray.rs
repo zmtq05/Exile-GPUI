@@ -573,7 +573,7 @@ mod tests {
         let mut menu = Menu::new().unwrap();
         let status = menu.item("대기", false).unwrap();
         menu.separator().unwrap();
-        let item = menu.item("로그 멈춤", true).unwrap();
+        let item = menu.item("게임 로그 읽기 일시정지", true).unwrap();
         assert_ne!(item.id(), status.id());
         status.set_text("연결");
         item.set_checked(true);

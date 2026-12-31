@@ -114,7 +114,6 @@ struct RuntimeAppState {
     saved: Loaded<AppState>,
     guide_fade: GuideFadeWatch,
     debug_open: bool,
-    tray_calibration: bool,
 }
 
 #[derive(Default)]
@@ -222,21 +221,6 @@ impl RuntimeAppState {
 
     fn notepad_visible(&self, settings: &QolSettings, held: bool) -> bool {
         settings.notepad_enabled && (self.saved.value.notepad_visible || held)
-    }
-
-    fn take_tray_calibration(
-        &mut self,
-        foreground: impl FnOnce() -> bool,
-        generation: u64,
-    ) -> Option<MenuInput> {
-        if !self.tray_calibration || !foreground() {
-            return None;
-        }
-        self.tray_calibration = false;
-        Some(MenuInput::Ui {
-            event: SearchMenuEvent::Calibrate { opening_id: None },
-            generation,
-        })
     }
 
     fn toggle_window(
@@ -781,7 +765,7 @@ const CRASH_NOTICE_KEY: &str = "crash";
 fn crash_notice() -> UiNotice {
     UiNotice::new(
         CRASH_NOTICE_KEY,
-        "지난번에 앱이 오류로 종료되었습니다. 트레이 메뉴 ‘설정 폴더 열기’의 logs 폴더에 기록이 있습니다",
+        "지난번에 앱이 오류로 종료되었습니다. 설정 > 고급 설정 > 설정 폴더 열기의 logs 폴더에 기록이 있습니다",
         NoticeLevel::Error,
     )
 }

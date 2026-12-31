@@ -250,11 +250,6 @@ function Test-TrayMenu([string]$TrayText, [string]$Row) {
             $source = $sources[$Matches[1]]
             $pattern = '(?m)^\s*(?:pub const {0}:\s*&str\s*=|{0}\s*=\s*\w+:)\s*"([^"]+)"' -f $Matches[2]
             Get-CodeMatch $trayRel $source $pattern $arg
-        } elseif ($arg -ceq 'anoints_name' -and $TrayText -cmatch 'let\s+anoints_name\s*=\s*feature::anoints\(game\);') {
-            foreach ($game in 'Poe1', 'Poe2') {
-                $pattern = 'fn anoints\([^}]+Game::' + $game + '\s*=>\s*"([^"]+)"'
-                Get-CodeMatch $namesRel $namesText $pattern "anoints($game)"
-            }
         } else {
             Add-CheckError "${trayRel}: unresolved tray label '$arg'"
         }

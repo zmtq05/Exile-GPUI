@@ -12,7 +12,7 @@ use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
-        SavedWindow,
+        MenuInput, SavedWindow,
         item_menu::{ItemMenuChoice, OpenItemMenu},
         lab_import::POELAB,
         pumps::sample_campaign_timer,
@@ -33,6 +33,7 @@ use crate::{
         item_menu::{ItemMenuWindow, icon_row_fits},
         menu_widget::WidgetCommand,
         notepad::QolModel,
+        search_menu::SearchMenuEvent,
         settings_window::SettingsWindow,
         theme::Theme,
         toast::PublishedNotice,
@@ -146,7 +147,7 @@ impl Coordinator {
         if !self.settings.cheatsheets.enabled {
             return;
         }
-        if self.overlays.cheatsheet.is_open() {
+        if self.overlays.cheatsheet.is_some() {
             self.close_cheatsheet(cx);
         } else {
             self.open_cheatsheet(cx).await;
@@ -190,7 +191,10 @@ impl Coordinator {
             WidgetCommand::Anoints => self.toggle_anoints(cx).await,
             WidgetCommand::MapTracker => self.toggle_map_tracker(cx).await,
             WidgetCommand::Calibrate => {
-                return self.handle_tray_command(cx, TrayCommand::Calibrate).await;
+                let _ = self.menu_tx.try_send(MenuInput::Ui {
+                    event: SearchMenuEvent::Calibrate { opening_id: None },
+                    generation: self.foreground_epoch.current(),
+                });
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit).await,
             WidgetCommand::QuickNote => {
@@ -722,5 +726,25 @@ mod tests {
             "{}",
             summary.text
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quick_menu_calibrate_enqueues_calibration_for_current_generation() {
+        use crate::app::coordinator::user_window_tests;
+        let mut app = gpui::TestAppContext::single();
+        let mut c = user_window_tests::coordinator(&mut app);
+        c.attached = Some(user_window_tests::attached());
+        let mut cx = app.to_async();
+        let executor = app.foreground_executor();
+        let quit = executor.block_on(c.handle_widget_command(&mut cx, WidgetCommand::Calibrate));
+        assert!(!quit);
+        assert!(matches!(
+            c.inbox.next(None, || false),
+            Some(MenuInput::Ui {
+                event: SearchMenuEvent::Calibrate { opening_id: None },
+                generation,
+            }) if generation == c.foreground_epoch.current()
+        ));
     }
 }
