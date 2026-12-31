@@ -38,6 +38,7 @@ use super::{
 pub(super) struct GuideArea {
     hides_guide: bool,
     in_town: bool,
+    pub(super) confirmed: bool,
 }
 
 /// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
@@ -261,6 +262,7 @@ impl Session {
                 .areas
                 .get(area)
                 .is_some_and(|area| area.is_town),
+            confirmed: true,
         };
         self.guide_area = Some(observed);
         observed
@@ -923,6 +925,9 @@ impl Session {
             LogStatus::Healthy => log::info!("게임 로그를 다시 읽습니다"),
             LogStatus::Unreadable { .. } | LogStatus::Stale { .. } => {
                 self.layout_waits_for_area = true;
+                if let Some(area) = &mut self.guide_area {
+                    area.confirmed = false;
+                }
                 log::warn!("[paths] log_file 상태: {}", self.log_status_label());
             }
         }
@@ -1006,8 +1011,9 @@ impl Session {
 
     pub(crate) fn town_confirmed(&self) -> bool {
         !self.log_paused
-            && !self.layout_waits_for_area
-            && self.guide_area.is_some_and(|area| area.in_town)
+            && self
+                .guide_area
+                .is_some_and(|area| area.confirmed && area.in_town)
     }
 
     pub(crate) fn in_town(&self) -> bool {

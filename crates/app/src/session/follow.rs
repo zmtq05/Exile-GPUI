@@ -34,6 +34,9 @@ impl Session {
         self.begin_login();
         self.area_since_login = false;
         self.layout_waits_for_area = true;
+        if let Some(area) = &mut self.guide_area {
+            area.confirmed = false;
+        }
     }
 
     pub(super) fn begin_login(&mut self) {

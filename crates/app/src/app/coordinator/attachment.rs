@@ -1434,6 +1434,27 @@ mod once_tests {
     }
 
     #[gpui::test]
+    fn reconnecting_in_town_restores_smart_key_hint_until_log_breaks(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        enter(&mut c, &mut cx, "1_1_town");
+        c.model.update(&mut cx, |m, _| {
+            m.session.attach_log();
+            m.session.restore_guide_area(&"1_1_town".into());
+        });
+        c.sync_connected_notice(&cx);
+        assert_eq!(c.windows.notices.queue_mut().keys(), [SmartKey.key()]);
+        c.model.update(&mut cx, |m, _| {
+            m.session.apply_log_status(LogStatus::Stale {
+                path: "Client.txt".into(),
+            });
+        });
+        c.sync_connected_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+    }
+
+    #[gpui::test]
     async fn changed_key_replaces_waiting_hint_and_retires_shown_hint(app: &mut TestAppContext) {
         let mut c = coordinator(app);
         let mut cx = app.to_async();
