@@ -14,6 +14,7 @@ import argparse
 import fcntl
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -43,12 +44,23 @@ SCRIPTS = [
     ["tools/tests/owner-game.ps1"],
     ["tools/owner-checks.ps1", "-SmokeTest"],
 ]
+# Wine의 글꼴 조회는 여러 스레드가 함께 부르면 가끔 프로세스가 죽는다.
+ONE_AT_A_TIME = "platform/lib::fonts::tests::"
 SCREEN = ["-screen", "0", "1920x1080x24", "-nolisten", "tcp"]
 
 
 def run(*args, **kwargs):
     print("+", *args, file=sys.stderr, flush=True)
     return subprocess.run([str(a) for a in args], check=True, **kwargs)
+
+
+def as_caller(env):
+    """sudo로 실행했으면 저장소의 코드를 루트가 아닌 원래 사용자로 돌린다."""
+    if "SUDO_UID" not in env:
+        return {"env": env}
+    user = pwd.getpwuid(int(env["SUDO_UID"]))
+    own = {"HOME": user.pw_dir, "USER": user.pw_name, "PATH": f"{user.pw_dir}/.cargo/bin:{env['PATH']}"}
+    return {"env": env | own, "user": user.pw_uid, "group": user.pw_gid, "extra_groups": []}
 
 
 def stamp():
@@ -62,7 +74,7 @@ def setup():
     env |= {"DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
     run("apt-get", "update", env=env)
     run(*apt, "debootstrap", "gcc-mingw-w64-x86-64", "dotnet-sdk-10.0", "python3-fonttools", env=env)
-    run("rustup", "target", "add", TARGET, cwd=REPO)
+    run("rustup", "target", "add", TARGET, cwd=REPO, **as_caller(dict(os.environ)))
 
     STAMP.unlink(missing_ok=True)
     if str(HOME) in Path("/proc/self/mounts").read_text(encoding="utf-8"):
@@ -98,7 +110,7 @@ def mount():
     subprocess.run(["mount", "-t", "tmpfs", "tmpfs", ROOT / "tmp"], check=True)
 
 
-def copy_working_tree():
+def copy_working_tree(built):
     copy = DRIVE_Z / str(REPO).lstrip("/")
     shutil.rmtree(copy, ignore_errors=True)
     copy.mkdir(parents=True)
@@ -107,10 +119,11 @@ def copy_working_tree():
     files = b"\0".join(f for f in files if os.path.lexists(os.path.join(os.fsencode(REPO), f)) and f)
     pack = subprocess.run(["tar", "--null", "-T", "-", "-c"], cwd=REPO, input=files, check=True, stdout=subprocess.PIPE)
     subprocess.run(["tar", "-x"], cwd=copy, input=pack.stdout, check=True)
-    built = copy / "target" / TARGET
-    (built / "tmp").mkdir(parents=True)
-    (built / "debug").mkdir()
-    subprocess.run(["mount", "--bind", "-o", "ro", REPO / "target" / TARGET / "debug", built / "debug"], check=True)
+    target = copy / "target" / TARGET
+    (target / "tmp").mkdir(parents=True)
+    if built:
+        (target / "debug").mkdir()
+        subprocess.run(["mount", "--bind", "-o", "ro", REPO / "target" / TARGET / "debug", target / "debug"], check=True)
 
 
 def windows(path):
@@ -134,6 +147,7 @@ class Wine:
             "WINEPREFIX": "/wine",
             "WINEDEBUG": os.environ.get("WINEDEBUG", "-all"),
             "WINEDLLOVERRIDES": "mshtml=;winemenubuilder.exe=d",
+            "CI": "1",  # 격리된 윈도우 스테이션을 못 만들면 클립보드 테스트가 건너뛰지 않고 실패한다
             "RUST_BACKTRACE": os.environ.get("RUST_BACKTRACE", "0"),
         }
 
@@ -190,7 +204,7 @@ def prepare():
 
 def cargo(command, *args, **kwargs):
     env = os.environ | EXE_BELOW_UPDATE_ZIP_LIMIT
-    return run("cargo", command, "--target", TARGET, *args, cwd=REPO, env=env, **kwargs)
+    return run("cargo", command, "--target", TARGET, *args, cwd=REPO, **as_caller(env), **kwargs)
 
 
 def executables():
@@ -212,7 +226,8 @@ def gaps():
 
 def invariants():
     # Wine은 리눅스 프로세스의 종료 코드를 받지 못해 cargo를 부르는 테스트를 돌릴 수 없다.
-    return subprocess.run(["cargo", "test", "-p", "exile-app", "--test", "invariants"], cwd=REPO).returncode == 0
+    command = ["cargo", "test", "-p", "exile-app", "--test", "invariants"]
+    return subprocess.run(command, cwd=REPO, **as_caller(dict(os.environ))).returncode == 0
 
 
 def libtest(wine, known, built, names, manual):
@@ -222,7 +237,11 @@ def libtest(wine, known, built, names, manual):
         if label == "app/invariants":
             continue
         flags = ["--ignored"] if manual else []
-        listed = wine.wine(["wine", windows(exe), "--list", *flags], package, 60)[1]
+        code, listed = wine.wine(["wine", windows(exe), "--list", *flags], package, 60)
+        if code != 0:
+            failed.append(f"{label} (목록 조회 {code})")
+            print(f"{label}: 테스트 목록을 읽지 못함\n{listed[-20000:]}")
+            continue
         every = re.findall(r"^(.+): test$", listed, re.M)
         gone -= {f"{label}::{test}" for test in every}
         tests = [f"{label}::{test}" for test in every if not names or any(name in test for name in names)]
@@ -235,8 +254,14 @@ def libtest(wine, known, built, names, manual):
                 flags += ["--skip", test.removeprefix(f"{label}::")]
         if not tests:
             continue
+        alone = [test.removeprefix(f"{label}::") for test in tests if test.startswith(ONE_AT_A_TIME)]
         flags += names
+        if alone:
+            flags += ["--skip", ONE_AT_A_TIME.removeprefix(f"{label}::")]
         code, output = wine.wine(["wine", windows(exe), *flags], package, 300)
+        if alone:
+            alone_code, more = wine.wine(["wine", windows(exe), "--test-threads=1", "--exact", *alone], package, 60)
+            code, output = code or alone_code, output + more
         results = dict(re.findall(r"^test (.+?)(?: - should panic)? \.\.\. .*?(ok|FAILED|ignored)\b.*$", output, re.M))
         bad, good = [], 0
         for name in tests:
@@ -273,7 +298,8 @@ def libtest(wine, known, built, names, manual):
 
 
 def scripts(wine, known):
-    good = subprocess.run([HOME / "tools/pwsh", "-NoProfile", "-File", NATIVE_SCRIPT], cwd=REPO).returncode == 0
+    command = [HOME / "tools/pwsh", "-NoProfile", "-File", NATIVE_SCRIPT]
+    good = subprocess.run(command, cwd=REPO, **as_caller(dict(os.environ))).returncode == 0
     print(f"{NATIVE_SCRIPT}: {'통과' if good else '실패'}")
     for script in SCRIPTS:
         name = "scripts::" + " ".join(script)
@@ -311,7 +337,7 @@ def main():
 
     built = [] if options.command == "scripts" else list(executables())
     fresh_prefix()
-    copy_working_tree()
+    copy_working_tree(built)
     known, good = gaps(), True
     if options.command == "all":
         cargo("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
