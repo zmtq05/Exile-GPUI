@@ -358,7 +358,6 @@ PY
 jobs=${TLC_JOBS:-1}
 if [[ $mode == --check && $jobs != 1 ]]; then
     [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid TLC_JOBS: $jobs" >&2; exit 1; }
-    # Each model owns its directory. Its negative controls rewrite RustEvents.tla in order.
     export -f replay_model
     export work root jar python negative
     status=0

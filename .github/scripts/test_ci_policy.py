@@ -26,6 +26,12 @@ def copy_datapack_rules(work):
     shutil.copyfile(Path(__file__).with_name("datapack.jq"), scripts / "datapack.jq")
 
 
+def ci_jobs():
+    ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    parts = re.split(r"^  ([\w-]+):\s*$", ci.split("\njobs:\n", 1)[1], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
 def rust_cache_save_ifs(text):
     """Return {job_id: [save_if_value_or_None, ...]} for jobs using Swatinem/rust-cache."""
     lines = text.splitlines()
@@ -170,30 +176,29 @@ class CiPolicyTest(unittest.TestCase):
         self.assertLessEqual({"SkipRust", "SkipFormal", "Fast"}, set(result.stdout.splitlines()))
 
     def test_pipeline_suites_run_in_required_ci_and_fast_local_checks(self):
-        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        scripts = re.split(r"\n  \S", ci.split("\n  scripts:\n", 1)[1], maxsplit=1)[0]
+        jobs = ci_jobs()
+        scripts = jobs["scripts"].splitlines()
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         fast = local.split("if (!$SkipFormal", 1)[0]
-        self.assertIn("    needs: changes", scripts.splitlines())
-        self.assertIn("        working-directory: .github/scripts", scripts.splitlines())
-        self.assertIn("          SUITES: ${{ needs.changes.outputs.python }}", scripts.splitlines())
-        self.assertIn('          python3 -m unittest "${suites[@]}"', scripts.splitlines())
-        self.assertIn("        if: needs.changes.outputs.market == 'true'", scripts.splitlines())
-        self.assertIn("        if: needs.changes.outputs.publish == 'true'", scripts.splitlines())
-        self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"(?m)^    needs: \[.*\bscripts\b")
+        self.assertIn("    needs: changes", scripts)
+        self.assertIn("        working-directory: .github/scripts", scripts)
+        self.assertIn("          SUITES: ${{ needs.changes.outputs.python }}", scripts)
+        self.assertIn('          python3 -m unittest "${suites[@]}"', scripts)
+        self.assertIn("        if: needs.changes.outputs.market == 'true'", scripts)
+        self.assertIn("        if: needs.changes.outputs.publish == 'true'", scripts)
+        self.assertRegex(jobs["ci-ok"], r"(?m)^    needs: \[.*\bscripts\b")
         self.assertIn("    Invoke-Check { python -m unittest discover -s .github/scripts }", fast.splitlines())
         for suite in ("essences", "map-mods", "extract", "datapack"):
             command = f"-m unittest discover -s tools/{suite}"
-            self.assertIn(f"      - run: python3 {command}", scripts.splitlines())
+            self.assertIn(f"      - run: python3 {command}", scripts)
             self.assertIn(f"    Invoke-Check {{ python {command} }}", fast.splitlines())
 
     def test_core_checks_run_in_required_ubuntu_and_full_local_checks(self):
-        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        ubuntu = re.split(r"\n  \S", ci.split("\n  ubuntu:\n", 1)[1], maxsplit=1)[0]
+        ubuntu = ci_jobs()["ubuntu"].splitlines()
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         command = "bash tools/formal-traces/run.sh --check"
-        self.assertIn(f"        run: {command}", ubuntu.splitlines())
-        self.assertIn("        run: python3 tools/datapack/check_core.py", ubuntu.splitlines())
+        self.assertIn(f"        run: {command}", ubuntu)
+        self.assertIn("        run: python3 tools/datapack/check_core.py", ubuntu)
         rust = local.split("if (!$SkipRust -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
         self.assertIn("Invoke-Check { python tools/datapack/check_core.py --pack-only }", rust)
         formal = local.split("if (!$SkipFormal -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
@@ -391,16 +396,14 @@ class CiPolicyTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"steps\.filter\.outputs\.(\w+)", ci)), classify([]).keys())
 
     def test_every_ci_job_has_a_time_limit(self):
-        ci = (WORKFLOWS / "ci.yml").read_text("utf8")
-        jobs = re.split(r"^  ([\w-]+):\s*$", ci.split("\njobs:\n")[1], flags=re.M)
-        self.assertIn("ci-ok", jobs[1::2])
-        for name, body in zip(jobs[1::2], jobs[2::2], strict=True):
+        jobs = ci_jobs()
+        self.assertIn("ci-ok", jobs)
+        for name, body in jobs.items():
             with self.subTest(job=name):
                 self.assertRegex(body, r"(?m)^    timeout-minutes: [1-9]\d*$")
 
     def test_windows_matrix_keeps_workspace_checks(self):
-        ci = (WORKFLOWS / "ci.yml").read_text("utf8")
-        windows = ci.split("\n  windows:\n")[1].split("\n  windows-release:\n")[0]
+        windows = ci_jobs()["windows"]
         self.assertIn("        suite: [checks, unit, app]", windows.splitlines())
         self.assertNotIn("continue-on-error", windows)
         self.assertIn("      - run: python .github/scripts/windows_tests.py ${{ matrix.suite }}", windows.splitlines())
@@ -417,14 +420,15 @@ class CiPolicyTest(unittest.TestCase):
         def package(name, *targets):
             return {"name": name, "targets": [{"kind": ["test"], "name": t} for t in targets]}
 
+        app = package("exile-app", "ui", "logic", "new_app_test")
+        app["targets"].extend({"kind": [kind], "name": kind} for kind in ("lib", "bin", "example"))
         packages = [
             package("exile-core", "core", "mutant_kills"),
             package("datapack-build", "datapack", "mutant_kills"),
-            package("exile-app", "ui", "logic", "new_app_test"),
+            app,
             package("exile-platform", "capture"),
             package("new-crate", "another_test", "logic"),
         ]
-        packages[2]["targets"].extend([{"kind": [kind], "name": kind} for kind in ("lib", "bin", "example")])
         expected = {
             "checks": ["--bins", "--test", "core", "--test", "datapack", "--test", "mutant_kills"],
             "unit": ["--lib", "--test", "another_test", "--test", "capture"],

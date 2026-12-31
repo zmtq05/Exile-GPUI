@@ -1,27 +1,26 @@
-"""Group Windows tests by the libraries each runner already builds."""
-
 import json
 import subprocess
 import sys
 
+INTEGRATION_SUITES = {
+    "datapack-build": "checks",
+    "exile-core": "checks",
+    "exile-app": "app",
+}
+
 
 def test_groups(packages):
     groups = {"checks": ["--bins"], "unit": ["--lib"], "app": []}
-    owners = {}
-    # --workspace --test NAME builds every target with that name. Assign it once,
-    # even if Cargo lists packages in different orders on different runners.
+    suite_by_test = {}
+    # --workspace --test NAME selects matching targets across all workspace members.
     for package in sorted(packages, key=lambda p: p["name"]):
-        suite = {
-            "datapack-build": "checks",
-            "exile-app": "app",
-            "exile-core": "checks",
-        }.get(package["name"], "unit")
+        suite = INTEGRATION_SUITES.get(package["name"], "unit")
         for target in package["targets"]:
             if "test" in target["kind"]:
-                owners.setdefault(target["name"], suite)
-    for name, suite in sorted(owners.items()):
+                suite_by_test.setdefault(target["name"], suite)
+    for name, suite in sorted(suite_by_test.items()):
         groups[suite].extend(["--test", name])
-    if "ui" not in owners or not groups["app"]:
+    if "ui" not in suite_by_test or not groups["app"]:
         raise ValueError("Missing UI test target or empty app test group")
     return groups
 
