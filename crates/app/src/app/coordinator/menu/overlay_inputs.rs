@@ -267,7 +267,7 @@ impl Coordinator {
             return;
         };
         match event {
-            CheatSheetEvent::DragStart => popup.start_drag(),
+            CheatSheetEvent::DragStart(press) => popup.start_drag(press),
             CheatSheetEvent::SelectPreset(id) => {
                 self.edit_preset(cx, |model| model.betrayal.select(&id));
             }

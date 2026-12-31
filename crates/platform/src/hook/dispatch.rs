@@ -287,7 +287,6 @@ pub struct HookStats {
     pub last_install_error: AtomicU32,
     /// 비트 0은 마우스 훅 설치, 비트 1은 휠 게이트 활성 상태다.
     pub mouse_state: AtomicU8,
-    primary_releases: AtomicU64,
     primary: Mutex<PrimaryButtons>,
     primary_lost: AtomicBool,
     pub(super) focus_taken: AtomicU64,
@@ -297,9 +296,6 @@ pub struct HookStats {
 
 impl HookStats {
     pub(super) fn primary_button(&self, event: PrimaryEvent) {
-        if !matches!(event, PrimaryEvent::Down(_)) {
-            self.primary_releases.fetch_add(1, Ordering::Relaxed);
-        }
         let Ok(mut buttons) = self.primary.try_lock() else {
             self.primary_lost.store(true, Ordering::Release);
             return;
@@ -316,15 +312,14 @@ impl HookStats {
 
     pub fn primary_buttons(&self) -> PrimaryButtons {
         let buttons = self.primary.lock().expect("primary buttons");
-        if self.primary_lost.load(Ordering::Acquire) || self.primary_releases().is_none() {
+        if self.primary_lost.load(Ordering::Acquire) || !self.mouse_hook_installed() {
             return PrimaryButtons::default();
         }
         *buttons
     }
 
-    pub fn primary_releases(&self) -> Option<u64> {
-        (self.mouse_state.load(Ordering::Acquire) & 1 != 0)
-            .then(|| self.primary_releases.load(Ordering::Relaxed))
+    pub fn mouse_hook_installed(&self) -> bool {
+        self.mouse_state.load(Ordering::Acquire) & 1 != 0
     }
 
     pub fn take_counts(&self) -> SafetyCounts {
@@ -1555,7 +1550,7 @@ mod tests {
         stats.primary_button(PrimaryEvent::Up(press.point));
         drop(read);
         assert_eq!(stats.primary_buttons(), PrimaryButtons::default());
-        assert_eq!(stats.primary_releases(), Some(1));
+        assert!(stats.mouse_hook_installed());
         let next = PrimaryPress { time: 8, ..press };
         stats.primary_button(PrimaryEvent::Down(next));
         assert_eq!(stats.primary_buttons().held, Some(next));
