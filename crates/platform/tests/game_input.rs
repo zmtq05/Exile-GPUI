@@ -22,11 +22,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, SetFocus, VK_CONTROL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, GetWindowTextW, GetWindowThreadProcessId, HMENU, MSG, PM_REMOVE, PeekMessageW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos, TranslateMessage, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_POPUP,
-    WS_VISIBLE, WindowFromPoint,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+    GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId, HMENU, MSG,
+    PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos,
+    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -351,8 +351,12 @@ fn click(at: (i32, i32)) {
         });
     };
     move_to(at);
-    // SAFETY: 좌표만 넘긴다.
-    assert_ours(unsafe { WindowFromPoint(POINT { x: at.0, y: at.1 }) });
+    let mut cursor = POINT::default();
+    // SAFETY: 유효한 출력 포인터와 그 결과 좌표만 넘긴다.
+    assert_ours(unsafe {
+        GetCursorPos(&mut cursor).unwrap();
+        WindowFromPoint(cursor)
+    });
     button(MOUSEEVENTF_LEFTDOWN);
     button(MOUSEEVENTF_LEFTUP);
 }
