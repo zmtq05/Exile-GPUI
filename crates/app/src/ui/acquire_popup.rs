@@ -763,12 +763,11 @@ mod tests {
             buttons,
         );
         assert_eq!((dropped.x, dropped.y), (-800, 50));
-        assert!(drag.active());
+        assert!(!drag.active());
         assert_eq!(
             position.layout(client, (160, 80), &mut drag, None, buttons),
             dropped
         );
-        assert!(!drag.active());
         assert_eq!(latest, Some(1), "the release is the first save request");
         queue.borrow_mut().take().unwrap().shutdown();
         let done = rx.try_recv().unwrap();

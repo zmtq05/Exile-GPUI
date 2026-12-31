@@ -73,14 +73,6 @@ struct Placed {
     waiting: bool,
 }
 
-fn last_drag_release(
-    input: Option<(PhysicalRect, PrimaryButtons)>,
-    mut poll: impl FnMut(PhysicalRect, PrimaryButtons) -> Option<PhysicalRect>,
-) -> Option<PhysicalRect> {
-    let (client, buttons) = input?;
-    std::iter::from_fn(|| poll(client, buttons)).last()
-}
-
 impl Coordinator {
     fn drag_snapshot(&self) -> Option<(PhysicalRect, PrimaryButtons)> {
         let current = self.attached.as_ref()?;
@@ -101,7 +93,7 @@ impl Coordinator {
         cx: &mut AsyncApp,
         input: Option<(PhysicalRect, PrimaryButtons)>,
     ) {
-        let released = last_drag_release(input, |client, buttons| {
+        let released = input.and_then(|(client, buttons)| {
             self.overlays
                 .cheatsheet
                 .as_mut()?
@@ -111,30 +103,24 @@ impl Coordinator {
             self.qol.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
         }
-        if released.is_some() {
-            self.save_window_rect(cx, CHEATSHEET_IN_CLIENT, released);
-        }
+        self.save_drag_release(cx, CHEATSHEET_IN_CLIENT, released);
     }
 
     pub(super) fn close_current_alarm(&mut self, cx: &mut AsyncApp) {
         if let Some(mut alarm) = self.overlays.alarm.take() {
-            let released = last_drag_release(self.drag_snapshot(), |client, buttons| {
-                alarm.poll_drag(cx, Some(client), None, buttons)
-            });
-            if released.is_some() {
-                self.save_window_rect(cx, ALARM_IN_CLIENT, released);
-            }
+            let released = self
+                .drag_snapshot()
+                .and_then(|(client, buttons)| alarm.poll_drag(cx, Some(client), None, buttons));
+            self.save_drag_release(cx, ALARM_IN_CLIENT, released);
             alarm.close(cx);
         }
     }
 
     pub(super) fn save_acquire_drag(&mut self, cx: &AsyncApp, popup: &mut AcquireWindow) {
-        let released = last_drag_release(self.drag_snapshot(), |client, buttons| {
-            popup.poll_release(client, buttons)
-        });
-        if released.is_some() {
-            self.save_window_rect(cx, ACQUIRE_ON_SCREEN, released);
-        }
+        let released = self
+            .drag_snapshot()
+            .and_then(|(client, buttons)| popup.poll_release(client, buttons));
+        self.save_drag_release(cx, ACQUIRE_ON_SCREEN, released);
     }
 
     pub(super) fn sync_presets(&mut self, cx: &mut AsyncApp) {
@@ -325,11 +311,7 @@ impl Coordinator {
         mut buttons: PrimaryButtons,
     ) -> bool {
         buttons.held = None;
-        let mut moved = self.poll_movers_at(cx, Some(client), None, buttons);
-        while self.guide_mover.dragging() || self.notepad_mover.dragging() {
-            moved |= self.poll_movers_at(cx, Some(client), None, buttons);
-        }
-        moved
+        self.poll_movers_at(cx, Some(client), None, buttons)
     }
 
     fn poll_movers_at(
@@ -398,9 +380,7 @@ impl Coordinator {
             (ALARM_IN_CLIENT, alarm_saved),
             (CHEATSHEET_IN_CLIENT, cheatsheet_saved),
         ] {
-            if rect.is_some() {
-                self.save_window_rect(cx, key, rect);
-            }
+            self.save_drag_release(cx, key, rect);
         }
         guide_moved
     }
@@ -413,6 +393,12 @@ impl Coordinator {
             Panel::Notepad,
             self.shown.guide,
         ))
+    }
+
+    fn save_drag_release(&mut self, cx: &AsyncApp, key: &str, released: Option<PhysicalRect>) {
+        if let Some(rect) = released {
+            self.save_window_rect(cx, key, Some(rect));
+        }
     }
 
     fn save_window_rect(&mut self, cx: &AsyncApp, key: &str, rect: Option<PhysicalRect>) {
