@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "908cf926b6bea707ef4dfd0813fe2dfd",
-  "pr_number": 460,
-  "head_sha": "3039d2e7555f4caea90d905c86d17b36f6cfba59",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3039d2e`\n\n이전 P3 지적 1건이 남아 있습니다. 키보드 입력의 포커스 확인은 추가됐지만, 마우스 이동 후 대기 중 커서가 다른 앱으로 옮겨지면 검사한 위치와 실제 클릭 위치가 달라져 해당 앱에 클릭이 전달될 수 있습니다. #457의 호스트 root 권한 문제도 남아 있습니다.",
-  "comments": []
+  "request_id": "d0f6f912f238461cc9cadacd435f36e0",
+  "pr_number": 463,
+  "head_sha": "f3e18eb8e64386e3626df29020b4b2cc2fa04745",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f3e18eb`\n\n새 P3 지적이 1건 있습니다. 재연결 시 안내 누락은 해결됐습니다. 닫힌 가이드 선택 창을 스마트키로 여는 동작을 사용 완료로 기록하는 정책은 의도적으로 유지됐습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/session/guide.rs",
+      "line": 929,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 로그 읽기가 복구돼도 마을 안내가 누락됩니다**\n\n로그 읽기가 일시 실패한 뒤 복구되어 현재 마을의 `InitialArea`가 도착하면, 지역 정보는 즉시 반영되지만 앞서 큐에 들어간 `Unreadable` 상태는 나중에 처리될 수 있습니다. 이미 확인된 마을을 다시 미확인으로 바꾼 뒤 `Healthy`가 이를 복원하지 않으므로 다음 지역 이동까지 스마트키 안내가 표시되지 않습니다."
+    }
+  ]
 }
