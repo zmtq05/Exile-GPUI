@@ -229,7 +229,7 @@ impl RankCell {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheatSheetEvent {
-    DragStart(PhysicalPoint),
+    DragStart,
     SelectPreset(String),
     Close,
     Hover(Option<u64>),
@@ -251,6 +251,12 @@ const WHEEL_LINE_PX: f32 = 40.;
 enum ActiveTab {
     Builtin(SheetTab),
     User(usize),
+}
+
+#[derive(Clone, Copy)]
+struct TitlePress {
+    grab: PhysicalPoint,
+    releases: u64,
 }
 
 pub struct CheatSheetView {
@@ -275,7 +281,7 @@ pub struct CheatSheetView {
     ranked: Option<RankDigit<RankCell>>,
     preset_revision: u64,
     reset_hold: HoldConfirm<()>,
-    title_press: Option<u64>,
+    title_press: Option<TitlePress>,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
@@ -1292,12 +1298,15 @@ impl Render for CheatSheetView {
             )
         });
         let start = cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
-            view.title_press = Some(exile_platform::mouse_pos::primary_releases());
             let scale = window.scale_factor();
-            cx.emit(CheatSheetEvent::DragStart(PhysicalPoint {
-                x: (f32::from(event.position.x) * scale).round() as i32,
-                y: (f32::from(event.position.y) * scale).round() as i32,
-            }));
+            view.title_press = Some(TitlePress {
+                grab: PhysicalPoint {
+                    x: (f32::from(event.position.x) * scale).round() as i32,
+                    y: (f32::from(event.position.y) * scale).round() as i32,
+                },
+                releases: exile_platform::mouse_pos::primary_releases(),
+            });
+            cx.emit(CheatSheetEvent::DragStart);
         });
         let release = cx.listener(Self::release_title);
         let release_out = cx.listener(Self::release_title);
@@ -1698,7 +1707,7 @@ pub(crate) struct CheatSheetWindow {
 
 #[derive(Default)]
 struct SheetPosition {
-    grab: Option<PhysicalPoint>,
+    dragging: bool,
     offset: Option<PhysicalPoint>,
 }
 
@@ -1718,24 +1727,26 @@ impl SheetPosition {
         )
     }
 
-    fn poll(
+    fn poll_title(
         &mut self,
         client: PhysicalRect,
         font_size: u8,
+        press: Option<TitlePress>,
         cursor: Option<PhysicalPoint>,
         down: bool,
     ) {
-        let Some(grab) = self.grab else { return };
-        if !down {
-            self.grab = None;
+        let Some(press) =
+            press.filter(|p| down && p.releases == exile_platform::mouse_pos::primary_releases())
+        else {
+            self.dragging = false;
             return;
-        }
+        };
         if let Some(cursor) = cursor {
             let current = self.rect(client, font_size);
             let moved = clamp_into(
                 PhysicalRect {
-                    x: cursor.x.saturating_sub(grab.x),
-                    y: cursor.y.saturating_sub(grab.y),
+                    x: cursor.x.saturating_sub(press.grab.x),
+                    y: cursor.y.saturating_sub(press.grab.y),
                     ..current
                 },
                 client,
@@ -1947,12 +1958,12 @@ impl CheatSheetWindow {
         });
     }
 
-    pub(crate) fn start_drag(&mut self, grab: PhysicalPoint) {
-        self.position.grab = self.placement.rect().map(|_| grab);
+    pub(crate) fn start_drag(&mut self) {
+        self.position.dragging = self.placement.rect().is_some();
     }
 
     pub(crate) fn dragging(&self) -> bool {
-        self.position.grab.is_some()
+        self.position.dragging
     }
 
     pub fn place(
@@ -1974,12 +1985,12 @@ impl CheatSheetWindow {
             .ok()
             .flatten();
         if self.dragging() {
-            self.position.poll(
+            self.position.poll_title(
                 client,
                 font_size,
+                press,
                 exile_platform::mouse_pos::cursor_physical(),
-                exile_platform::mouse_pos::primary_button_down()
-                    && press == Some(exile_platform::mouse_pos::primary_releases()),
+                exile_platform::mouse_pos::primary_button_down(),
             );
         }
         let rect = self.position.rect(client, font_size);
