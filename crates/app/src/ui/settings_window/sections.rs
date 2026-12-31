@@ -653,6 +653,24 @@ impl SettingsWindow {
         )
     }
 
+    pub(super) fn open_map_runs_shortcut(
+        &self,
+        id: &'static str,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        self.shortcut(
+            action::OPEN_MAP_RUNS_FOLDER,
+            id,
+            |this, cx| {
+                let home = this.game_home(cx)?;
+                Ok(move || reveal_file_or_folder(&home.join("map-runs.csv"), &home))
+            },
+            scale,
+            cx,
+        )
+    }
+
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let settings_folder = widgets::settings_card_row(theme, scale).child(self.shortcut(
@@ -690,6 +708,10 @@ impl SettingsWindow {
                 cx,
             ),
             "캠페인 완료 시간 CSV를 확인하거나 백업하세요. 완료 기록이 없으면 파일이 없을 수 있습니다.",
+        ));
+        let map_runs = widgets::settings_card_row(theme, scale).child(with_help(
+            self.open_map_runs_shortcut("settings-open-advanced-map-runs", scale, cx),
+            "맵 완료 기록 CSV를 확인하거나 백업하세요. 완료 기록이 없으면 파일이 없을 수 있습니다.",
         ));
         let copy_label = "진단 정보 복사";
         let copied = self.diagnostics_feedback.copied();
@@ -765,7 +787,7 @@ impl SettingsWindow {
             scale,
         );
         let others = [
-            widgets::settings_card_section("기록", [campaign], theme, scale),
+            widgets::settings_card_section("기록", [campaign, map_runs], theme, scale),
             widgets::settings_card_section(
                 "입력 간격",
                 self.timing_fields(scale, cx),
