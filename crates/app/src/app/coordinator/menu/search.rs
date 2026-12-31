@@ -135,11 +135,7 @@ impl Coordinator {
                     format!("{name} 보정을 저장했습니다"),
                     NoticeLevel::Success,
                 ));
-                *refresh_targets = true;
-                for notice in self.templates.apply(update) {
-                    self.windows.notices.push(notice);
-                }
-                self.clear_settings_calibration_test(cx);
+                *refresh_targets |= self.apply_templates(cx, update);
             }
             Err(reason) => self.windows.notices.push(calibration_notice(
                 format!("보정을 저장하지 못했습니다. {reason}"),
@@ -231,13 +227,8 @@ impl Coordinator {
                 {
                     return None;
                 }
-                let target = omni::calibration_targets(&self.search, self.app_state.game)
-                    .into_iter()
-                    .find(|target| target.id == id);
-                if let Some(target) = target
-                    && !self.calibration.is_active()
-                    && self.calibration.settings_handoff.is_none()
-                    && self.calibration.save.is_none()
+                if let Some(target) = self.calibration_target(&id)
+                    && self.calibration.can_start()
                     && let Err(notice) = self.begin_calibration(target)
                 {
                     self.windows.notices.push(notice);

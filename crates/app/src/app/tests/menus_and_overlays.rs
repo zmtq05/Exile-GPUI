@@ -367,6 +367,38 @@ fn item_menu_stays_hidden_until_mouse_hook_prepares_then_arms_before_show() {
 }
 
 #[test]
+fn failed_menu_preparation_or_show_never_records_a_visible_window() {
+    let rect = PhysicalRect {
+        x: -200,
+        y: 50,
+        width: 30,
+        height: 20,
+    };
+    for ready in [false, true] {
+        let mut placed = None;
+        let armed = std::cell::Cell::new(false);
+        let result = sync_item_menu_placement(
+            &mut placed,
+            rect,
+            || unreachable!(),
+            || Some(ready),
+            || {
+                assert!(ready);
+                Some(rect)
+            },
+            || armed.set(true),
+            || {
+                assert!(armed.get());
+                false
+            },
+        );
+        assert_eq!(result, ItemMenuPlacement::Close);
+        assert_eq!(armed.get(), ready);
+        assert_eq!(placed, None);
+    }
+}
+
+#[test]
 fn item_menu_not_armed_or_shown_unless_placed_at_requested_rect() {
     let rect = PhysicalRect {
         x: -200,

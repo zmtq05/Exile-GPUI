@@ -819,12 +819,17 @@ mod tests {
         let old_read = update(1, "옛 캐시");
         let new_calibration = update(2, "새 보정");
         assert_eq!(
-            revision.apply(new_calibration, &mut templates)[0].text,
+            revision.apply(new_calibration, &mut templates).unwrap()[0].text,
             "새 보정"
         );
-        assert!(revision.apply(old_read, &mut templates).is_empty());
+        assert!(revision.apply(old_read, &mut templates).is_none());
+        assert!(revision.apply(update(2, "중복"), &mut templates).is_none());
         assert!(templates.0.contains_key("새 보정"));
         assert!(!templates.0.contains_key("옛 캐시"));
+        let mut silent = update(3, "알림 없음");
+        silent.notices.clear();
+        assert!(revision.apply(silent, &mut templates).unwrap().is_empty());
+        assert!(templates.0.contains_key("알림 없음"));
     }
 }
 

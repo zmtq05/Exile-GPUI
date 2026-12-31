@@ -188,13 +188,13 @@ impl TemplateRevision {
         &mut self,
         update: TemplateUpdate,
         templates: &mut TemplateCache,
-    ) -> Vec<UiNotice> {
+    ) -> Option<Vec<UiNotice>> {
         if update.revision <= self.0 {
-            return Vec::new();
+            return None;
         }
         self.0 = update.revision;
         *templates = update.templates;
-        update.notices
+        Some(update.notices)
     }
 }
 

@@ -661,9 +661,7 @@ impl Coordinator {
             .background_executor()
             .spawn(async move { store.reload_templates() })
             .await;
-        for notice in self.templates.apply(update) {
-            self.windows.notices.push(notice);
-        }
+        self.apply_templates(cx, update);
         self.worker.set_target(Some(current.game.pid));
         self.worker.set_foreground(
             self.model

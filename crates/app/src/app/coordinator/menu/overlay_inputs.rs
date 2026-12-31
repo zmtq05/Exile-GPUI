@@ -190,9 +190,7 @@ impl Coordinator {
         self.overlays.guide_hint.close(cx);
         self.overlays.close_map_info(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        if let Some(popup) = self.overlays.menu_widget.take() {
-            popup.close(cx, hook);
-        }
+        self.overlays.close_menu_widget(cx, hook);
         self.overlays.tree.close(cx, hook);
         if let Some(popup) = self.overlays.gem_links.take() {
             popup.close(cx);

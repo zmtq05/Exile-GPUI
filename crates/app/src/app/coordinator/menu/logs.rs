@@ -89,14 +89,10 @@ impl Coordinator {
             (entered, tree_before)
         });
         if let Some(before) = tree_before
-            && let Some(target) = self.attached.as_ref().and_then(|a| {
-                a.tree_target(
-                    &self.app_state.saved.value,
-                    self.settings_store
-                        .read_with(cx, |s, _| s.live().ui.font_size),
-                    self.foreground_epoch.current(),
-                )
-            })
+            && let Some(target) = self
+                .attached
+                .as_ref()
+                .and_then(|a| self.tree_target(cx, a, self.foreground_epoch.current()))
         {
             let result = self
                 .overlays

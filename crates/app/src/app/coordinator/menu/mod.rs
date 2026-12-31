@@ -97,16 +97,8 @@ impl Coordinator {
                     popup.close(cx, hook);
                 }
             }
-            ItemMenu => {
-                if let Some(popup) = self.overlays.item_menu.take() {
-                    popup.close(cx, hook);
-                }
-            }
-            MenuWidget => {
-                if let Some(popup) = self.overlays.menu_widget.take() {
-                    popup.close(cx, hook);
-                }
-            }
+            ItemMenu => self.overlays.close_item_menu(cx, hook),
+            MenuWidget => self.overlays.close_menu_widget(cx, hook),
             MapInfo => self.overlays.close_map_info(cx),
             Search => {
                 self.menu_state.close_search_opening(id.opening);
@@ -148,11 +140,7 @@ impl Coordinator {
             });
         // 종료할 때만 저장하면 비정상 종료 뒤 이전 슬롯이 열려 다음 레벨업이 그 슬롯에 기록된다.
         if slot_state_changed {
-            self.saves.placement_save = self.app_state.save_placement(
-                active_slot,
-                &self.app_file,
-                self.saves.queue.borrow().as_ref(),
-            );
+            self.save_placement(active_slot);
         }
         if reset_purchase_wheel {
             reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
@@ -262,11 +250,7 @@ impl Coordinator {
                     self.reload_search(cx, result);
                 }
                 MenuInput::TemplatesReloaded(update) => {
-                    *refresh_targets = true;
-                    for notice in self.templates.apply(update) {
-                        self.windows.notices.push(notice);
-                    }
-                    self.clear_settings_calibration_test(cx);
+                    *refresh_targets |= self.apply_templates(cx, update);
                 }
                 MenuInput::CalibrationSaved { id, name, result } => {
                     self.calibration_saved(cx, id, name, result, refresh_targets)
@@ -479,9 +463,7 @@ impl Coordinator {
                             popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
                         } else {
                             let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-                            if let Some(popup) = self.overlays.item_menu.take() {
-                                popup.close(cx, hook);
-                            }
+                            self.overlays.close_item_menu(cx, hook);
                             if let Some(popup) = self.overlays.gem_cut.take() {
                                 popup.close(cx, hook);
                             }

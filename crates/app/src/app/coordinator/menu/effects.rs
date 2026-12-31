@@ -56,9 +56,7 @@ impl Coordinator {
                 origin.ignores_outside_clicks(self.settings.map_info.recall_hold),
             );
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        if let Some(popup) = self.overlays.item_menu.take() {
-            popup.close(cx, hook);
-        }
+        self.overlays.close_item_menu(cx, hook);
         self.close_gem_links_for_replacement(cx);
         self.overlays.close_map_info(cx);
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
@@ -157,20 +155,33 @@ impl Coordinator {
                 | MenuEffect::EssenceTable { .. }
                 | MenuEffect::Purchase
                 | MenuEffect::PasteNow { .. }
-        ) && let Some(popup) = self.overlays.item_menu.take()
-        {
-            popup.close(cx, hook);
-        }
-        if matches!(
-            effect,
-            MenuEffect::RuneNinja { .. }
-                | MenuEffect::StashNinja { .. }
-                | MenuEffect::OpenAnoints
-                | MenuEffect::BetrayalSheet
-                | MenuEffect::AnointsStock { .. }
-                | MenuEffect::ItemMenu(_)
         ) {
+            self.overlays.close_item_menu(cx, hook);
+        }
+        let replaces_search = matches!(
+            effect,
+            MenuEffect::RuneNinja { .. } | MenuEffect::StashNinja { .. } | MenuEffect::Tree
+        );
+        if replaces_search
+            || matches!(
+                effect,
+                MenuEffect::OpenAnoints
+                    | MenuEffect::BetrayalSheet
+                    | MenuEffect::AnointsStock { .. }
+                    | MenuEffect::ItemMenu(_)
+            )
+        {
             self.menu_state.close_search();
+        }
+        if replaces_search {
+            self.paste_state.clear();
+            self.paste_state.popup = None;
+            if matches!(effect, MenuEffect::Tree) {
+                reset_wheel(hook);
+            }
+            if std::mem::take(&mut self.shown.search) {
+                window::hide(self.menu_hwnd);
+            }
         }
         match effect {
             MenuEffect::Open(request) => {
@@ -563,19 +574,9 @@ impl Coordinator {
                 .borrow_mut()
                 .open(&mut self.menu_state, &mut self.paste_state),
             MenuEffect::StashNinja { name, cursor } => {
-                self.paste_state.clear();
-                self.paste_state.popup = None;
-                if std::mem::take(&mut self.shown.search) {
-                    window::hide(self.menu_hwnd);
-                }
                 self.open_stash(cx, &name, cursor).await;
             }
             MenuEffect::RuneNinja { id, capture } => {
-                self.paste_state.clear();
-                self.paste_state.popup = None;
-                if std::mem::take(&mut self.shown.search) {
-                    window::hide(self.menu_hwnd);
-                }
                 if self.omni_target.mode_ticket == hook.map(HookHandle::mode_ticket)
                     && let Some(target) = self.rune_target()
                 {
@@ -596,25 +597,13 @@ impl Coordinator {
                 }
             }
             MenuEffect::Tree => {
-                self.menu_state.close_search();
-                self.paste_state.clear();
-                self.paste_state.popup = None;
-                reset_wheel(hook);
-                if std::mem::take(&mut self.shown.search) {
-                    window::hide(self.menu_hwnd);
-                }
                 self.close_gem_links_for_replacement(cx);
                 self.close_acquire(cx);
-                let font_size = self
-                    .settings_store
-                    .read_with(cx, |s, _| s.live().ui.font_size);
-                if let Some(target) = self.attached.as_ref().and_then(|a| {
-                    a.tree_target(
-                        &self.app_state.saved.value,
-                        font_size,
-                        self.foreground_epoch.current(),
-                    )
-                }) && let Some(ticket) = self.omni_target.mode_ticket.take()
+                if let Some(target) = self
+                    .attached
+                    .as_ref()
+                    .and_then(|a| self.tree_target(cx, a, self.foreground_epoch.current()))
+                    && let Some(ticket) = self.omni_target.mode_ticket.take()
                 {
                     let result = self
                         .overlays
@@ -642,6 +631,65 @@ impl Coordinator {
                     cx.notify();
                 }
             });
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+async fn tree_and_price_views_hide_search_and_clear_pending_or_completed_purchases(
+    app: &mut gpui::TestAppContext,
+) {
+    use crate::app::tests::{reconnect_session, slot_with_gem_to_buy};
+    use crate::capture_worker::RuneCapture;
+    use exile_core::detect::Image;
+
+    let mut c = super::super::user_window_tests::coordinator(app);
+    let mut cx = app.to_async();
+    let session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+    let menu = crate::overlay::TestHwnd::hidden();
+    c.menu_hwnd = menu.hwnd();
+    for completed in [false, true] {
+        let stash = MenuEffect::StashNinja {
+            name: "Ritual Thread".into(),
+            cursor: None,
+        };
+        let rune = MenuEffect::RuneNinja {
+            id: 1,
+            capture: RuneCapture {
+                image: Image::new(1, 1, vec![0; 4]).unwrap(),
+                controller_mode: false,
+            },
+        };
+        for (effect, clears) in [
+            (MenuEffect::OpenAnoints, false),
+            (MenuEffect::Tree, true),
+            (stash, true),
+            (rune, true),
+        ] {
+            let id = c.paste_state.purchase(&session).unwrap().id;
+            if completed {
+                assert!(
+                    c.paste_state
+                        .complete(PasteOutcome::Done { id, restored: true }, &session, true)
+                        .is_none()
+                );
+                assert!(c.paste_state.popup.is_some());
+            }
+            c.menu_state.open = Some(omni::MenuRequest::All);
+            c.menu_state.set_search_opening(id);
+            window::try_show(c.menu_hwnd).unwrap();
+            c.shown.search = true;
+            c.apply_menu_effect(&mut cx, effect, None, &mut false).await;
+            assert!(c.menu_state.open.is_none());
+            assert!(c.menu_state.search_opening().is_none());
+            assert_eq!(c.shown.search, !clears);
+            assert_eq!(menu.is_visible(), !clears);
+            assert_eq!(
+                c.paste_state.pending_id(),
+                (!completed && !clears).then_some(id)
+            );
+            assert_eq!(c.paste_state.popup.is_some(), completed && !clears);
         }
     }
 }
