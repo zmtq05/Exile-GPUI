@@ -9,22 +9,22 @@
 
 [![최신 릴리스](https://img.shields.io/github/v/release/zmtq05/Exile-GPUI?label=release)](https://github.com/zmtq05/Exile-GPUI/releases/latest)
 ![Windows 10 · 11 64비트](https://img.shields.io/badge/Windows%2010%2F11-64bit-0078D6)
-[![라이선스 MIT 또는 Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](docs/notices.md)
+[![라이선스 MIT 또는 Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-green)](docs/user/notices.md)
 
-**[다운로드](https://github.com/zmtq05/Exile-GPUI/releases/latest)** · [설치](#설치) · [핵심 단축키](#핵심-단축키) · [상세 사용법](docs/usage.md)
+**[다운로드](https://github.com/zmtq05/Exile-GPUI/releases/latest)** · [설치](#설치) · [핵심 단축키](#핵심-단축키)
 
 </div>
 
 <table>
   <tr>
     <td align="center" valign="top">
-      <img src="docs/images/guide.png" width="360" alt="1막 갯벌의 액트 가이드. 물줄기를 따라 상형 문자 3개를 찾고 물에 잠긴 길로 이동하라고 안내한다."><br>
+      <img src="docs/user/images/guide.png" width="360" alt="1막 갯벌의 액트 가이드. 물줄기를 따라 상형 문자 3개를 찾고 물에 잠긴 길로 이동하라고 안내한다."><br>
       <b>액트 가이드</b><br>지금 지역에서 할 일이 나옵니다.<br><br>
-      <img src="docs/images/image-guide.jpg" width="360" alt="따라갈 물줄기를 하늘색 선으로 표시한 갯벌의 이미지 가이드"><br>
+      <img src="docs/user/images/image-guide.jpg" width="360" alt="따라갈 물줄기를 하늘색 선으로 표시한 갯벌의 이미지 가이드"><br>
       <b>이미지 가이드</b><br><code>Tab</code>을 누르는 동안 길 찾는 단서가 뜹니다.
     </td>
     <td align="center" valign="top">
-      <img src="docs/images/map-info.png" width="400" alt="희귀 지도의 회복 속도 감폭은 치명, 몬스터 추가 속성 피해와 명중 시 위축은 주의로 표시한 맵 정보 창"><br>
+      <img src="docs/user/images/map-info.png" width="400" alt="희귀 지도의 회복 속도 감폭은 치명, 몬스터 추가 속성 피해와 명중 시 위축은 주의로 표시한 맵 정보 창"><br>
       <b>맵 정보</b><br>지도 위에서 <code>CapsLock</code>을 눌러 위험한 모드를 확인합니다.
     </td>
   </tr>
@@ -49,7 +49,7 @@
 4. 게임 안에서 `Esc`를 길게 누릅니다. 아래 퀵메뉴가 열리면 설치가 끝납니다.
 
 <div align="center">
-  <img src="docs/images/quick-menu.png" width="296" alt="액트 가이드, 설정, 화면 보정, 치트시트, 맵 기록 등 아홉 개 버튼이 있는 퀵메뉴">
+  <img src="docs/user/images/quick-menu.png" width="296" alt="액트 가이드, 설정, 화면 보정, 치트시트, 맵 기록 등 아홉 개 버튼이 있는 퀵메뉴">
 </div>
 
 게임을 관리자 권한으로 실행했다면 Exile-GPUI도 관리자 권한으로 실행하세요. 권한이 다르면 단축키와 붙여넣기가 막힙니다.
@@ -64,22 +64,28 @@
 | `F5` | 짧게 누르면 `/hideout`을 보냅니다. 길게 누르면 빠른 이동 목록을 엽니다. |
 | `Esc` 길게 | 퀵메뉴를 엽니다. 짧게 누르면 게임에 그대로 전달됩니다. |
 
-키는 **설정 → 모든 단축키**에서, `F5`는 **설정 → 채팅 명령**에서 바꿉니다. 전체 목록은 [단축키 안내](docs/usage.md#전체-단축키-및-트레이-메뉴)에 있습니다.
+키는 **설정 → 모든 단축키**에서, `F5`는 **설정 → 채팅 명령**에서 바꿉니다.
+
+이 밖의 기능은 `Esc`를 길게 눌러 퀵메뉴에서 엽니다. 켜고 끄기와 자세한 조정은 **설정**에서 합니다.
+
+### 화면 등록
+
+상점과 보관함의 정규식, 패시브 트리 도식, 배신 표, 탐험 시세는 **게임 화면을 한 번 등록해야** 열립니다. 게임에서 그 화면을 열고 퀵메뉴의 `화면 보정`을 누른 뒤 안내를 따르세요. 등록한 화면에서 `CapsLock`을 누르면 해당 기능이 열립니다.
 
 ## 주요 기능
 
 ### 캠페인
 
-- **[액트 가이드](docs/usage.md#액트-가이드).** 게임 로그에서 지역 이동을 읽어 한국어 가이드를 다음 단계로 넘깁니다.
-- **[지역 배치도](docs/usage.md#지역-배치도와-이미지-가이드).** 지금 지역의 배치도 후보와 길 찾는 단서를 게임 위에 띄웁니다.
-- **[PoB 연동](docs/usage.md#pob-연동).** `pobb.in` 주소나 PoB 코드를 불러오면 게임 안에서 젬 링크와 PoB 노트를 확인합니다. 스킬 세트를 바꿀 레벨이 되면 앱이 알려 줍니다.
-- **[슬롯](docs/usage.md#슬롯).** 캐릭터, PoB, 가이드 진행을 최대 9개까지 따로 저장합니다.
-- **[캠페인 타이머](docs/usage.md#캠페인-타이머)**(기본 꺼짐). 막마다 걸린 시간을 가장 빠른 기록과 비교합니다.
+- **액트 가이드.** 게임 로그에서 지역 이동을 읽어 한국어 가이드를 다음 단계로 넘깁니다.
+- **지역 배치도.** 지금 지역의 배치도 후보와 길 찾는 단서를 게임 위에 띄웁니다.
+- **PoB 연동.** `pobb.in` 주소나 PoB 코드를 불러오면 게임 안에서 젬 링크와 PoB 노트를 확인합니다. 스킬 세트를 바꿀 레벨이 되면 앱이 알려 줍니다.
+- **슬롯.** 캐릭터, PoB, 가이드 진행을 최대 9개까지 따로 저장합니다.
+- **캠페인 타이머**(기본 꺼짐). 막마다 걸린 시간을 가장 빠른 기록과 비교합니다.
 
 ### 맵과 아이템
 
 <div align="center">
-  <img src="docs/images/map-tracker.png" width="400" alt="진행 중인 맵의 경과 시간과 최근에 완료한 맵 목록이 있는 맵 기록 창"><br>
+  <img src="docs/user/images/map-tracker.png" width="400" alt="진행 중인 맵의 경과 시간과 최근에 완료한 맵 목록이 있는 맵 기록 창"><br>
   <b>맵 기록</b><br>
   <sub>수치는 예시입니다.</sub>
 </div>
@@ -87,18 +93,18 @@
 <br>
 
 <div align="center">
-  <img src="docs/images/cheatsheet.png" width="680" alt="구성원별로 수송, 방어, 연구, 개입 보상을 정리한 배신 치트시트"><br>
+  <img src="docs/user/images/cheatsheet.png" width="680" alt="구성원별로 수송, 방어, 연구, 개입 보상을 정리한 배신 치트시트"><br>
   <b>치트시트</b>
 </div>
 
-- **[맵 정보](docs/usage.md#맵-정보).** 지도와 경로석의 모드를 치명, 주의, 참고, 무해로 나눕니다. 위험도는 모드마다 직접 정합니다.
-- **[맵 기록](docs/usage.md#맵-기록).** 맵별 완료 횟수, 평균 시간, 최고 시간, 사망률을 남깁니다.
-- **[아이템 정보](docs/usage.md#아이템-정보).** 무기 DPS와 방어 수치, 위키와 DB 링크가 나옵니다.
-- **[치트시트](docs/usage.md#치트시트).** 배신, 침공, 상인 레시피 같은 표를 게임 위에서 검색합니다.
-- **[정규식](docs/usage.md#정규식).** 저장한 검색어를 상점이나 보관함에 붙여넣고 클립보드를 원래대로 복원합니다.
-- **[보관함 시세](docs/usage.md#보관함-시세)와 [탐험 시세](docs/usage.md#탐험-시세poe2)**(기본 꺼짐). poe.ninja 시세를 게임 위에 표시합니다. 탐험 시세는 켠 뒤 화면 보정도 해야 합니다.
+- **맵 정보.** 지도와 경로석의 모드를 치명, 주의, 참고, 무해로 나눕니다. 위험도는 모드마다 직접 정합니다.
+- **맵 기록.** 맵별 완료 횟수, 평균 시간, 최고 시간, 사망률을 남깁니다.
+- **아이템 정보.** 무기 DPS와 방어 수치, 위키와 DB 링크가 나옵니다.
+- **치트시트.** 배신, 침공, 상인 레시피 같은 표를 게임 위에서 검색합니다.
+- **정규식.** 저장한 검색어를 상점이나 보관함에 붙여넣고 클립보드를 되돌립니다. 비밀번호 관리자처럼 비공개로 복사한 내용은 되돌리지 못하고 지워집니다.
+- **보관함 시세와 탐험 시세**(기본 꺼짐). poe.ninja 시세를 게임 위에 표시합니다. 탐험 시세는 켠 뒤 화면 보정도 해야 합니다.
 
-[성유 조합(PoE2 감정 조합)](docs/usage.md#성유-조합poe2-감정-조합), [알람](docs/usage.md#알람), [스티커 메모](docs/usage.md#스티커-메모), [채팅 명령](docs/usage.md#채팅-명령), [가이드 주고받기](docs/usage.md#가이드-주고받기) 기능도 있습니다.
+성유 조합(PoE2 감정 조합), 알람, 스티커 메모, 채팅 명령, 가이드 주고받기 기능도 있습니다.
 
 ### 게임별 지원
 
@@ -136,7 +142,15 @@ PoE2 5·6막 가이드는 아직 카카오 클라이언트에서 끝까지 확�
 
 ### 업데이트는 어떻게 하나요?
 
-앱이 새 버전을 자동으로 받아 확인한 뒤, 진행 중인 작업이 없을 때 묻지 않고 재시작해 적용합니다. 재시작할 때를 직접 고르려면 **설정 → 고급 설정 → 데이터 팩 → 업데이트 자동 재시작**을 끄세요. 자세한 조건은 [앱 자동 업데이트](docs/usage.md#앱-자동-업데이트)에 있습니다.
+앱이 새 버전을 자동으로 받아 확인한 뒤, 진행 중인 작업이 없을 때 묻지 않고 재시작해 적용합니다. 재시작할 때를 직접 고르려면 **설정 → 고급 설정 → 데이터 팩 → 업데이트 자동 재시작**을 끄세요. 퀵메모는 재시작하면 사라집니다.
+
+### 데이터 팩을 받지 못하면 어떻게 하나요?
+
+시작 창에 나온 이유를 해결하고 **다시 시도**를 누르세요. 그래도 안 되면 [데이터 팩 릴리스](https://github.com/zmtq05/Exile-GPUI/releases/tag/datapack)에서 게임에 맞는 ZIP을 받습니다. 압축을 푼 `datapack`(PoE1)이나 `datapack-poe2`(PoE2) 폴더를 `exile-gpui.exe` 옆에 두면 됩니다. 이렇게 둔 데이터 팩은 자동으로 갱신되지 않습니다.
+
+### 설정과 기록은 어떻게 백업하나요?
+
+앱을 종료하고 `%APPDATA%\Exile-GPUI` 폴더를 복사해 두세요. 이 폴더를 통째로 남에게 보내지는 마세요. 로그에 Windows 사용자 이름이 남을 수 있습니다.
 
 ### 받은 파일은 어떻게 확인하나요?
 
@@ -166,6 +180,6 @@ Get-FileHash .\exile-gpui-*-windows-x64.zip
 
 [Lailloken/Exile-UI](https://github.com/Lailloken/Exile-UI)의 오버레이 설계와 MIT 라이선스 캠페인 자료를 바탕으로 만들었습니다.
 
-소스 코드는 [MIT](LICENSE-MIT) 또는 [Apache-2.0](LICENSE-APACHE) 중 하나를 골라 쓰면 됩니다. 게임 자료와 데이터 팩에는 다른 조건이 적용되며 일부 자료는 비상업용입니다. 자세한 내용은 [데이터 출처와 라이선스 고지](docs/notices.md)에 있습니다.
+소스 코드는 [MIT](LICENSE-MIT) 또는 [Apache-2.0](LICENSE-APACHE) 중 하나를 골라 쓰면 됩니다. 게임 자료와 데이터 팩에는 다른 조건이 적용되며 일부 자료는 비상업용입니다. 자세한 내용은 [데이터 출처와 라이선스 고지](docs/user/notices.md)에 있습니다.
 
-[개발과 빌드 안내](docs/development.md) · [한국어 용어집](docs/guide-glossary.md)
+[개발 문서](docs/README.md)

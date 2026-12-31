@@ -5,7 +5,7 @@
 # - 가이드가 황혼의 해안, 라이온아이 초소, 해안 지대, 갯벌, 물에 잠긴 길, 물결 섬, 라이온아이 초소 순으로 따라간다.
 # - 갯벌에서 사망해 마을에 들렀다 돌아와도 갯벌 페이지에 머문다.
 # - OtherExile 레벨 업에 '다른 캐릭터가 레벨업했습니다' 알림이 한 번 뜨고 진행은 바뀌지 않는다.
-# 전체 막 경로는 datapack-build replay-log로 만든다 (docs/development.md).
+# 전체 막 경로는 datapack-build replay-log로 만든다 (docs/testing/simulation.md).
 2026/01/01 00:00:00 1 00000000 [DEBUG Client 1] Generating level 1 area "1_1_1" with seed 11
 2026/01/01 00:00:00 1 00000000 [INFO Client 1] : 황혼의 해안에 진입했습니다.
 2026/01/01 00:01:00 1 00000000 [INFO Client 1] : TestExile(레인저) 님이 2레벨이 되었습니다.

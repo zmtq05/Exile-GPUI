@@ -1,6 +1,6 @@
 # 데이터 출처 및 라이선스 고지
 
-[← README로 돌아가기](../README.md)
+[← README로 돌아가기](../../README.md)
 
 ## 비공식 도구 고지
 
@@ -8,7 +8,7 @@ Exile-GPUI는 **비공식 팬 프로젝트**이며 Grinding Gear Games(GGG) 및 
 
 ## 소스 코드 라이선스
 
-Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [LICENSE-MIT](../LICENSE-MIT)와 [LICENSE-APACHE](../LICENSE-APACHE) 중 하나를 선택할 수 있습니다.
+Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [LICENSE-MIT](../../LICENSE-MIT)와 [LICENSE-APACHE](../../LICENSE-APACHE) 중 하나를 선택할 수 있습니다.
 
 ## 데이터 팩 출처 및 조건
 
@@ -27,9 +27,9 @@ Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [L
 
 ## README 화면 그림
 
-`docs/images/`의 그림은 앱의 UI 갤러리로 그렸습니다. `image-guide.jpg`는 데이터 팩에 있는 [Exile-UI](https://github.com/Lailloken/Exile-UI) 이미지 가이드(MIT)를 표시한 화면이며, 배경은 **Grinding Gear Games(GGG)** 게임 화면입니다.
+`docs/user/images/`의 그림은 앱의 UI 갤러리로 그렸습니다. `image-guide.jpg`는 데이터 팩에 있는 [Exile-UI](https://github.com/Lailloken/Exile-UI) 이미지 가이드(MIT)를 표시한 화면이며, 배경은 **Grinding Gear Games(GGG)** 게임 화면입니다.
 
 ## 제3자 크레이트 고지
 
-저장소의 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에는 앱 아이콘과 직접 차용한 소스 코드의 고지가 들어 있습니다.
+저장소의 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)에는 앱 아이콘과 직접 차용한 소스 코드의 고지가 들어 있습니다.
 전체 Rust 크레이트 의존성 고지는 릴리스 빌드 시 `cargo-about`으로 생성해 배포 ZIP의 `THIRD_PARTY_NOTICES.md`에 함께 싣습니다.
