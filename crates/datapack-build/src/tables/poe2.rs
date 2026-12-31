@@ -7,7 +7,8 @@ use exile_core::datapack::{
     AreaEntry, BaseEntry, GemEntry, GemKind, Gems, Items, NameEntry, Names, QuestEntry,
 };
 use exile_core::ids::{AreaId, GemId, ItemClassId, MonsterId, NpcId, QuestId};
-use exile_core::item_menu::{POE2_AUGMENT_CLASS, POE2_EQUIPMENT_CLASSES};
+use exile_core::item_menu::poe2_equipment_class;
+use exile_core::item_text::is_poe2_augment_class;
 use exile_core::rune_ninja::{RUNESHAPES_FILE, Runeshape};
 
 use crate::config::BuildConfig;
@@ -42,13 +43,6 @@ const POE2_UNCUT_CLASSES: [&str; 3] = [
     "UncutSupportGemStackable",
     "UncutReservationGemStackable",
 ];
-
-fn menu_class(class_en: &str) -> bool {
-    class_en == POE2_AUGMENT_CLASS
-        || POE2_EQUIPMENT_CLASSES
-            .iter()
-            .any(|&(class, _)| class == class_en)
-}
 
 pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Result<TablesReport> {
     check_extract_meta(raw_dir, cfg)?;
@@ -167,7 +161,8 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             );
         } else if !e.Name.trim().is_empty()
             && !e.Name.starts_with('[')
-            && (menu_class(&class.Name)
+            && (is_poe2_augment_class(&class.Name)
+                || poe2_equipment_class(&class.Name).is_some()
                 || class.Id == POE2_CURRENCY_CLASS
                 || POE2_PRICED_CLASSES.contains(&class.Id.as_str()))
         {
