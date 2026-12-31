@@ -82,6 +82,15 @@ impl Coordinator {
         ))
     }
 
+    pub(super) fn close_movable_overlays(&mut self, cx: &mut AsyncApp) {
+        self.close_cheatsheet(cx);
+        self.close_current_alarm(cx);
+        if let Some((client, buttons)) = self.drag_snapshot() {
+            self.finish_movers_at(cx, client, buttons);
+        }
+        self.close_acquire(cx);
+    }
+
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
         if self.overlays.cheatsheet.is_some() {
             self.close_cheatsheet_at(cx, self.drag_snapshot());

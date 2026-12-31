@@ -437,6 +437,7 @@ impl Coordinator {
         self.rune_ninja.close_all(cx);
         self.close_stash(cx);
         self.edit_quick_note(cx, crate::ui::notepad::QolModel::stop_quick_draft);
+        self.close_movable_overlays(cx);
         let current = self.attached.take().expect("attached");
         self.reset_map_events();
         self.health.reset_detached(&mut self.windows.notices);
@@ -460,8 +461,6 @@ impl Coordinator {
             self.windows.notices.push(notice);
         }
         self.calibration.cancel(cx);
-        self.close_acquire(cx);
-        self.close_cheatsheet(cx);
         self.close_anoints(cx);
         self.overlays.close_transient(cx, None);
         self.lab.disconnect();

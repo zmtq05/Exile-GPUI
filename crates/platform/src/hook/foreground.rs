@@ -5,7 +5,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_DESKTOPSWITCH;
 
-use super::dispatch::{HookEvent, KEY_SLOTS, KeySync, ModifierSample};
+use super::dispatch::{HookEvent, KEY_SLOTS, KeySync, ModifierSample, PrimaryEvent};
 use super::keyboard::{async_key_down, drain_missed_keys, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, load_mode, mode_from_token, sync_mode, sync_tree_alt};
 use super::mouse::{mouse_button_down, remove_mouse_hook};
@@ -173,6 +173,7 @@ pub(super) fn set_foreground_with(
     let recovering = s.event_retry.foreground_pending();
     s.game_foreground = game;
     if !game {
+        s.stats.primary_button(PrimaryEvent::Cancel);
         s.event_retry.lost_foreground();
         let token = s.controls.mode.load(Ordering::Acquire);
         if mode_from_token(token) != Mode::Default {

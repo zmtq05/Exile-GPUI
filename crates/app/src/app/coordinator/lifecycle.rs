@@ -709,13 +709,11 @@ impl Coordinator {
         self.close_stash(cx);
         self.rune_ninja.close_all_and_drain(cx).await;
         let cutoff = LogCutoff::now();
-        self.close_cheatsheet(cx);
+        self.close_movable_overlays(cx);
         self.app_state.saved.value.cheatsheet_tab =
             Some(self.qol.last_cheatsheet_tab.token().to_owned());
         self.close_anoints(cx);
         self.windows.hide();
-        self.close_acquire(cx);
-        self.close_current_alarm(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(hook) = hook {
             hook.set_scene(Default::default());

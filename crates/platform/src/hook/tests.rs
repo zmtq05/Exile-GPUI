@@ -5390,6 +5390,28 @@ fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
 }
 
 #[test]
+fn overlay_drag_cancels_and_ignores_background_presses_while_menu_keeps_hook() {
+    let (controls, _rx) = links_wheel_state(false);
+    controls.item_menu.prepare(1);
+    with_state(|s| publish_mouse_state(s));
+    let stats = STATE.with(|s| Arc::clone(&s.borrow().as_ref().unwrap().stats));
+    let down = if crate::mouse_pos::is_primary(false) {
+        WM_LBUTTONDOWN
+    } else {
+        WM_RBUTTONDOWN
+    };
+    assert!(!mouse_input(down, 100, 100));
+    assert!(stats.primary_buttons().held.is_some());
+    with_state(|s| s.foreground_pid = || Some(2));
+    assert!(!mouse_input(WM_MBUTTONDOWN, 200, 200));
+    assert!(stats.mouse_hook_installed());
+    assert_eq!(stats.primary_buttons().held, None);
+    assert!(!mouse_input(down, 300, 300));
+    assert_eq!(stats.primary_buttons().held, None);
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
 fn clearing_gem_links_wheel_removes_mouse_hook_and_passes_wheel() {
     let (controls, rx) = links_wheel_state(false);
     with_state(|s| {

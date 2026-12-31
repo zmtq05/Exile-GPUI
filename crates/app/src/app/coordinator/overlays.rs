@@ -262,9 +262,6 @@ impl TransientOverlays {
 
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         self.close_lab_import_banner(cx);
-        if let Some(alarm) = self.alarm.take() {
-            alarm.close(cx);
-        }
         self.close_map_info(cx);
         if let Some(popup) = self.map_tracker.take() {
             popup.close(cx);
