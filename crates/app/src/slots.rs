@@ -25,8 +25,7 @@ use crate::session::{NoticeLevel, UiNotice};
 
 pub struct RuntimeSlot {
     pub state: SlotState,
-    /// 가이드 없이 저장된 지역은 검색에 쓰되, 첫 진입은 아직 처리하지 않았다.
-    pub(crate) follow_saved_area: bool,
+    pub(crate) unsaved_start: bool,
     pub writable: bool,
     pub pob: Option<Pob>,
     pub(crate) notes: Option<Arc<PobNotes>>,
@@ -36,6 +35,7 @@ pub struct RuntimeSlot {
 }
 
 /// 접속할 때의 진도. 이름 없는 로그 줄이 바꾸는 값만 담는다.
+#[derive(Clone)]
 pub(crate) struct LoginCopy {
     progress: Progress,
     acquired: Vec<GemId>,
@@ -92,6 +92,20 @@ impl LoginCopy {
         state.claimed_rewards = claimed_rewards;
         state.campaign_timer = campaign_timer;
         state.permanent_bonuses = permanent_bonuses;
+    }
+
+    pub(crate) fn accepts_guide(&self, slot: &RuntimeSlot, pack: &DataPack, guide: &Guide) -> bool {
+        if self.progress.has_position() == slot.state.progress.has_position()
+            && self.acquired == slot.state.acquired
+            && self.claimed_rewards == slot.state.claimed_rewards
+        {
+            return true;
+        }
+        let mut state = slot.state.clone();
+        self.clone().restore(&mut state);
+        let build = build_plan(&state, slot.pob.as_ref(), pack, guide, &mut Vec::new());
+        !visible_steps(guide, &state.conditions, build.as_ref()).is_empty()
+            || RuntimeSlot::can_restore_empty_view(&state, guide, build.as_ref())
     }
 }
 
@@ -289,6 +303,10 @@ impl SlotBank {
             .as_ref()
     }
 
+    pub(crate) fn require_slot(&self, slot: u8) -> Result<&RuntimeSlot, UiNotice> {
+        self.get(slot).ok_or_else(missing_slot)
+    }
+
     pub(crate) fn install(&mut self, slot: u8, runtime: RuntimeSlot) {
         self.cells[usize::from(slot - 1)].resident = Some(runtime);
     }
@@ -314,7 +332,17 @@ impl SlotBank {
         slot.checked_sub(1)
             .and_then(|i| self.cells.get_mut(usize::from(i)))
             .and_then(|cell| cell.resident.as_mut())
-            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))
+            .ok_or_else(missing_slot)
+    }
+
+    pub(crate) fn editable_slot(&mut self, slot: u8) -> Result<&mut RuntimeSlot, UiNotice> {
+        let runtime = self.slot_mut(slot)?;
+        runtime.ensure_writable()?;
+        Ok(runtime)
+    }
+
+    pub(crate) fn editable_current(&mut self) -> Result<&mut RuntimeSlot, UiNotice> {
+        self.editable_slot(self.active)
     }
 
     pub(crate) fn epoch(&self, slot: u8) -> Option<u64> {
@@ -368,48 +396,13 @@ impl SlotBank {
         guide: &Guide,
         guide_enabled: bool,
     ) -> Result<u8, UiNotice> {
-        let current = self
-            .get(source)
-            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))?;
-        if !current.writable {
-            return Err(read_only());
-        }
-        let SlotState {
-            format_version: _,
-            character_name: _,
-            guide_name,
-            last_level: _,
-            conditions,
-            pob: raw,
-            skill_set_selection,
-            gem_cut_only_eligible,
-            tree_selection,
-            gem_choices,
-            acquired: _,
-            claimed_rewards: _,
-            permanent_bonuses: _,
-            progress: _,
-            area_hides_guide: _,
-            tree_stage: _,
-            campaign_timer: _,
-            last_league: _,
-        } = current.state.clone();
-        let pob = (current.pob.clone(), current.notes.clone());
+        let current = self.require_slot(source)?;
+        current.ensure_writable()?;
         let slot = self.free_slot()?;
-        let state = SlotState {
-            guide_name,
-            conditions,
-            pob: raw,
-            skill_set_selection,
-            gem_cut_only_eligible,
-            tree_selection,
-            gem_choices,
-            ..SlotState::default()
-        };
         let mut runtime = RuntimeSlot::restore(
-            state,
+            current.state.fresh_run(),
             true,
-            pob,
+            (current.pob.clone(), current.notes.clone()),
             pack,
             guide,
             guide_enabled,
@@ -431,9 +424,7 @@ impl SlotBank {
         let slot = if is_new {
             self.free_slot()?
         } else {
-            if !self.current().writable {
-                return Err(read_only());
-            }
+            self.current().ensure_writable()?;
             self.active
         };
         let life = &mut self.cells[usize::from(slot - 1)];
@@ -499,12 +490,7 @@ impl SlotBank {
         guide: &Guide,
         guide_enabled: bool,
     ) -> Result<(), UiNotice> {
-        let runtime = self
-            .get(slot)
-            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))?;
-        if !runtime.writable {
-            return Err(read_only());
-        }
+        self.require_slot(slot)?.ensure_writable()?;
         let replacement = if self.residents().count() == 1 {
             Some(
                 RuntimeSlot::restore(
@@ -558,11 +544,15 @@ impl SlotBank {
                 runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now))
             };
             if runtime.writable && due {
+                let state = runtime.saved_state();
                 saves.push(SlotSnapshot {
                     slot,
                     epoch: cell.epoch,
-                    bytes: to_json_bytes(runtime.saved_state().as_ref()),
+                    bytes: to_json_bytes(state.as_ref()),
                 });
+                if state.progress.has_position() {
+                    runtime.unsaved_start = false;
+                }
                 runtime.dirty = false;
                 if runtime.save_retry.is_some() {
                     runtime.save_retry = Some(SaveRetry::InFlight);
@@ -574,9 +564,21 @@ impl SlotBank {
 }
 
 impl RuntimeSlot {
+    pub(crate) fn ensure_writable(&self) -> Result<(), UiNotice> {
+        if self.writable {
+            Ok(())
+        } else {
+            Err(UiNotice::new(
+                "slot-read-only",
+                "읽기 전용 슬롯은 변경하거나 삭제할 수 없습니다",
+                NoticeLevel::Error,
+            ))
+        }
+    }
+
     /// 첫 진입 전에 종료해도 시작 위치를 이미 따라간 진도로 저장하지 않는다.
     pub(crate) fn saved_state(&self) -> Cow<'_, SlotState> {
-        if self.follow_saved_area && self.state.progress.last_area.is_some() {
+        if self.unsaved_start && self.state.progress.last_area.is_some() {
             let mut saved = self.state.clone();
             saved.progress = Progress {
                 last_area: saved.progress.last_area,
@@ -613,22 +615,21 @@ impl RuntimeSlot {
         }
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
-        let no_guide = !guide_enabled || (pack.meta.game == Game::Poe2 && guide.files.is_empty());
+        let no_guide = !guide_enabled || guide_is_optional(pack.meta.game, guide);
         if !no_guide
             && view.is_empty()
-            && (!state.progress.has_position()
-                || !Self::has_acquired_guide_offer(&state, guide, build.as_ref()))
+            && !Self::can_restore_empty_view(&state, guide, build.as_ref())
         {
             return Err(notice::NO_VISIBLE_STEP.into());
         }
         state.progress.last_manual_at = None;
-        let mut follow_saved_area = false;
+        let mut unsaved_start = false;
         // 꺼진 가이드도 읽혀 있으면 슬롯 선택 알림·PoB 메모가 표시 위치를 쓰므로 그 가이드에 맞춘다.
         let dirty = (!no_guide || !view.is_empty())
-            && Self::relocate_progress(&mut state.progress, &mut follow_saved_area, &view, notices);
+            && Self::relocate_progress(&mut state.progress, &mut unsaved_start, &view, notices);
         Ok(Self {
             state,
-            follow_saved_area,
+            unsaved_start,
             writable,
             pob,
             notes,
@@ -640,16 +641,16 @@ impl RuntimeSlot {
 
     pub(crate) fn relocate_progress(
         progress: &mut Progress,
-        follow_saved_area: &mut bool,
+        unsaved_start: &mut bool,
         view: &[VisibleStep<'_>],
         notices: &mut Vec<UiNotice>,
     ) -> bool {
         if view.is_empty() {
             notices.push(UiNotice::empty_acquisition_view());
-            return false;
+            return *unsaved_start && progress.last_area.is_none();
         }
         if !progress.has_position() {
-            *follow_saved_area = progress.last_area.is_some();
+            *unsaved_start = true;
             *progress = Progress {
                 last_area: progress.last_area.take(),
                 ..Progress::start(view)
@@ -670,11 +671,19 @@ impl RuntimeSlot {
         change.max_changed || change.display_changed
     }
 
-    pub(crate) fn has_acquired_guide_offer(
+    pub(crate) fn accepts_guide(&self, guide: &Guide, build: Option<&BuildPlan>) -> bool {
+        !visible_steps(guide, &self.state.conditions, build).is_empty()
+            || Self::can_restore_empty_view(&self.saved_state(), guide, build)
+    }
+
+    pub(crate) fn can_restore_empty_view(
         state: &SlotState,
         guide: &Guide,
         build: Option<&BuildPlan>,
     ) -> bool {
+        if !state.progress.has_position() {
+            return false;
+        }
         let Some(plan) = build else { return false };
         plan.gems
             .values()
@@ -695,12 +704,12 @@ impl RuntimeSlot {
     }
 }
 
-pub(crate) fn read_only() -> UiNotice {
-    UiNotice::new(
-        "slot-read-only",
-        "읽기 전용 슬롯은 변경하거나 삭제할 수 없습니다",
-        NoticeLevel::Error,
-    )
+pub(crate) fn guide_is_optional(game: Game, guide: &Guide) -> bool {
+    game == Game::Poe2 && guide.files.is_empty()
+}
+
+fn missing_slot() -> UiNotice {
+    UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error)
 }
 
 fn saved_pob(

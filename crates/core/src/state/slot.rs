@@ -24,6 +24,39 @@ pub const SLOT_COUNT: u8 = 9;
 pub const SLOT_NUMBERS: std::ops::RangeInclusive<u8> = 1..=SLOT_COUNT;
 
 impl SlotState {
+    pub fn fresh_run(&self) -> Self {
+        let Self {
+            format_version: _,
+            character_name: _,
+            guide_name,
+            last_level: _,
+            last_league: _,
+            conditions,
+            pob,
+            skill_set_selection,
+            gem_cut_only_eligible,
+            tree_selection,
+            gem_choices,
+            acquired: _,
+            claimed_rewards: _,
+            permanent_bonuses: _,
+            progress: _,
+            area_hides_guide: _,
+            tree_stage: _,
+            campaign_timer: _,
+        } = self;
+        Self {
+            guide_name: guide_name.clone(),
+            conditions: *conditions,
+            pob: pob.clone(),
+            skill_set_selection: skill_set_selection.clone(),
+            gem_cut_only_eligible: *gem_cut_only_eligible,
+            tree_selection: tree_selection.clone(),
+            gem_choices: gem_choices.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Progress is compared with the current guide's starting position at runtime.
     pub fn is_default_content(&self) -> bool {
         let Self {

@@ -210,6 +210,18 @@ fn n_shorts_move_n_pages() {
 }
 
 #[test]
+fn display_page_uses_the_first_visible_match_even_mid_page() {
+    let (guide, _) = route_fixture(&[
+        ("1_1_1", &["a", "duplicate"]),
+        ("1_1_2", &["duplicate", "b"]),
+    ]);
+    let view = visible_steps(&guide, &Conditions::default(), None);
+    assert_eq!(pos("duplicate").page(&view), 0..2);
+    assert_eq!(pos("b").page(&view), 2..4);
+    assert_eq!(pos("duplicate").page(&[]), 0..0);
+}
+
+#[test]
 fn mid_page_position_acts_as_its_page() {
     let (guide, _) = fixture();
     let view = visible_steps(&guide, &Conditions::default(), None);

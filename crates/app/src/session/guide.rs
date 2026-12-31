@@ -2,7 +2,6 @@ use std::{
     borrow::Cow,
     cell::Ref,
     collections::{BTreeMap, HashMap, HashSet},
-    ops::Range,
     path::PathBuf,
 };
 
@@ -11,10 +10,10 @@ use exile_core::{
     datapack::{DataPack, GemColor},
     game::Game,
     guide::{
-        Guide, Icon, Piece, Span, SpanKind, VisibleStep, check::build_page_warnings, page,
+        Guide, Icon, Piece, Span, SpanKind, VisibleStep, check::build_page_warnings,
         parse_template, purchase_marker, render_spans, view::page_starts, visible_steps,
     },
-    ids::{AreaId, GemId, StepId},
+    ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     map_tracker::{AreaKind, classify_area, hides_act_guide, is_town},
@@ -26,7 +25,7 @@ use exile_platform::log_reader::LogStatus;
 
 use crate::{
     copy::{hotkey, notice, status},
-    slots::{RuntimeSlot, build_plan},
+    slots::{RuntimeSlot, build_plan, guide_is_optional},
     watch::diagnostics_text,
 };
 
@@ -94,7 +93,7 @@ impl Session {
 
     /// Validate every slot before committing a guide replacement.
     pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
-        if self.game() == Game::Poe2 && guide.files.is_empty() {
+        if guide_is_optional(self.game(), &guide) {
             self.replace_guide(guide);
             self.refresh_guide_page_warning();
             self.advance_view();
@@ -110,8 +109,8 @@ impl Session {
                 &guide,
                 &mut notices,
             );
-            if visible_steps(&guide, &runtime.state.conditions, build.as_ref()).is_empty()
-                && !RuntimeSlot::has_acquired_guide_offer(&runtime.state, &guide, build.as_ref())
+            if !runtime.accepts_guide(&guide, build.as_ref())
+                || !self.login_accepts_guide(slot, runtime, &guide)
             {
                 return Err(UiNotice::new(
                     "guide-reload",
@@ -124,13 +123,13 @@ impl Session {
         for (slot, build) in plans {
             let runtime = self.bank.slot_mut(slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
-            let moved = RuntimeSlot::relocate_progress(
+            let needs_save = RuntimeSlot::relocate_progress(
                 &mut runtime.state.progress,
-                &mut runtime.follow_saved_area,
+                &mut runtime.unsaved_start,
                 &view,
                 &mut notices,
             );
-            runtime.dirty |= runtime.writable && moved;
+            runtime.dirty |= runtime.writable && needs_save;
             runtime.build = build;
         }
         self.replace_guide(guide);
@@ -556,13 +555,13 @@ impl Session {
         if view.is_empty() {
             return false;
         }
-        let start = Self::display_range(&view, &runtime.state.progress.display.step).start;
+        let start = runtime.state.progress.display.page(&view).start;
         let mut change = move_progress(&mut runtime.state.progress, &view, &self.pack);
         if !change.display_changed {
             return self.apply_change(change);
         }
 
-        let destination = Self::display_range(&view, &runtime.state.progress.display.step).start;
+        let destination = runtime.state.progress.display.page(&view).start;
         let old_act = view[start].act;
         let mut act = view[destination].act;
         let acquired = &mut runtime.state.acquired;
@@ -606,8 +605,7 @@ impl Session {
                 let relocation = runtime.state.progress.relocate(&view);
                 change.max_changed |= relocation.max_changed;
                 change.notice = relocation.notice.or(change.notice);
-                act = view[Self::display_range(&view, &runtime.state.progress.display.step).start]
-                    .act;
+                act = view[runtime.state.progress.display.page(&view).start].act;
             }
             runtime.build = build;
             self.notices.extend(notices);
@@ -641,17 +639,6 @@ impl Session {
                 log: log.to_owned(),
             },
         };
-    }
-
-    fn display_range(view: &[VisibleStep<'_>], step: &StepId) -> Range<usize> {
-        if view.is_empty() {
-            return 0..0;
-        }
-        let i = view
-            .iter()
-            .position(|visible| visible.step.id == *step)
-            .expect("session positions are relocated before use");
-        page(view, i)
     }
 
     pub(crate) fn in_hideout(&self) -> bool {
@@ -747,7 +734,7 @@ impl Session {
             &runtime.state.conditions,
             runtime.build.as_ref(),
         );
-        let range = Self::display_range(&view, &runtime.state.progress.display.step);
+        let range = runtime.state.progress.display.page(&view);
         let steps = &view[range.clone()];
         let first = steps.first();
         let act = first.map_or(runtime.state.progress.display.act, |visible| visible.act);
@@ -1010,7 +997,7 @@ impl Session {
         let moved = change.max_changed || change.display_changed;
         let runtime = self.bank.current_mut();
         runtime.dirty |= runtime.writable && moved;
-        runtime.follow_saved_area &= !moved;
+        runtime.unsaved_start &= !moved;
         let (key, text) = match change.notice {
             None => return moved,
             Some(ProgressNotice::StartReached) => ("start-reached", "가이드의 처음입니다".into()),

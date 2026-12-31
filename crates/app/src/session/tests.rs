@@ -2314,6 +2314,25 @@ fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
 }
 
 #[test]
+fn campaign_timer_checks_stale_or_disabled_commands_before_slot_writability() {
+    let mut session = import_session(mini_pack());
+    session.bank.current_mut().writable = false;
+    session.set_campaign_timer_enabled(true);
+    let view = session.view_generation();
+    assert_eq!(
+        session.reset_campaign_timer(view.wrapping_add(1)),
+        Ok(false)
+    );
+    let error = session
+        .toggle_campaign_timer(|| unreachable!())
+        .unwrap_err();
+    assert_eq!(session.reset_campaign_timer(view), Err(error));
+    session.set_campaign_timer_enabled(false);
+    assert_eq!(session.toggle_campaign_timer(|| unreachable!()), Ok(false));
+    assert_eq!(session.reset_campaign_timer(view), Ok(false));
+}
+
+#[test]
 fn paused_guide_drops_rewards_levels_and_timer_edits() {
     for character in [None, Some("FixtureBound".to_owned())] {
         let mut session = bound_session(Game::Poe2);
