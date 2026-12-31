@@ -133,18 +133,21 @@ impl PasteState {
         Ok(request)
     }
 
+    fn latest_completed(&self, outcome: &PasteOutcome) -> Option<&Pending> {
+        let PasteOutcome::Done { id, .. } = outcome else {
+            return None;
+        };
+        self.pending.back().filter(|pending| pending.id == *id)
+    }
+
     pub(crate) fn ready_purchase(
         &self,
         outcome: &PasteOutcome,
         session: &Session,
         foreground: bool,
     ) -> Option<&Rc<Purchase>> {
-        let pending = self.pending.back()?;
-        let purchase = pending.purchase.as_ref()?;
-        (foreground
-            && matches!(outcome, PasteOutcome::Done{id,..} if *id == pending.id)
-            && purchase.current(session))
-        .then_some(purchase)
+        let purchase = self.latest_completed(outcome)?.purchase.as_ref()?;
+        (foreground && purchase.current(session)).then_some(purchase)
     }
 
     pub fn complete(
@@ -257,13 +260,7 @@ impl PasteState {
     }
 
     pub(crate) fn wheel_ticket(&self, outcome: &PasteOutcome) -> Option<u64> {
-        let PasteOutcome::Done { id, .. } = outcome else {
-            return None;
-        };
-        self.pending
-            .back()
-            .filter(|pending| pending.id == *id)
-            .and_then(|pending| pending.mode_ticket)
+        self.latest_completed(outcome)?.mode_ticket
     }
 
     pub(crate) fn start_wheel(
@@ -310,14 +307,8 @@ impl PasteState {
         list_id: &str,
         entry_index: usize,
     ) -> Option<Result<PasteRequest, UiNotice>> {
-        let list = search
-            .lists
-            .iter()
-            .find(|list| list.enabled && list.id == list_id)?;
-        let entry = list.entries.get(entry_index)?;
-        if !entry.visible(context) {
-            return None;
-        }
+        let list = search.enabled_list(list_id)?;
+        let entry = list.visible_entry(entry_index, context)?;
         let label = format!("{}/{}", list.name, entry.name);
         let cursor = entry.first();
         let text = match Self::validate_text(entry.render(cursor), &label) {

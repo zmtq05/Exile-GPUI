@@ -54,6 +54,23 @@ pub enum CaptureJob {
     },
     FullClient,
 }
+
+impl CaptureJob {
+    pub(crate) fn detect(
+        targets: Vec<DetectTarget>,
+        client_size: (u32, u32),
+        tolerance: u32,
+        save_failed: Option<PathBuf>,
+    ) -> Self {
+        Self::Detect {
+            targets,
+            client_size,
+            tolerance: u8::try_from(tolerance).unwrap_or(u8::MAX),
+            save_failed,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum CaptureResult {
     Detected { list_id: String },
@@ -474,6 +491,30 @@ fn covering_rect(a: PhysicalRect, b: PhysicalRect) -> PhysicalRect {
 
 #[cfg(test)]
 mod bench;
+
+#[test]
+fn detection_clamps_tolerance_and_keeps_failure_output_optional() {
+    for (input, expected, directory) in [
+        (0, 0, None),
+        (15, 15, Some(PathBuf::from("failed-captures"))),
+        (255, 255, None),
+        (256, 255, Some(PathBuf::from("failed-captures"))),
+        (u32::MAX, 255, None),
+    ] {
+        let CaptureJob::Detect {
+            tolerance,
+            save_failed,
+            client_size,
+            ..
+        } = CaptureJob::detect(Vec::new(), (640, 360), input, directory.clone())
+        else {
+            panic!()
+        };
+        assert_eq!(tolerance, expected);
+        assert_eq!(save_failed, directory);
+        assert_eq!(client_size, (640, 360));
+    }
+}
 
 #[test]
 fn detect_crops_runeshaping_from_one_frame() {

@@ -402,6 +402,16 @@ enum PasteKind {
     Chat,
 }
 
+impl PasteKind {
+    fn for_selection(id: u64, purchase: bool) -> Self {
+        if purchase {
+            Self::Purchase(id)
+        } else {
+            Self::Search(id)
+        }
+    }
+}
+
 enum PasteFailure {
     ModifiersHeld,
     Cancelled,
@@ -529,14 +539,9 @@ impl PasteWorker {
         purchase: bool,
         current: impl Fn() -> bool + Send + Sync + 'static,
     ) {
-        let kind = if purchase {
-            PasteKind::Purchase(req.id)
-        } else {
-            PasteKind::Search(req.id)
-        };
         self.enqueue(
             Request::Paste {
-                kind,
+                kind: PasteKind::for_selection(req.id, purchase),
                 text: req.text,
                 current: Some(Box::new(current)),
             },
@@ -549,12 +554,11 @@ impl PasteWorker {
     }
 
     pub fn submit_wheel(&self, req: PasteRequest, mode: u32, purchase: bool) {
-        let kind = if purchase {
-            PasteKind::Purchase(req.id)
-        } else {
-            PasteKind::Search(req.id)
-        };
-        self.enqueue_paste(kind, req.text, Some(mode));
+        self.enqueue_paste(
+            PasteKind::for_selection(req.id, purchase),
+            req.text,
+            Some(mode),
+        );
     }
 
     pub fn cancel_wheel(&self, mode: u32) {
@@ -894,22 +898,46 @@ fn outcome_kind(outcome: &PasteOutcome) -> &'static str {
     }
 }
 
-fn wait_for_modifiers(
+fn wait_for_modifiers<E>(
     backend: &mut impl PasteBackend,
     cancel: &AtomicBool,
-) -> Result<(), PasteFailure> {
-    let cancelled = || cancel.load(Ordering::SeqCst);
-    if cancelled() {
-        return Err(PasteFailure::Cancelled);
+    cancelled: E,
+    held: E,
+) -> Result<(), E> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(cancelled);
     }
     let released = backend.wait_modifiers_released(500);
-    if cancelled() {
-        return Err(PasteFailure::Cancelled);
+    if cancel.load(Ordering::SeqCst) {
+        return Err(cancelled);
     }
     if !released {
-        return Err(PasteFailure::ModifiersHeld);
+        return Err(held);
     }
     Ok(())
+}
+
+fn save_clipboard<B: PasteBackend>(
+    backend: &mut B,
+    shared: &Mutex<State>,
+) -> Result<(B::Saved, [u32; 2]), clipboard::ClipboardError> {
+    let (saved, [opened, saved_seq]) = backend.save_with_sequence()?;
+    lock(shared).advance_writes(&[opened], saved_seq);
+    Ok((saved, [opened, saved_seq]))
+}
+
+fn publish_text<B: PasteBackend>(
+    backend: &mut B,
+    shared: &Mutex<State>,
+    saved: &B::Saved,
+    text: &str,
+    saved_seq: u32,
+) -> Result<Option<u32>, SetTextError> {
+    let published = backend.set_text(saved, text, saved_seq)?;
+    if let Some(next) = published {
+        lock(shared).advance_writes(&[saved_seq], next);
+    }
+    Ok(published)
 }
 
 fn publish<B: PasteBackend>(
@@ -919,21 +947,21 @@ fn publish<B: PasteBackend>(
     cancel: &AtomicBool,
     run: &mut Run<'_>,
 ) -> Result<(B::Saved, u32, u32), PasteFailure> {
-    wait_for_modifiers(backend, cancel)?;
-    let (saved, [opened, saved_seq]) = backend
-        .save_with_sequence()
+    wait_for_modifiers(
+        backend,
+        cancel,
+        PasteFailure::Cancelled,
+        PasteFailure::ModifiersHeld,
+    )?;
+    let (saved, [_, saved_seq]) = save_clipboard(backend, run.shared)
         .map_err(|error| PasteFailure::Failed(error.to_string()))?;
-    lock(run.shared).advance_writes(&[opened], saved_seq);
     let Some(pid) =
         target.filter(|&pid| !cancel.load(Ordering::SeqCst) && backend.game_foreground(pid))
     else {
         return Err(PasteFailure::Cancelled);
     };
-    match backend.set_text(&saved, text, saved_seq) {
-        Ok(Some(seq)) => {
-            lock(run.shared).advance_writes(&[saved_seq], seq);
-            Ok((saved, seq, pid))
-        }
+    match publish_text(backend, run.shared, &saved, text, saved_seq) {
+        Ok(Some(seq)) => Ok((saved, seq, pid)),
         Ok(None) => Err(PasteFailure::Cancelled),
         Err(error) => {
             if let Some(restored) = error.restored {
@@ -1016,7 +1044,12 @@ fn perform_chat(
     cancel: &AtomicBool,
     run: &mut Run<'_>,
 ) -> Result<Option<UiNotice>, PasteFailure> {
-    wait_for_modifiers(backend, cancel)?;
+    wait_for_modifiers(
+        backend,
+        cancel,
+        PasteFailure::Cancelled,
+        PasteFailure::ModifiersHeld,
+    )?;
     let Some(pid) = target.filter(|&pid| backend.game_foreground(pid)) else {
         return Err(PasteFailure::Cancelled);
     };
@@ -1099,22 +1132,16 @@ fn perform_copy(
     cancel: &AtomicBool,
     run: &mut Run<'_>,
 ) -> Result<Option<String>, CopyFailure> {
-    let cancelled = || cancel.load(Ordering::SeqCst);
-    if cancelled() {
-        return Err(CopyFailure::Cancelled);
-    }
-    let released = backend.wait_modifiers_released(500);
-    if cancelled() {
-        return Err(CopyFailure::Cancelled);
-    }
-    if !released {
-        return Err(CopyFailure::ModifiersHeld);
-    }
-    let (saved, [opened, seq0]) = backend
-        .save_with_sequence()
-        .map_err(CopyFailure::Clipboard)?;
-    lock(run.shared).advance_writes(&[opened], seq0);
-    let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
+    wait_for_modifiers(
+        backend,
+        cancel,
+        CopyFailure::Cancelled,
+        CopyFailure::ModifiersHeld,
+    )?;
+    let (saved, [_, seq0]) = save_clipboard(backend, run.shared).map_err(CopyFailure::Clipboard)?;
+    let Some(pid) =
+        target.filter(|&pid| !cancel.load(Ordering::SeqCst) && backend.game_foreground(pid))
+    else {
         return Err(CopyFailure::Cancelled);
     };
     if seq0 == 0 || backend.sequence() != seq0 {
@@ -1221,20 +1248,12 @@ fn perform_write(
     text: &str,
     expected: u32,
 ) -> Result<Option<u32>, String> {
-    let (saved, [opened, saved_seq]) = backend
-        .save_with_sequence()
-        .map_err(|error| error.to_string())?;
-    lock(shared).advance_writes(&[opened], saved_seq);
+    let (saved, [opened, saved_seq]) =
+        save_clipboard(backend, shared).map_err(|error| error.to_string())?;
     if expected == 0 || expected != opened {
         return Ok(None);
     }
-    let published = backend
-        .set_text(&saved, text, saved_seq)
-        .map_err(|error| error.error)?;
-    if let Some(next) = published {
-        lock(shared).advance_writes(&[saved_seq], next);
-    }
-    Ok(published)
+    publish_text(backend, shared, &saved, text, saved_seq).map_err(|error| error.error)
 }
 
 pub struct PasteSelection {

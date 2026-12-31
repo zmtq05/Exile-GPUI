@@ -712,20 +712,40 @@ impl SearchStrings {
         issues
     }
 
+    pub fn enabled_lists(&self) -> impl Iterator<Item = &List> {
+        self.lists.iter().filter(|list| list.enabled)
+    }
+
+    pub fn enabled_list(&self, id: &str) -> Option<&List> {
+        self.enabled_lists().find(|list| list.id == id)
+    }
+
     pub fn detect_lists(&self) -> impl Iterator<Item = &List> {
-        self.lists
-            .iter()
-            .filter(|list| list.enabled && list.id != UNIVERSAL_ID)
+        self.enabled_lists().filter(|list| list.id != UNIVERSAL_ID)
     }
 
     pub fn universal(&self) -> Option<&List> {
-        self.lists
-            .iter()
-            .find(|list| list.enabled && list.id == UNIVERSAL_ID)
+        self.enabled_list(UNIVERSAL_ID)
     }
 }
 
 impl List {
+    pub fn visible_entry(&self, index: usize, context: EntryContext<'_>) -> Option<&Entry> {
+        self.entries
+            .get(index)
+            .filter(|entry| self.enabled && entry.visible(context))
+    }
+
+    pub fn visible_entries(
+        &self,
+        context: EntryContext<'_>,
+    ) -> impl Iterator<Item = (usize, &Entry)> {
+        (0..self.entries.len()).filter_map(move |index| {
+            self.visible_entry(index, context)
+                .map(|entry| (index, entry))
+        })
+    }
+
     pub fn cycles_entries(&self) -> bool {
         self.id != UNIVERSAL_ID
     }
@@ -735,10 +755,7 @@ impl List {
         index: usize,
         context: EntryContext<'_>,
     ) -> Option<(usize, usize)> {
-        let entry = self.entries.get(index)?;
-        if !self.enabled || !entry.visible(context) {
-            return None;
-        }
+        let entry = self.visible_entry(index, context)?;
         let (mut position, mut count) = (1, 1);
         if self.cycles_entries() {
             for (other, sibling) in self.entries.iter().enumerate() {

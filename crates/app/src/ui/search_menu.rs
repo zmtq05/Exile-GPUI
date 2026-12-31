@@ -182,7 +182,7 @@ pub fn rows_for(
             .collect();
     }
     let mut rows = Vec::new();
-    for list in search.lists.iter().filter(|list| list.enabled) {
+    for list in search.enabled_lists() {
         if match request {
             MenuRequest::Universal => list.id != exile_core::search_strings::UNIVERSAL_ID,
             MenuRequest::Detected(id) => list.id != *id,
@@ -191,10 +191,7 @@ pub fn rows_for(
             continue;
         }
         rows.extend(
-            list.entries
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| entry.visible(context))
+            list.visible_entries(context)
                 .map(|(entry_index, entry)| MenuRow::Item {
                     list_id: list.id.clone(),
                     entry_index,
