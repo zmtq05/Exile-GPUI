@@ -5365,13 +5365,13 @@ fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
     assert_eq!(stats.primary_buttons().held, Some(first));
     assert!(!mouse_input(up, outside.x, outside.y));
     assert!(!mouse_input(down, next.point.x, next.point.y));
-    assert_eq!(
-        stats.primary_buttons(),
-        PrimaryButtons {
-            held: Some(next),
-            released: Some((first, outside))
-        }
-    );
+    let buttons = stats.primary_buttons();
+    assert_eq!(buttons.held, Some(next));
+    assert_eq!(buttons.released(first), Some(outside));
+    assert!(!mouse_input(up, next.point.x, next.point.y));
+    let buttons = stats.primary_buttons();
+    assert_eq!(buttons.released(first), Some(outside));
+    assert_eq!(buttons.released(next), Some(next.point));
     assert!(rx.try_recv().is_err());
     with_state(uninstall_mouse_hook);
     assert_eq!(stats.primary_buttons(), PrimaryButtons::default());

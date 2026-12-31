@@ -258,7 +258,23 @@ pub(super) enum PrimaryEvent {
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrimaryButtons {
     pub held: Option<PrimaryPress>,
-    pub released: Option<(PrimaryPress, PhysicalPoint)>,
+    releases: [Option<(PrimaryPress, PhysicalPoint)>; 4],
+}
+
+impl PrimaryButtons {
+    pub fn release(&mut self, point: PhysicalPoint) {
+        if let Some(press) = self.held.take() {
+            self.releases.rotate_right(1);
+            self.releases[0] = Some((press, point));
+        }
+    }
+
+    pub fn released(&self, press: PrimaryPress) -> Option<PhysicalPoint> {
+        self.releases
+            .iter()
+            .flatten()
+            .find_map(|&(start, up)| (start == press).then_some(up))
+    }
 }
 
 #[derive(Default)]
@@ -293,9 +309,7 @@ impl HookStats {
         }
         match event {
             PrimaryEvent::Down(press) => buttons.held = Some(press),
-            PrimaryEvent::Up(point) => {
-                buttons.released = buttons.held.take().map(|press| (press, point));
-            }
+            PrimaryEvent::Up(point) => buttons.release(point),
             PrimaryEvent::Cancel => *buttons = PrimaryButtons::default(),
         }
     }
