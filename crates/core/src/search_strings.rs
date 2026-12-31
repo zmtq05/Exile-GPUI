@@ -725,6 +725,35 @@ impl SearchStrings {
     }
 }
 
+impl List {
+    pub fn cycles_entries(&self) -> bool {
+        self.id != UNIVERSAL_ID
+    }
+
+    pub fn wheel_position(
+        &self,
+        index: usize,
+        context: EntryContext<'_>,
+    ) -> Option<(usize, usize)> {
+        let entry = self.entries.get(index)?;
+        if !self.enabled || !entry.visible(context) {
+            return None;
+        }
+        let (mut position, mut count) = (1, 1);
+        if self.cycles_entries() {
+            for (other, sibling) in self.entries.iter().enumerate() {
+                if other != index && sibling.visible(context) {
+                    count += 1;
+                    if other < index {
+                        position += 1;
+                    }
+                }
+            }
+        }
+        (count > 1 || entry.scrollable()).then_some((position, count))
+    }
+}
+
 impl Entry {
     pub fn visible(&self, context: EntryContext<'_>) -> bool {
         self.enabled()

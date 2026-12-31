@@ -5,7 +5,7 @@ use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
 use super::super::super::{super::page_hold::PageHold, SettingHint};
 use super::super::{
-    AreaField, Edit, MAX_LEVEL, ReadyState, SearchInput, SettingsWindow, actions::picker_acts,
+    AreaField, ConditionAreas, Edit, MAX_LEVEL, ReadyState, SearchInput, SettingsWindow,
     ordered_areas,
 };
 use super::SearchSection;
@@ -26,9 +26,9 @@ impl SearchSection<'_, '_> {
         window: &gpui::Window,
     ) -> Div {
         let areas = if when.is_empty() {
-            Vec::new()
+            ConditionAreas::default()
         } else {
-            ordered_areas(self.names)
+            ordered_areas(self.pack)
         };
         self.column()
             .child(
@@ -57,7 +57,7 @@ impl SearchSection<'_, '_> {
         &self,
         view: &SettingsWindow,
         ready: &ReadyState,
-        areas: &Areas<'_>,
+        areas: &ConditionAreas<'_>,
         group: usize,
         condition: &Condition,
         window: &gpui::Window,
@@ -121,7 +121,7 @@ impl SearchSection<'_, '_> {
         let previous = self.row_with_label(
             "직전 지역",
             !AreaField::Previous.names(condition).is_empty(),
-            self.previous_chips(areas, group, condition, picker),
+            self.previous_chips(&areas.previous, group, condition, picker),
         );
         let body = div()
             .flex()
@@ -129,7 +129,7 @@ impl SearchSection<'_, '_> {
             .child(self.row_with_label(
                 "마을",
                 !AreaField::Town.names(condition).is_empty(),
-                self.town_chips(areas, group, condition),
+                self.town_chips(&areas.towns, group, condition),
             ))
             .child(self.connector())
             .child(previous)
@@ -212,7 +212,7 @@ impl SearchSection<'_, '_> {
         let mut seen = HashSet::new();
         let towns: Vec<_> = areas
             .iter()
-            .filter(|(_, area)| area.is_town && seen.insert(area.ko.as_str()))
+            .filter(|(_, area)| seen.insert(area.ko.as_str()))
             .collect();
         let unknown = chosen
             .iter()
@@ -356,7 +356,7 @@ impl SearchSection<'_, '_> {
 
     fn picker(
         &self,
-        areas: &Areas<'_>,
+        areas: &ConditionAreas<'_>,
         group: usize,
         condition: &Condition,
         act: u8,
@@ -378,7 +378,7 @@ impl SearchSection<'_, '_> {
         let padding_y = self.px(if compact { 1. } else { 4. });
         let chosen = AreaField::Previous.names(condition);
         let mut seen = HashSet::new();
-        let tabs = picker_acts(self.names).into_iter().map(|tab| {
+        let tabs = areas.acts().into_iter().map(|tab| {
             let selected = tab == act;
             let action = Edit::PickerAct(tab);
             let enabled = self.button_enabled(true, action);
@@ -398,8 +398,9 @@ impl SearchSection<'_, '_> {
             )
         });
         let chips = areas
+            .previous
             .iter()
-            .filter(|(_, area)| !area.is_town && area.act == act && seen.insert(&area.ko))
+            .filter(|(_, area)| area.act == act && seen.insert(&area.ko))
             .map(|&(index, area)| {
                 self.area_chip(
                     format!("search-area-{}", area.ko),

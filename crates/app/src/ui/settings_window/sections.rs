@@ -5,10 +5,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use exile_core::guide::{
-    sources::SourceDirs,
+    sources::{SourceDirs, backup_stamp},
     transfer::{ExportError, ImportError, export_text, import_text},
 };
-use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
@@ -188,8 +187,7 @@ impl SettingsWindow {
                 };
                 let target = dirs.guide_dir.unwrap_or(dirs.user_dir);
                 super::persistence::check_guide_destination(&app_home, target)?;
-                let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
-                let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
+                let stamp = backup_stamp(SystemTime::now());
                 import_text(&text, &dirs, &pack, &copies_file, &stamp)
                     .map(|acts| {
                         let acts: Vec<_> = acts.iter().map(u8::to_string).collect();
@@ -288,20 +286,11 @@ impl SettingsWindow {
 
     /// 스마트키 안내와 고급 화면이 함께 쓰는 정규식 보정 수 (완료, 대상).
     pub(super) fn search_calibration_counts(&self) -> (usize, usize) {
-        use exile_core::{
-            rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
-            search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
-        };
         let lists = self
             .search
             .calibration
             .iter()
-            .filter(|(id, _)| {
-                !matches!(
-                    id.as_str(),
-                    RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID | PASSIVE_TREE_ID | BETRAYAL_ID
-                )
-            })
+            .filter(|(id, _)| !crate::omni::CalibrationTarget::is_builtin(id))
             .map(|(_, value)| value);
         let total = lists.clone().count();
         let ready = lists

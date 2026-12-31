@@ -12,7 +12,7 @@ use std::{
 };
 
 use exile_core::{
-    datapack::Names,
+    datapack::{AreaEntry, DataPack},
     detect::CaptureContext,
     game::Game,
     search_strings::{
@@ -29,7 +29,7 @@ use super::super::{
     CalibrationTestResult, FailedSearch, SearchSaveResult, SettingsStore, SettingsWindow,
     TextInput, TextInputEvent, persistence::SearchSaveMode, undo::moved_index,
 };
-use crate::omni::{CalibrationNeed, TemplateCache};
+use crate::omni::{CalibrationNeed, CalibrationTarget, TemplateCache};
 
 pub(in crate::ui::settings_window) struct SearchEdits {
     inputs: [SearchInput; 8],
@@ -558,7 +558,42 @@ impl AreaField {
     }
 }
 
-fn ordered_areas(names: &Names) -> Vec<(usize, &exile_core::datapack::AreaEntry)> {
+#[derive(Default)]
+struct ConditionAreas<'a> {
+    towns: Vec<(usize, &'a AreaEntry)>,
+    previous: Vec<(usize, &'a AreaEntry)>,
+}
+
+impl ConditionAreas<'_> {
+    fn acts(&self) -> Vec<u8> {
+        let mut acts: Vec<_> = self.previous.iter().map(|(_, area)| area.act).collect();
+        acts.dedup();
+        acts
+    }
+
+    fn first_act(&self, condition: &Condition) -> u8 {
+        AreaField::Previous
+            .names(condition)
+            .iter()
+            .find_map(|name| {
+                self.previous
+                    .iter()
+                    .filter(|(_, area)| &area.ko == name)
+                    .min_by_key(|(index, _)| *index)
+                    .map(|(_, area)| area.act)
+            })
+            .or_else(|| {
+                self.previous
+                    .iter()
+                    .any(|(_, area)| area.act == 1)
+                    .then_some(1)
+            })
+            .or_else(|| self.previous.first().map(|(_, area)| area.act))
+            .unwrap_or(1)
+    }
+}
+
+fn ordered_areas(pack: &DataPack) -> ConditionAreas<'_> {
     fn id_key(id: &str) -> Vec<(u32, &str)> {
         id.split('_')
             .map(|part| {
@@ -568,7 +603,7 @@ fn ordered_areas(names: &Names) -> Vec<(usize, &exile_core::datapack::AreaEntry)
             })
             .collect()
     }
-    let mut areas: Vec<_> = names.areas.iter().enumerate().collect();
+    let mut areas: Vec<_> = pack.names.areas.iter().enumerate().collect();
     areas.sort_by_cached_key(|(_, (id, area))| {
         (
             area.act,
@@ -576,10 +611,15 @@ fn ordered_areas(names: &Names) -> Vec<(usize, &exile_core::datapack::AreaEntry)
             id_key(id.as_str()),
         )
     });
-    areas
-        .into_iter()
-        .map(|(index, (_, area))| (index, area))
-        .collect()
+    let mut choices = ConditionAreas::default();
+    for (index, (id, area)) in areas {
+        if exile_core::map_tracker::is_town(pack.meta.game, id, &pack.names) {
+            choices.towns.push((index, area));
+        } else {
+            choices.previous.push((index, area));
+        }
+    }
+    choices
 }
 
 fn clamp_index(index: Option<usize>, len: usize) -> Option<usize> {
@@ -1059,27 +1099,11 @@ impl SettingsWindow {
         context: Option<&CaptureContext>,
         cx: &mut Context<Self>,
     ) {
-        use exile_core::{
-            rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
-            search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
-        };
         if let LoadState::Ready(ready) = &mut self.search.state {
             ready.calibration_ids.extend(templates.0.keys().cloned());
         }
-        let statuses = saved
-            .detect_lists()
-            .map(|list| list.id.as_str())
-            .chain(
-                [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID]
-                    .into_iter()
-                    .filter(|_| !self.poe1),
-            )
-            .chain(
-                [PASSIVE_TREE_ID, BETRAYAL_ID]
-                    .into_iter()
-                    .filter(|_| self.poe1),
-            )
-            .map(|id| {
+        let statuses = CalibrationTarget::for_game(saved, self.game())
+            .map(|(id, _)| {
                 let status = match context {
                     Some(context) => templates.calibration_need(id, context),
                     None if templates.needs_calibration(id, None) => CalibrationNeed::NotCalibrated,

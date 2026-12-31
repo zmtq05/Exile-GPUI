@@ -1,8 +1,5 @@
-use exile_core::{
-    datapack::Names,
-    search_strings::{
-        Condition, Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, UNIVERSAL_ID,
-    },
+use exile_core::search_strings::{
+    Condition, Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, UNIVERSAL_ID,
 };
 use gpui::{Context, FocusHandle, Focusable as _, Window};
 
@@ -104,7 +101,7 @@ impl SettingsWindow {
             deleted_row: &mut self.deleted_row,
             editor_scroll: &self.search.editor_scroll,
             picker_scroll: &self.search.picker_scroll,
-            names: &pack.names,
+            pack: &pack,
             focus_handle: &self.focus_handle,
         };
         let tree_scroll = &self.search.lists_scroll;
@@ -214,7 +211,7 @@ struct DraftEditor<'a> {
     deleted_row: &'a mut Option<DeletedRow>,
     editor_scroll: &'a ScrollHandle,
     picker_scroll: &'a ScrollHandle,
-    names: &'a Names,
+    pack: &'a DataPack,
     focus_handle: &'a FocusHandle,
 }
 
@@ -678,7 +675,7 @@ impl DraftEditor<'_> {
 
     fn toggle_area(&mut self, group: usize, field: AreaField, area: usize) -> Option<bool> {
         let (Some(area), Some(condition)) = (
-            self.names.areas.values().nth(area),
+            self.pack.names.areas.values().nth(area),
             self.ready.condition_mut(group),
         ) else {
             return None;
@@ -718,7 +715,7 @@ impl DraftEditor<'_> {
             let condition = self.ready.entry()?.when.get(group)?;
             Some(Picker {
                 row,
-                act: first_act(self.names, condition),
+                act: ordered_areas(self.pack).first_act(condition),
             })
         });
         Some(false)
@@ -769,33 +766,4 @@ impl DraftEditor<'_> {
         rebind_add(self.inputs, self.ready, false, cx);
         Some(true)
     }
-}
-
-fn first_act(names: &Names, condition: &Condition) -> u8 {
-    let acts = picker_acts(names);
-    AreaField::Previous
-        .names(condition)
-        .iter()
-        .find_map(|name| {
-            names
-                .areas
-                .values()
-                .find(|area| !area.is_town && &area.ko == name)
-                .map(|area| area.act)
-        })
-        .or_else(|| acts.contains(&1).then_some(1))
-        .or_else(|| acts.first().copied())
-        .unwrap_or(1)
-}
-
-pub(super) fn picker_acts(names: &Names) -> Vec<u8> {
-    let mut acts: Vec<u8> = names
-        .areas
-        .values()
-        .filter(|area| !area.is_town)
-        .map(|area| area.act)
-        .collect();
-    acts.sort_unstable();
-    acts.dedup();
-    acts
 }

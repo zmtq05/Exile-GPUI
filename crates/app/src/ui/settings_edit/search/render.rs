@@ -194,7 +194,7 @@ impl SettingsWindow {
     ) -> SearchSection<'a, 'app> {
         SearchSection {
             theme: cx.global::<Theme>(),
-            names: &self.session.read(cx).session.pack().names,
+            pack: self.session.read(cx).session.pack(),
             scale,
             cx,
             lists_scroll: &self.search.lists_scroll,
@@ -209,7 +209,7 @@ impl SettingsWindow {
 
 pub(in crate::ui::settings_window::editing) struct SearchSection<'a, 'a_app> {
     theme: &'a Theme,
-    names: &'a exile_core::datapack::Names,
+    pack: &'a exile_core::datapack::DataPack,
     scale: f32,
     cx: &'a Context<'a_app, SettingsWindow>,
     lists_scroll: &'a ScrollHandle,
