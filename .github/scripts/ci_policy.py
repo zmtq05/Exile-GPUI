@@ -113,6 +113,7 @@ def classify(paths, deleted=False):
         "license": bool(paths & {b"about.toml", b"deny.toml", b"tools/check-license-lists.py"}),
         "python": python_tests(paths),
         "publish": bool(paths & {b"tools/release/publish-datapack.ps1", b"tools/tests/publish-datapack.ps1",
+                                 b"tools/release/datapack-patch.ps1", b"tools/datapack/refresh-pack.ps1",
                                  b".github/workflows/datapack.yml"}),
         "market": any(
             p.startswith(b"tools/market-mirror/")
