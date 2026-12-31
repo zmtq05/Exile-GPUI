@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
 use crate::chat_macros::{
-    CHAT_GROUP_SETTING_NAMES, MAX_CHAT_COMMANDS, MAX_CHAT_GROUPS, chat_group_setting_index,
+    CHAT_GROUP_SETTING_NAMES, chat_group_setting_index, check_command_count, check_group_count,
     check_group_name, normalize_command,
 };
 use crate::game::Game;
@@ -332,6 +332,22 @@ impl HotkeyTarget {
 }
 
 impl Settings {
+    pub(super) fn normalized_chat_commands(&self) -> Result<Cow<'_, Self>, &'static str> {
+        let mut settings = Cow::Borrowed(self);
+        check_group_count(&self.chat_macros.groups)?;
+        for (i, group) in self.chat_macros.groups.iter().enumerate() {
+            check_group_name(&group.name)?;
+            check_command_count(&group.commands)?;
+            for (j, command) in group.commands.iter().enumerate() {
+                let normalized = normalize_command(command)?;
+                if normalized != command {
+                    settings.to_mut().chat_macros.groups[i].commands[j] = normalized.to_owned();
+                }
+            }
+        }
+        Ok(settings)
+    }
+
     pub fn validate_for_game(
         &self,
         game: Game,
@@ -482,24 +498,7 @@ fn validate_for_game(
             warning: false,
         });
     }
-    if pending.chat_macros.groups.len() > MAX_CHAT_GROUPS {
-        errors.push(FieldError {
-            key: Some(ChatMacroGroups),
-            message: "채팅 명령 묶음은 최대 9개입니다".into(),
-            warning: false,
-        });
-    } else if let Some(message) = pending.chat_macros.groups.iter().find_map(|group| {
-        if let Err(error) = check_group_name(&group.name) {
-            return Some(error);
-        }
-        if group.commands.len() > MAX_CHAT_COMMANDS {
-            return Some("그룹당 명령은 최대 9개입니다");
-        }
-        group
-            .commands
-            .iter()
-            .find_map(|command| normalize_command(command).err())
-    }) {
+    if let Err(message) = pending.normalized_chat_commands() {
         errors.push(FieldError {
             key: Some(ChatMacroGroups),
             message: message.into(),

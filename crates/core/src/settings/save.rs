@@ -982,6 +982,10 @@ pub fn save_settings(
     pending: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<Settings, SettingsSaveError> {
+    let normalized = pending
+        .normalized_chat_commands()
+        .map_err(SettingsSaveError::InvalidChatGroup)?;
+    let pending = normalized.as_ref();
     let check_file = |file: &Settings| {
         if let Some(key) = super::draft::conflict(base, pending, file) {
             let mut file = file.clone();
