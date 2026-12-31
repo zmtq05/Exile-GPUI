@@ -34,9 +34,9 @@ impl LabImportGuide {
     fn headline(self) -> &'static str {
         match self {
             Self::AwaitImage => "미궁 배치 그림을 복사하세요",
-            Self::AwaitCompass(CompassStep::Copy) => "Lab Compass File을 열어 내용을 복사하세요",
+            Self::AwaitCompass(CompassStep::Copy) => "Lab Compass File 링크를 복사하세요",
             Self::AwaitCompass(CompassStep::CopyOpenedTab) => "열린 탭의 내용을 모두 복사하세요",
-            Self::AwaitCompass(CompassStep::OpenFailed) => "Lab Compass File을 직접 여세요",
+            Self::AwaitCompass(CompassStep::OpenFailed) => "복사한 링크를 주소창에 붙여넣으세요",
             Self::AwaitCompass(CompassStep::Invalid) => "추적 자료를 다시 복사하세요",
             Self::Saved { .. } => "저장했습니다. 게임으로 돌아가세요",
         }
@@ -46,13 +46,13 @@ impl LabImportGuide {
         match self {
             Self::AwaitImage => "그림을 우클릭하고 이미지 복사를 누르세요.",
             Self::AwaitCompass(CompassStep::Copy) => {
-                "Ctrl+A, Ctrl+C를 차례로 누르세요. 그림만 쓰려면 게임으로 돌아가세요."
+                "링크를 우클릭해 주소를 복사하세요. 그림만 쓰려면 게임으로 돌아가세요."
             }
             Self::AwaitCompass(CompassStep::CopyOpenedTab) => {
                 "탭을 클릭한 뒤 Ctrl+A, Ctrl+C를 차례로 누르세요."
             }
             Self::AwaitCompass(CompassStep::OpenFailed) => {
-                "링크를 열지 못했습니다. 연 뒤에 내용을 모두 복사하세요."
+                "링크를 열지 못했습니다. 페이지가 열리면 내용을 모두 복사하세요."
             }
             Self::AwaitCompass(CompassStep::Invalid) => {
                 "올바른 자료가 아닙니다. 파일 내용을 처음부터 끝까지 선택하세요."
