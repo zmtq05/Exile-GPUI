@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "89e73ef8d6b6a398400de5a3969b583c",
-  "pr_number": 466,
-  "head_sha": "2dd99e326612f7d94d3f45504cccf654db9d3439",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2dd99e3`\n\n새 지적은 없습니다.",
+  "request_id": "a41ad19b114f314908007554bf8fe22a",
+  "pr_number": 467,
+  "head_sha": "b1f41b19d594a1e3904a3a0120864dbd87fbcce7",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b1f41b1`\n\n새 지적은 없습니다. CI 정책이 함께 변경된 최신 `main`과 병합한 결과의 검증은 아직 확인되지 않았습니다.",
   "comments": []
 }
