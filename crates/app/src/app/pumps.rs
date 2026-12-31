@@ -1,20 +1,17 @@
 use std::{
     cell::Cell,
     future::Future,
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::{Rc, Weak},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
+pub(super) use exile_core::guide::sources::broken_copy_acts;
 use exile_core::{
-    Diagnostic, DiagnosticKind, Severity,
     datapack::DataPack,
-    guide::{
-        sources::{
-            SourceDirs, keep_copy, load_guide, reset_act, reset_act_if_matches, stale_copies,
-        },
-        view::act_number,
+    guide::sources::{
+        SourceDirs, keep_copy, load_guide, reset_act_if_matches, review_broken_guide, stale_copies,
     },
     input::OmniProfile,
     log::LogEvent,
@@ -160,28 +157,6 @@ pub(super) fn apply_notice_action(
     })
 }
 
-/// 오류가 난 파일 가운데 사용자 사본의 막 번호를 오름차순으로 찾는다.
-pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> Vec<u8> {
-    if diagnostics
-        .iter()
-        .any(|d| d.kind == DiagnosticKind::ConflictingCopies)
-    {
-        return Vec::new();
-    }
-    let mut acts: Vec<u8> = diagnostics
-        .iter()
-        .filter(|d| {
-            d.severity == Severity::Error
-                && d.kind != DiagnosticKind::ReadBlocked
-                && d.file.starts_with(user_dir)
-        })
-        .filter_map(|d| act_number(&d.file.file_name()?.to_str()?.to_ascii_lowercase()))
-        .collect();
-    acts.sort_unstable();
-    acts.dedup();
-    acts
-}
-
 /// 되돌리기 실패 알림. 가이드가 켜지면 걷는다.
 pub(super) const GUIDE_RESET_NOTICE: &str = "guide-reset";
 /// 되돌리기 결과 알림. 가이드가 켜져도 남겨 복원한 막과 백업 위치를 보여 준다.
@@ -213,18 +188,17 @@ pub(super) fn reset_broken_guide(
         notice.actions.push(NoticeAction::DismissGuideError);
         notice
     };
-    let Err(diagnostics) = load_guide(&sources, pack) else {
+    let Some(review) = review_broken_guide(&sources, pack) else {
         return UiNotice::new(
             GUIDE_RESET_DONE_NOTICE,
             "되돌릴 오류 사본이 없습니다",
             NoticeLevel::Info,
         );
     };
-    let acts = broken_copy_acts(&diagnostics, &files.user_dir);
-    if acts.is_empty() {
+    if review.copies.is_empty() {
         return failure(
             "자동으로 되돌릴 수 없습니다. 가이드 파일을 확인하세요".into(),
-            crate::watch::diagnostics_text(&diagnostics),
+            crate::watch::diagnostics_text(&review.diagnostics),
             false,
         );
     }
@@ -235,8 +209,10 @@ pub(super) fn reset_broken_guide(
             .join(", ")
     };
     let mut done = Vec::new();
-    for act in acts {
-        if let Err(error) = reset_act(act, &files.user_dir, &files.copies_file, stamp) {
+    for (act, user_hash) in review.copies {
+        if let Err(error) =
+            reset_act_if_matches(act, &files.user_dir, &files.copies_file, stamp, user_hash)
+        {
             let mut detail = vec![error];
             if !done.is_empty() {
                 detail.push(format!(

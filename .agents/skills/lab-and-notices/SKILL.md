@@ -36,7 +36,7 @@ Source baseline `9cef00be2d15`. 기준 커밋을 바꾸기 전에 `.github/scrip
 
 - `FailPublish`와 `ApplySaveFailure`는 저장 실패 후 캐시를 무효화한다. 별도 중단 시나리오에서 `RecoveryNeverMixesGenerations`는 복구에 실패했을 때 옛 그림과 새 추적 자료가 함께 표시되는 것을 막는다.
 - `TrialRecoveryIsUnique`와 `ManualPlacementAndSeed`는 같은 이름의 후보가 여러 개인 경로에서 수동 선택, 같은 시드로 복귀, 광장 재진입을 검사한다. `KeepRetainsUserCopy`와 `DisabledHidesChoices`는 사본 유지와 가이드 재시작 중 결과 처리를 검사한다.
-- `BatchKeepsOtherActs`와 `BatchFollowsReview`는 `app/pumps.rs`의 `reset_broken_guide`가 다시 읽은 두 막 중 오류가 남은 사용자 사본만 순서대로 옮기는지 검사한다. `BatchReturns`는 진행 중인 복원과 재검사가 끝나거나 다시 선택할 수 있게 되는지 검사한다.
+- `BatchKeepsOtherActs`와 `BatchFollowsReview`는 `app/pumps.rs`의 `reset_broken_guide`가 다시 읽은 두 막 중 오류가 남은 사용자 사본만 순서대로 옮기는지 검사한다. `guide/sources.rs`의 `review_broken_guide`는 진단에 쓴 바이트의 해시를 보관한다. 진단 뒤 사본을 고치면(`FixPending`) `reset_act_if_matches`가 잠금 안에서 변경을 확인하고 사본과 기록을 유지한다. `BatchReturns`는 진행 중인 복원과 재검사가 끝나거나 다시 선택할 수 있게 되는지 검사한다.
 - `ResultProgress`는 `Next`가 계속 실행 가능하면 언젠가 상태가 바뀐다는 약한 공정성 아래 대기 중인 결과가 소비되는지 검사한다. 클립보드 복사나 승인 버튼 입력은 강제하지 않는다.
 
 ## 실행
@@ -73,7 +73,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg La
 | 변경되거나 읽지 못한 사본 백업 허용 | `CopyRequiresMatchingDigest` |
 | 폴더 오류 또는 항목 오류 무시 | `ScanReportsIoErrors` |
 | 시각 비교 제거, `<`를 `<=`로 변경, 오류 후 같은 내용의 복구 알림 생략 | `SearchDelivery` |
-| 다른 막 기록 삭제, 둘째 막부터 처리, 복원 후 재검사 정지 | `BatchKeepsOtherActs`, `BatchFollowsReview`, `BatchReturns` |
+| 다른 막 기록 삭제, 진단 뒤 고친 막 백업 허용, 둘째 막부터 처리, 복원 후 재검사 정지 | `BatchKeepsOtherActs`, `BatchFollowsReview`, `BatchReturns` |
 | 템플릿 버전 검사 우회 | `NewestDeliveredTemplatesStayApplied` |
 | `AllowCopyLoss = TRUE`로 작업 또는 결과 유실 허용 | `CopyWaitHasWork` |
 
@@ -97,5 +97,5 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg La
 - 열한 개의 초기 상태가 빈 미궁, 기존 자료 교체, 중단 복구, 방 탐색, 사본 알림, 가이드 전환, 가이드 파일, 두 막 복원, 시세, 검색, 템플릿을 분리한다. `view.mjs`는 일부 내부 전이를 생략한다.
 - 미궁은 가져오기 1회, 그림 1장, 추적 자료 실패 최대 1회와 이후 성공, 복귀 시 최초 시도와 재시도 4회, 연결 해제와 경합 없는 재로드를 다룬다. 변경 없는 읽기와 `TooLarge`는 새 자료가 없는 경우로 합친다. 250ms 간격과 10분은 만료 사건으로 추상화한다. 실제 시간에 대한 응답 상한은 없다.
 - 저장 성공 경로에서 잠금 내부의 파일 교체를 한 단계로 본다. 동시 가져오기 교체, 임의 시점의 반복 중단, HTTP 및 PNG 처리, 실제 알림 문구는 제외한다. 가져오기에서는 방 하나와 일치하는 이름, 로그 공백 1회, 고정 UTC 날짜를 쓴다. 공백 뒤 새 지역까지 `area_for_layout`이 비어 있다고 가정한다. 별도 방 탐색에서는 네 방과 같은 이름의 후보 두 개까지 확인한다. 서로 다른 방의 시드 충돌과 창 생성 실패는 제외한다.
-- 가이드는 활성 상태에서 막 하나와 일반 알림 키 하나를 다룬다. 사본 검증과 알림 대기는 별도 시나리오다. 잠금에 참여하지 않는 외부 편집기의 검사 후 쓰기, 여러 폴더의 우선순위는 제외한다. 별도 복원 시나리오가 두 막의 `reset_act`와 재진입을 다룬다. 누르는 사이 직접 고친 파일 한 개, 백업 이름 충돌, 처음에는 드러나지 않은 중복과 두 사용자 사본의 충돌을 포함한다. 가이드 끄기와 켜기는 일반 파일 알림과 분리해 한 번씩만 허용한다.
+- 가이드는 활성 상태에서 막 하나와 일반 알림 키 하나를 다룬다. 사본 검증과 알림 대기는 별도 시나리오다. 잠금에 참여하지 않는 외부 편집기의 검사 후 쓰기, 여러 폴더의 우선순위는 제외한다. 별도 복원 시나리오가 두 막의 `reset_act_if_matches`와 재진입을 다룬다. 두 사본 모두 오류가 있으면 버튼을 누르기 전이나 진단 뒤 잠금을 얻기 전에 각 사본을 한 번씩 고칠 수 있다. 백업 이름 충돌, 처음에는 드러나지 않은 중복과 두 사용자 사본의 충돌도 포함한다. 가이드 끄기와 켜기는 일반 파일 알림과 분리해 한 번씩만 허용한다.
 - 검색은 저장 1회, 감시 읽기 1회와 동일 내용 복구 1회로 한정한다. 템플릿은 150ms 단위로 파일 변경 최대 2회, 성공한 읽기와 교정 저장 각 1회를 다룬다. 실제 파일 알림 전달, 여러 감시 세대, 외부 템플릿 쓰기, 검색과 템플릿의 교차 경합은 제외한다. 위반 플래그와 알림 횟수 기록 자체의 누락은 검출하지 못한다.

@@ -1,7 +1,7 @@
 //! 설정 폴더가 없으면 막마다 사용자 사본을 먼저 찾고 데이터 팩으로 대체한다.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
     io::{self, Read, Write},
@@ -10,8 +10,8 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::view::{act_file_entries, act_files_in, act_number};
-use super::{Guide, check, read_guide_files};
+use super::view::{act_file_entries, act_files_in, act_number, read_guide_file};
+use super::{Guide, check};
 use crate::datapack::DataPack;
 use crate::game::Game;
 use crate::state::{
@@ -109,6 +109,14 @@ pub fn load_guide(
     dirs: &SourceDirs<'_>,
     pack: &DataPack,
 ) -> Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>> {
+    load_guide_impl(dirs, pack, |_, _| {})
+}
+
+fn load_guide_impl(
+    dirs: &SourceDirs<'_>,
+    pack: &DataPack,
+    mut on_read: impl FnMut(&ResolvedFile, &[u8]),
+) -> Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>> {
     let files = resolve_all(dirs).map_err(|error| {
         vec![Diagnostic {
             message: error.to_string(),
@@ -134,8 +142,8 @@ pub fn load_guide(
     let mut parsed = Vec::new();
     let mut diagnostics = Vec::new();
     for file in &files {
-        match read_guide_files(std::slice::from_ref(&file.path)) {
-            Ok(guide) => parsed.extend(guide.files),
+        match read_guide_file(&file.path, |bytes| on_read(file, bytes)) {
+            Ok(file) => parsed.push(file),
             Err(errors) => diagnostics.extend(errors),
         }
     }
@@ -147,6 +155,47 @@ pub fn load_guide(
     } else {
         Ok((guide, diagnostics))
     }
+}
+
+pub fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> BTreeSet<u8> {
+    if diagnostics
+        .iter()
+        .any(|d| d.kind == DiagnosticKind::ConflictingCopies)
+    {
+        return BTreeSet::new();
+    }
+    diagnostics
+        .iter()
+        .filter(|d| {
+            d.severity == Severity::Error
+                && d.kind != DiagnosticKind::ReadBlocked
+                && d.file.starts_with(user_dir)
+        })
+        .filter_map(|d| act_number(&d.file.file_name()?.to_str()?.to_ascii_lowercase()))
+        .collect()
+}
+
+pub struct BrokenGuide {
+    pub diagnostics: Vec<Diagnostic>,
+    pub copies: BTreeMap<u8, [u8; 32]>,
+}
+
+pub fn review_broken_guide(dirs: &SourceDirs<'_>, pack: &DataPack) -> Option<BrokenGuide> {
+    let mut copies = BTreeMap::new();
+    let diagnostics = load_guide_impl(dirs, pack, |file, bytes| {
+        if file.origin == Origin::UserCopy
+            && let Some(act) = act_number(&file.name)
+        {
+            copies.insert(act, Sha256::digest(bytes).into());
+        }
+    })
+    .err()?;
+    let broken = broken_copy_acts(&diagnostics, dirs.user_dir);
+    copies.retain(|act, _| broken.contains(act));
+    Some(BrokenGuide {
+        diagnostics,
+        copies,
+    })
 }
 
 /// 파일 바이트의 SHA-256 전체를 소문자 16진수로 반환한다.
