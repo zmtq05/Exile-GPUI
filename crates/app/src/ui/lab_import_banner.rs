@@ -1,9 +1,14 @@
+use std::ops::Range;
+
 use exile_core::{geometry::PhysicalRect, settings::OverlayKind};
 use exile_platform::window::{self, WindowMode};
-use gpui::{AsyncApp, Context, FontWeight, Render, Window, WindowId, div, prelude::*};
+use gpui::{
+    AsyncApp, Context, FontWeight, HighlightStyle, Render, StyledText, Window, WindowId, div,
+    prelude::*,
+};
 
 use super::{
-    keep_all::keep_all,
+    keep_all::{keep_all, push_keep_all},
     theme::{self, Theme},
     widgets::{self, Icon, Pressable as _},
 };
@@ -44,12 +49,12 @@ impl LabImportGuide {
 
     fn hint(self) -> &'static str {
         match self {
-            Self::AwaitImage => "그림을 우클릭한 뒤 ‘이미지 복사’를 선택하세요.",
+            Self::AwaitImage => "그림을 우클릭한 뒤 **이미지 복사**를 선택하세요.",
             Self::AwaitCompass(CompassStep::Copy) => {
-                "우클릭한 뒤 ‘링크 (주소) 복사’를 선택하세요. 그림만 쓰려면 게임으로 돌아가세요."
+                "우클릭한 뒤 **링크 (주소) 복사**를 선택하세요. 그림만 쓰려면 게임으로 돌아가세요."
             }
             Self::AwaitCompass(CompassStep::CopyOpenedTab) => {
-                "탭을 클릭한 뒤 Ctrl+A, Ctrl+C를 차례로 누르세요."
+                "탭을 클릭한 뒤 **Ctrl+A, Ctrl+C**를 차례로 누르세요."
             }
             Self::AwaitCompass(CompassStep::OpenFailed) => {
                 "링크를 열지 못했습니다. 페이지가 열리면 내용을 모두 복사하세요."
@@ -78,6 +83,19 @@ impl LabImportGuide {
             } => [Done, Waiting("2")],
         }
     }
+}
+
+fn split_emphasis(marked: &str) -> (String, Vec<Range<usize>>) {
+    let mut text = String::new();
+    let mut emphasized = Vec::new();
+    for (index, part) in marked.split("**").enumerate() {
+        let start = text.len();
+        push_keep_all(&mut text, part);
+        if index % 2 == 1 {
+            emphasized.push(start..text.len());
+        }
+    }
+    (text, emphasized)
 }
 
 #[derive(Clone, Copy)]
@@ -159,6 +177,14 @@ impl Render for Banner {
         } else {
             action::CANCEL
         };
+        let emphasis = HighlightStyle {
+            color: Some(colors.text.into()),
+            font_weight: Some(FontWeight::BOLD),
+            ..Default::default()
+        };
+        let (hint, emphasized) = split_emphasis(self.stage.hint());
+        let hint = StyledText::new(hint)
+            .with_highlights(emphasized.into_iter().map(|range| (range, emphasis)));
         widgets::panel(&theme, dpi)
             .debug_selector(|| "lab-import-banner".into())
             .size_full()
@@ -211,7 +237,7 @@ impl Render for Banner {
                     .text_size(theme.px(theme::TEXT_SUB, dpi))
                     .line_height(theme.px(17., dpi))
                     .text_color(colors.muted_text)
-                    .child(keep_all(self.stage.hint())),
+                    .child(hint),
             )
     }
 }
@@ -388,6 +414,15 @@ mod tests {
             ..monitor
         };
         assert_eq!(banner_rect(small, 48), small);
+    }
+
+    #[test]
+    fn emphasis_marks_are_removed_and_cover_only_the_marked_words() {
+        let (text, emphasized) = split_emphasis("a **b c** d");
+        assert_eq!(text, "a b c d");
+        assert_eq!(emphasized.len(), 1);
+        assert_eq!(&text[emphasized[0].clone()], "b c");
+        assert!(split_emphasis("plain").1.is_empty());
     }
 
     #[gpui::test]
