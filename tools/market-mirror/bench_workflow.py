@@ -30,39 +30,25 @@ def measure():
 
 
 def collect():
-    from io import BytesIO
     import json
     from pathlib import Path
     from types import SimpleNamespace
+    from bench_http import replay_requests
     import build_mirror
     import urllib.request
 
     del sys.argv[1]
     pending, now, offline = json.loads(Path("scenario.json").read_bytes())
 
-    def fetch(request, timeout):
-        if request.get_header("User-agent") != "Exile-GPUI/market-mirror" or timeout != 15:
-            raise AssertionError("unexpected HTTP settings")
-        if request.full_url not in pending:
-            raise AssertionError(f"unexpected or repeated request {request.full_url}")
-        body = pending.pop(request.full_url)
-        if offline or body is None:
-            raise OSError("missing reply")
-        response = BytesIO(body.encode())
-        response.headers = {"Content-Length": str(len(response.getbuffer()))}
-        response.status = 200
-        return response
-
-    urllib.request.urlopen = fetch
-    if hasattr(build_mirror, "urlopen"):
-        build_mirror.urlopen = fetch
     build_mirror.time = SimpleNamespace(time=lambda: now)
     sys.argv[0] = build_mirror.__file__
     if Path(build_mirror.__file__).resolve() != Path(os.environ["PYTHONPATH"]) / "build_mirror.py":
         raise AssertionError("wrong build_mirror.py")
-    build_mirror.main()
-    if pending:
-        raise AssertionError(f"skipped {len(pending)} requests")
+    with replay_requests(pending, offline) as fetch:
+        urllib.request.urlopen = fetch
+        if hasattr(build_mirror, "urlopen"):
+            build_mirror.urlopen = fetch
+        build_mirror.main()
 
 
 def run_step(root, module, seed, command, stdin=None):
@@ -110,13 +96,11 @@ def run_workflow(root, module, seed, reference, failures):
 
 def benchmark(previous, modules, raw, samples_per_side=40):
     import json
-    import math
     from pathlib import Path
-    from statistics import median
     from tempfile import TemporaryDirectory
-    from bench_replay import WARMUPS, build_mirror, trial, workload
+    from bench_replay import WARMUPS, build_mirror, sample_stats, trial, workload
 
-    script = Path(__file__).read_bytes()
+    scripts = [Path(__file__), Path(__file__).with_name("bench_http.py")]
     samples = {}
     with TemporaryDirectory() as tmp:
         cases = {}
@@ -129,7 +113,8 @@ def benchmark(previous, modules, raw, samples_per_side=40):
             for game in build_mirror.FETCH_TYPES:
                 name = f"{game}.json"
                 (root / "prev" / name).write_bytes((previous / name).read_bytes())
-            (root / "bench_workflow.py").write_bytes(script)
+            for script in scripts:
+                (root / script.name).write_bytes(script.read_bytes())
             offline = mode == "offline"
             responses = {url: None if body is None else body.decode() for url, body in replies.items()}
             scenario = json.dumps([responses, now, offline], ensure_ascii=False)
@@ -148,9 +133,7 @@ def benchmark(previous, modules, raw, samples_per_side=40):
     for (mode, name), rows in sorted(samples.items()):
         for field in rows[0]:
             values = [r[field] for r in rows]
-            p95 = sorted(values)[math.ceil(0.95 * len(values)) - 1]
-            print(f"{mode} {name} {field} n={len(rows)} median={median(values):.2f} "
-                  f"p95={p95:.2f} range={min(values):.2f}..{max(values):.2f}")
+            print(f"{mode} {name} {field} n={len(rows)} {sample_stats(values)}")
         if raw:
             print(json.dumps(rows))
 

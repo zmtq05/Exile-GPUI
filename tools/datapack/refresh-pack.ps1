@@ -32,6 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # PowerShell 7에서도 외부 명령의 종료 코드를 직접 처리합니다.
 $PSNativeCommandUseErrorActionPreference = $false
+. "$PSScriptRoot/../release/datapack-patch.ps1"
 
 function Invoke-Step {
     param([string]$Step, [string]$Command, [string[]]$Arguments, [switch]$WarnOnFailure)
@@ -78,10 +79,10 @@ if (-not $PSBoundParameters.ContainsKey('Patch')) {
     }
 }
 $Patch = $Patch.Trim()
-if ($Patch -notmatch '^3(\.\d+)+$') {
+if (!(Test-DatapackPatch $Patch -Poe1)) {
     throw "잘못된 패치 번호: '$Patch'"
 }
-if ($AssetsFrom -and $AssetsFrom -notmatch '^3(\.\d+)+$') {
+if ($AssetsFrom -and !(Test-DatapackPatch $AssetsFrom -Poe1)) {
     throw "잘못된 에셋 원본 패치 번호: '$AssetsFrom'"
 }
 $installLabel = '설치 안 함 (-NoInstall)'

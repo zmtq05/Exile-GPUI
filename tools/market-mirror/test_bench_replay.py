@@ -6,9 +6,12 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.request import Request
 
+from bench_http import replay_requests
 import bench_replay as replay
 import build_mirror as mirror
 import bench_workflow as workflow
@@ -89,6 +92,13 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "poe1: empty snapshot"):
             replay.workload(self.previous, "validate")
 
+    def test_replay_uses_the_same_strict_snapshot_reader_as_refresh(self):
+        path = self.previous / "poe1.json"
+        for raw, error in [(b'{"game":1,"game":2}', "중복 JSON"), (b'{"value":NaN}', "JSON 숫자")]:
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, error):
+                path.write_bytes(raw)
+                replay.workload(self.previous, "refresh")
+
     def test_incomplete_work_and_stale_timestamps_fail_the_benchmark(self):
         with redirect_stdout(StringIO()):
             replies, expected, now, _ = replay.workload(self.previous, "refresh")
@@ -96,6 +106,30 @@ class ReplayTests(unittest.TestCase):
             replay.trial(mirror, self.previous, False, replies | {"unused": None}, expected, now)
         with self.assertRaisesRegex(AssertionError, "timestamp"):
             replay.trial(mirror, self.previous, True, replies, expected, now)
+
+    def test_trial_rejects_changed_http_settings(self):
+        url = "https://poe.ninja/poe1/api/data/index-state"
+        baseline = SimpleNamespace(urlopen=None, time=None)
+        for agent, timeout in [("wrong", 15), ("Exile-GPUI/market-mirror", 14)]:
+            request = Request(url, headers={"User-Agent": agent})
+            baseline.main = lambda: baseline.urlopen(request, timeout=timeout)
+            with (
+                self.subTest(agent=agent, timeout=timeout),
+                self.assertRaisesRegex(AssertionError, "unexpected HTTP settings"),
+            ):
+                replay.trial(baseline, self.previous, False, {url: b"{}"}, {}, 43)
+
+    def test_replay_counts_utf8_bytes_and_consumes_each_reply_once(self):
+        url = "https://poe.ninja/poe1/api/data/index-state"
+        request = Request(url, headers={"User-Agent": "Exile-GPUI/market-mirror"})
+        for body in ["리그", "리그".encode()]:
+            with self.subTest(body=body), replay_requests({url: body}, False) as fetch:
+                with fetch(request, timeout=15) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers["Content-Length"], "6")
+                    self.assertEqual(response.read(), "리그".encode())
+                with self.assertRaisesRegex(AssertionError, "repeated request"):
+                    fetch(request, timeout=15)
 
     def test_warmups_do_not_count_and_each_pair_reverses_order(self):
         calls = []
@@ -113,6 +147,7 @@ class ReplayTests(unittest.TestCase):
             replay.benchmark(self.previous, versions, "refresh", raw=True)
         order = ["".join(calls[i:i+4]) for i in range(0, len(calls), 4)]
         self.assertEqual(order, ["bbaa", "aabb", "bbaa"])
+        self.assertIn("median=8.50 p95=11.50 range=5.50..11.50 ms", output.getvalue())
         rows = [json.loads(line) for line in output.getvalue().splitlines() if line.startswith("[")]
         self.assertEqual(rows, [[5.5, 11.5], [7.5, 9.5]])
 

@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+. "$PSScriptRoot/datapack-patch.ps1"
 $repo = 'zmtq05/Exile-GPUI'
 $tag = 'datapack'
 
@@ -40,7 +41,7 @@ try {
         $format = $meta.format_version
         $patch = $meta.patch
         if ($game -cnotin @('poe1', 'poe2') -or $format -notmatch '^[1-9][0-9]*$' -or
-            $format -gt [uint32]::MaxValue -or $patch -notmatch '\A[0-9]+(?:\.[0-9]+)+\z') {
+            $format -gt [uint32]::MaxValue -or !(Test-DatapackPatch $patch)) {
             throw 'meta.json에 올바른 게임, 형식 번호와 패치 번호가 필요합니다.'
         }
         $root = if ($game -ceq 'poe2') { 'datapack-poe2' } else { 'datapack' }

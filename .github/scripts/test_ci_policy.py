@@ -18,6 +18,12 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 MAIN_PUSH_EXPR = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
 
+def copy_datapack_rules(work):
+    scripts = work / ".github/scripts"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(Path(__file__).with_name("datapack.jq"), scripts / "datapack.jq")
+
+
 def rust_cache_save_ifs(text):
     """Return {job_id: [save_if_value_or_None, ...]} for jobs using Swatinem/rust-cache."""
     lines = text.splitlines()
@@ -240,6 +246,30 @@ class CiPolicyTest(unittest.TestCase):
                                                           "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"])
                 self.assertEqual(archive.read("exile-gpui.exe"), b"app")
 
+    def test_datapack_schedule_uses_the_first_asset_from_the_same_league(self):
+        workflow = (WORKFLOWS / "datapack.yml").read_text("utf8")
+        due = workflow.split("      - name: 확인 주기\n")[1].split("      - name:")[0]
+        script = textwrap.dedent(due.split("run: |\n")[1]).replace("${{ github.event_name }}", "schedule")
+        for game, patch, older, recent, expected in [
+            ("poe2", "1.0", "1.0.0.3", "1.0", "true"),
+            ("poe2", "0.4.2.1", "0.4.2.0", "0.4.2.1", "false"),
+            ("poe1", "3.029.1", "3.29.0", "3.029.1", "false"),
+            ("poe1", "3.29.2", "3.28.1", "3.290.1", "false"),
+        ]:
+            with self.subTest(game=game, patch=patch), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                copy_datapack_rules(work)
+                (work / "published").mkdir()
+                (work / "published/manifest.json").write_text(json.dumps({"packs": [{"game": game, "patch": patch}]}))
+                assets = [{"name": f"datapack-{game}-f2-{version}-12345678.zip", "created_at": date}
+                          for version, date in [(recent, "2026-11-02T00:00:00Z"), (older, "2026-01-01T00:00:00Z")]]
+                (work / "assets.json").write_text(json.dumps({"assets": assets}))
+                env = dict(os.environ, REPO="test", GITHUB_OUTPUT="output", EARLY_DAYS="14", SCHEDULE="47 * * * *")
+                command = 'gh() { cat assets.json; }\n' + script.replace("date -u +%s", "date -u -d 2026-11-03 +%s")
+                result = subprocess.run(["bash", "-c", command], cwd=work, env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((work / "output").read_text().strip(), f"due={expected}")
+
     def test_datapack_publish_routes(self):
         workflow = (WORKFLOWS / "datapack.yml").read_text("utf8")
         split = workflow.split("      - id: split\n")[1].split("\n  publish-auto:")[0]
@@ -249,12 +279,15 @@ class CiPolicyTest(unittest.TestCase):
         for schema, reused, patch, route in [
             ("false", "false", "0.4.2.1", "auto"),
             ("false", "true", "0.4.1.2", "auto"),
+            ("false", "true", "0.04.1.2", "auto"),
+            ("false", "true", "0.4", "review"),
             ("false", "true", "0.4.2.1", "review"),
             ("true", "false", "0.4.1.2", "hold"),
             ("true", "true", "0.4.2.1", "hold"),
         ]:
             with self.subTest(schema=schema, reused=reused, patch=patch), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
+                copy_datapack_rules(work)
                 (work / "old").mkdir()
                 (work / "new/game").mkdir(parents=True)
                 (work / "new/game/data").touch()
@@ -301,6 +334,8 @@ class CiPolicyTest(unittest.TestCase):
             (["tools/tests/owner-checks.ps1"], {"docs", "owner"}),
             (["tools/tests/owner-game.ps1"], {"docs", "owner"}),
             (["tools/release/publish-datapack.ps1"], {"publish"}),
+            (["tools/release/datapack-patch.ps1"], {"publish"}),
+            (["tools/datapack/refresh-pack.ps1"], {"publish", "rust"}),
             (["tools/market-mirror/build_mirror.py"], {"market"}),
             (["deny.toml"], {"license"}),
             (["tools/extract/src/config.ts"], {"extract"}),
