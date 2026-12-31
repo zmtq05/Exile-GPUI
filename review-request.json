@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "f522f785939a52c747d3e71304bcf408",
+  "request_id": "83d73d8fa6cefd28632b80e31b1e59c5",
   "pr_number": 460,
-  "head_sha": "01098f65b7e9c345e5335007b8bd4a74dc28e012",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `01098f6`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다. #457의 빌드 디렉터리 접근 권한 문제도 이 PR에 남아 있습니다.",
-  "comments": [
-    {
-      "path": "crates/platform/tests/game_input.rs",
-      "line": 541,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 붙여넣기 후 키 해제에 실패해도 테스트가 통과합니다**\n\nV를 누른 뒤 문자열이 입력됐더라도 이후 V나 Ctrl을 놓는 데 실패하면 `SendRun`은 `Stopped` 또는 `Blocked`를 반환할 수 있습니다. 테스트는 V를 누른 결과인 `run.0`과 입력 문자열만 확인하므로 합성 키가 눌린 상태로 남는 경우에도 통과할 수 있습니다."
-    }
-  ]
+  "head_sha": "4beae3fa2022db6a6c393c03b99a9fab16aa9328",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4beae3f`\n\n이전 지적은 해결됐습니다. 새 지적은 없습니다. #457의 기존 빌드 디렉터리 접근 권한 문제는 여전히 남아 있습니다.",
+  "comments": []
 }
