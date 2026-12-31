@@ -145,7 +145,7 @@ PoE2 5·6막 가이드는 아직 카카오 클라이언트에서 끝까지 확�
 
 ### 데이터 팩을 받지 못하면 어떻게 하나요?
 
-시작 창에 나온 이유를 해결하고 **다시 시도**를 누르세요. 그래도 안 되면 [데이터 팩 릴리스](https://github.com/zmtq05/Exile-GPUI/releases/tag/datapack)에서 게임에 맞는 ZIP을 받습니다. 압축을 푼 `datapack`(PoE1)이나 `datapack-poe2`(PoE2) 폴더를 `exile-gpui.exe` 옆에 두면 됩니다. 설정에서 데이터 팩 폴더를 따로 지정했다면 앱이 그 폴더만 읽으므로 그 폴더의 내용을 바꾸세요. 직접 둔 데이터 팩은 자동으로 갱신되지 않습니다.
+시작 창에 나온 이유를 해결하고 **다시 시도**를 누르세요. 그래도 안 되면 [데이터 팩 릴리스](https://github.com/zmtq05/Exile-GPUI/releases/tag/datapack)에서 게임에 맞는 ZIP을 받습니다. 압축을 푼 `datapack`(PoE1)이나 `datapack-poe2`(PoE2) 폴더를 `exile-gpui.exe` 옆에 두면 됩니다. 설정에서 이 게임의 데이터 팩 폴더를 따로 지정했다면 그 폴더의 내용을 바꾸세요. 직접 둔 데이터 팩은 자동으로 갱신되지 않습니다.
 
 ### 설정과 기록은 어떻게 백업하나요?
 
