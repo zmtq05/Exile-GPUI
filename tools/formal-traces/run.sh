@@ -176,7 +176,8 @@ PY
 fi
 
 EXILE_TRACE_DIR="$work" cargo test --locked -p exile-core --test formal_traces
-for skill in "$@"; do
+replay_model() {
+    local skill=$1 models name dir start_sec=$SECONDS
     if [[ ! -s "$work/$skill.json" ]]; then
         echo "Missing Rust traces for $skill" >&2
         exit 1
@@ -351,7 +352,27 @@ PY
             done <invalid-at
         fi
     )
-done
+    printf 'PASS: %s traces (%ds)\n' "$skill" "$((SECONDS - start_sec))"
+}
+
+jobs=${TLC_JOBS:-1}
+if [[ $mode == --check && $jobs != 1 ]]; then
+    [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid TLC_JOBS: $jobs" >&2; exit 1; }
+    # Each model owns its directory. Its negative controls rewrite RustEvents.tla in order.
+    export -f replay_model
+    export work root jar python negative
+    status=0
+    printf '%s\0' "$@" | xargs -0 -n 1 -P "$jobs" bash -euo pipefail -c \
+        'replay_model "$1" >"$work/$1.log" 2>&1' _ || status=$?
+    for skill in "$@"; do
+        cat "$work/$skill.log"
+    done
+    (( status == 0 )) || exit "$status"
+else
+    for skill in "$@"; do
+        replay_model "$skill"
+    done
+fi
 awk '{ scenarios += $1; events += $2; fields += $3 }
      END { printf "Validated %d models, %d scenarios, %d events, %d observed fields.\n", NR, scenarios, events, fields }' \
     "$work"/*/counts

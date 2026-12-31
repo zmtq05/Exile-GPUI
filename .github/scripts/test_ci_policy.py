@@ -354,6 +354,14 @@ class CiPolicyTest(unittest.TestCase):
             self.assertEqual(outputs.get(field), field)
         self.assertEqual(set(re.findall(r"steps\.filter\.outputs\.(\w+)", ci)), classify([]).keys())
 
+    def test_every_ci_job_has_a_time_limit(self):
+        ci = (WORKFLOWS / "ci.yml").read_text("utf8")
+        jobs = re.split(r"^  ([\w-]+):\s*$", ci.split("\njobs:\n")[1], flags=re.M)
+        self.assertIn("ci-ok", jobs[1::2])
+        for name, body in zip(jobs[1::2], jobs[2::2], strict=True):
+            with self.subTest(job=name):
+                self.assertRegex(body, r"(?m)^    timeout-minutes: [1-9]\d*$")
+
     def test_windows_matrix_keeps_workspace_checks(self):
         ci = (WORKFLOWS / "ci.yml").read_text("utf8")
         windows = ci.split("\n  windows:\n")[1].split("\n  windows-release:\n")[0]
