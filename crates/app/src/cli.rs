@@ -11,12 +11,11 @@ use exile_core::{
     datapack::Names,
     game::Game,
     guide::{
-        sources::{CopyOutcome, copy_act, guide_acts_in, reset_act},
+        sources::{CopyOutcome, backup_stamp, copy_act, guide_acts_in, reset_act},
         suggest::suggest,
         view::try_guide_acts_in,
     },
     settings::Settings,
-    state::store::utc_civil,
 };
 
 use crate::{app, diag_export, dirs::AppDirs, pack_loader};
@@ -161,8 +160,7 @@ fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
     })();
     match prepared {
         Ok(env) => {
-            let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
-            let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
+            let stamp = backup_stamp(SystemTime::now());
             dispatch(command, &env, &game_dirs, &stamp, out)
         }
         Err(error) => {
