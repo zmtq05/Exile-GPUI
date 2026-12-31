@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d0f6f912f238461cc9cadacd435f36e0",
-  "pr_number": 463,
-  "head_sha": "f3e18eb8e64386e3626df29020b4b2cc2fa04745",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f3e18eb`\n\n새 P3 지적이 1건 있습니다. 재연결 시 안내 누락은 해결됐습니다. 닫힌 가이드 선택 창을 스마트키로 여는 동작을 사용 완료로 기록하는 정책은 의도적으로 유지됐습니다.",
+  "request_id": "6031f1c2c74f2baa9dc2ca2cf6316620",
+  "pr_number": 457,
+  "head_sha": "e91c049ffa009a8f7d593880260cc70d91211a73",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e91c049`\n\n새 P3 지적이 1건 있습니다. Wine의 root 권한 실행과 UI 검사 경로 문제는 해결됐습니다. 직접 root로 실행할 때 호스트 작업도 root 권한으로 실행되는 제한은 의도적으로 유지됐습니다.",
   "comments": [
     {
-      "path": "crates/app/src/session/guide.rs",
-      "line": 929,
+      "path": "tools/wine-tests.py",
+      "line": 135,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 로그 읽기가 복구돼도 마을 안내가 누락됩니다**\n\n로그 읽기가 일시 실패한 뒤 복구되어 현재 마을의 `InitialArea`가 도착하면, 지역 정보는 즉시 반영되지만 앞서 큐에 들어간 `Unreadable` 상태는 나중에 처리될 수 있습니다. 이미 확인된 마을을 다시 미확인으로 바꾼 뒤 `Healthy`가 이를 복원하지 않으므로 다음 지역 이동까지 스마트키 안내가 표시되지 않습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 소유자만 읽을 수 있는 빌드 결과를 Wine에서 실행할 수 없습니다**\n\n호스트 호출자의 UID와 chroot의 `tester` UID가 다르고 `umask 077` 등으로 빌드 디렉터리가 소유자 전용으로 생성되면, 읽기 전용 bind mount는 원본의 소유권과 접근 권한을 그대로 유지합니다. 호스트에서 빌드가 성공해도 Wine의 `tester`는 테스트 실행 파일을 읽거나 실행할 수 없습니다."
     }
   ]
 }
