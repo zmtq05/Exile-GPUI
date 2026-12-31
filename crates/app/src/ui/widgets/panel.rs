@@ -275,7 +275,14 @@ impl OverlayTitleBar {
         }
     }
 
-    pub(crate) fn draggable(mut self, bind: impl FnOnce(Div) -> Div + 'static) -> Self {
+    pub(crate) fn draggable(
+        mut self,
+        enabled: bool,
+        bind: impl FnOnce(Div) -> Div + 'static,
+    ) -> Self {
+        if !enabled {
+            return self;
+        }
         self.action = self.action.stop_mouse_down();
         self.drag = Some(Box::new(move |bar| bind(bar.cursor_grab())));
         self

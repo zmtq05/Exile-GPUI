@@ -79,7 +79,7 @@ fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
     assert_eq!(position.rect(client, 14), cheat_sheet_rect(client, 14));
     let press = Some(TitlePress {
         grab: PhysicalPoint { x: 50, y: 15 },
-        releases: Some(0),
+        releases: 0,
     });
     let cursor = |x, y| Some(PhysicalPoint { x, y });
     position.poll_title(client, 14, press, cursor(-1050, 125), true);
@@ -101,12 +101,26 @@ fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
     assert_eq!(position.rect(small, 14), small);
 }
 
+fn enable_drag(view: &Entity<CheatSheetView>, cx: &mut VisualTestContext) {
+    let stats = Arc::new(exile_platform::hook::HookStats::default());
+    stats
+        .mouse_state
+        .store(1, std::sync::atomic::Ordering::Release);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.mouse_hook = Some(stats);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked_with_frame();
+}
+
 #[gpui::test]
 fn second_title_press_before_dispatch_never_moves_the_sheet(app: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
     assert!(release.try_send(Vec::new()).is_ok());
-    cx.run_until_parked_with_frame();
+    enable_drag(&view, &mut cx);
     let client = PhysicalRect {
         x: 0,
         y: 0,
@@ -144,7 +158,7 @@ fn second_title_press_before_dispatch_never_moves_the_sheet(app: &mut TestAppCon
 }
 
 #[gpui::test]
-fn leaving_the_sheet_without_a_mouse_hook_ends_the_press(app: &mut TestAppContext) {
+fn no_drag_without_a_hook_even_before_mouse_exit_arrives(app: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
     assert!(release.try_send(Vec::new()).is_ok());
@@ -155,7 +169,11 @@ fn leaving_the_sheet_without_a_mouse_hook_ends_the_press(app: &mut TestAppContex
     );
     cx.simulate_mouse_move(title, None, Modifiers::default());
     cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
-    assert!(cx.read(|cx| view.read(cx).title_press.is_some()));
+    let tab = cx.debug_bounds("cheat-sheet-tab-배신").unwrap().center();
+    cx.simulate_mouse_down(tab, MouseButton::Left, Modifiers::default());
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
+    cx.simulate_mouse_up(tab, MouseButton::Left, Modifiers::default());
+    assert_eq!(cx.read(|cx| view.read(cx).active_tab()), SheetTab::Betrayal);
     cx.simulate_event(gpui::MouseExitEvent {
         position: title,
         pressed_button: Some(MouseButton::Left),
@@ -170,7 +188,7 @@ fn only_the_header_background_starts_a_drag(app: &mut TestAppContext) {
     save_fixture(dir.path(), "sheet.png");
     let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
     assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
-    cx.run_until_parked_with_frame();
+    enable_drag(&view, &mut cx);
     let starts = std::rc::Rc::new(std::cell::Cell::new(0));
     let seen = starts.clone();
     let _subscription = cx.update(|_, app| {

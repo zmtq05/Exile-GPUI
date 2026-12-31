@@ -256,7 +256,7 @@ enum ActiveTab {
 #[derive(Clone, Copy)]
 struct TitlePress {
     grab: PhysicalPoint,
-    releases: Option<u64>,
+    releases: u64,
 }
 
 pub struct CheatSheetView {
@@ -283,6 +283,7 @@ pub struct CheatSheetView {
     reset_hold: HoldConfirm<()>,
     title_press: Option<TitlePress>,
     mouse_hook: Option<Arc<exile_platform::hook::HookStats>>,
+    drag_enabled: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
@@ -389,6 +390,7 @@ impl CheatSheetView {
             reset_hold: HoldConfirm::default(),
             title_press: None,
             mouse_hook: None,
+            drag_enabled: false,
             game_in_front: Box::new(|_| false),
             user_dir: None,
             clipboard: read_clipboard_image,
@@ -1312,19 +1314,23 @@ impl Render for CheatSheetView {
             )
         });
         let start = cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+            let Some(releases) = view.primary_releases() else {
+                view.title_press = None;
+                return;
+            };
             let scale = window.scale_factor();
             view.title_press = Some(TitlePress {
                 grab: PhysicalPoint {
                     x: (f32::from(event.position.x) * scale).round() as i32,
                     y: (f32::from(event.position.y) * scale).round() as i32,
                 },
-                releases: view.primary_releases(),
+                releases,
             });
             cx.emit(CheatSheetEvent::DragStart);
         });
         let release = cx.listener(Self::release_title);
         let release_out = cx.listener(Self::release_title);
-        let view = cx.weak_entity();
+        self.drag_enabled = self.primary_releases().is_some();
         let close = widgets::OverlayTitleBar::new(
             feature::CHEAT_SHEETS,
             widgets::CloseAction::new(
@@ -1332,28 +1338,10 @@ impl Render for CheatSheetView {
                 cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
             ),
         )
-        .draggable(move |bar| {
+        .draggable(self.drag_enabled, move |bar| {
             bar.on_mouse_down(MouseButton::Left, start)
                 .on_mouse_up(MouseButton::Left, release)
                 .on_mouse_up_out(MouseButton::Left, release_out)
-                .child(
-                    gpui::canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
-                                if phase == gpui::DispatchPhase::Capture {
-                                    let _ = view.update(cx, |view, _| {
-                                        if view.primary_releases().is_none() {
-                                            view.title_press = None;
-                                        }
-                                    });
-                                }
-                            });
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
-                )
         })
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
@@ -1774,10 +1762,6 @@ impl SheetPosition {
         };
         if let Some(cursor) = cursor {
             let current = self.rect(client, font_size);
-            if press.releases.is_none() && !current.contains(cursor) {
-                self.dragging = false;
-                return;
-            }
             let moved = clamp_into(
                 PhysicalRect {
                     x: cursor.x.saturating_sub(press.grab.x),
@@ -2020,8 +2004,12 @@ impl CheatSheetWindow {
             .handle()
             .update(cx, |view, _, cx| {
                 view.set_search_input(mode, quick_note, cx);
+                let releases = view.primary_releases();
+                if view.drag_enabled != releases.is_some() {
+                    cx.notify();
+                }
                 view.title_press
-                    .filter(|press| press.releases == view.primary_releases())
+                    .filter(|press| Some(press.releases) == releases)
             })
             .ok()
             .flatten();
