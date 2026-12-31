@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "83d73d8fa6cefd28632b80e31b1e59c5",
-  "pr_number": 460,
-  "head_sha": "4beae3fa2022db6a6c393c03b99a9fab16aa9328",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4beae3f`\n\n이전 지적은 해결됐습니다. 새 지적은 없습니다. #457의 기존 빌드 디렉터리 접근 권한 문제는 여전히 남아 있습니다.",
-  "comments": []
+  "request_id": "198f4e663371ec84846fcb9bdbc96aca",
+  "pr_number": 463,
+  "head_sha": "b0d4eea2d340f0fade521127e8eb5ced34dc218f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b0d4eea`\n\n이전 로그 상태 순서 문제는 해결됐습니다. 새 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/menu/logs.rs",
+      "line": 76,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 로그 일시정지 중 지역을 이동하면 이전 마을 안내가 표시됩니다**\n\n초기 로그 스캔이 마을 정보를 읽는 동안 로그를 일시정지하고 필드로 이동한 뒤 재개하면, 스캔이 늦게 보낸 이전 `InitialArea`가 현재 연결의 정보로 반영될 수 있습니다. 재개 시 일시정지 중의 지역 로그는 건너뛰므로 실제 마을을 벗어난 상태에서 스마트키 안내가 표시되고 일회성 안내 기록까지 저장될 수 있습니다."
+    }
+  ]
 }
