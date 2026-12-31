@@ -23,7 +23,6 @@ description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings 
 - `settings_hidden_by_cal`은 보정을 요청한 창이 여전히 현재 창임을 뜻한다. `HandoffHasOrigin`으로 창과 진행 단계를 확인한다. 실측한 가시성은 범위 밖이다. `OpenSettings`와 `CloseSettings`는 설정 창을, `ChangeUnsettled`은 저장 관련 차단 원인을 다룬다.
 - `SettingsHandoff::check_slots`는 전체 캡처를 요청할 때와 전경 대기가 끝날 때 슬롯 선택을 검사한다. `CheckSlotsAtRequest`와 `EditorExcludesSlotSelection`이 각 경계를 확인한다. 시험은 슬롯 선택 중에도 가능하다. `RequestKindPreserved`는 요청 종류를 유지한다.
 - `EndHandoff`는 설정 창 복원과 유효한 시험 결과 전송의 수신자를 분리한다. `RestorationMatchesOrigin`, `OnlyTestPublishes`, `ValidTestCanPublish`로 전송 누락과 잘못된 전달을 구별한다. 교체 창은 둘 다 받지 않는다. `HandoffProgress`는 기한 만료와 복원 확인이 계속 처리될 때 원래 창의 인계가 끝나거나 편집 단계에 이르는지 검사한다. 사용자가 편집을 끝내거나 네이티브 창이 실제 활성화된다고 가정하지 않는다.
-- 고정 JAR로 39,943개 상태를 생성하고 서로 다른 상태 9,867개를 확인했다. [소스 대조와 반례](../../../tools/formal-traces/verify-coordinator-lifecycle/AUDIT.md)를 참조한다.
 - 변형 검사에서 `EndHandoff`의 `publish`를 `deliverResult`로 바꾸거나 별도로 `restore`를 `blocked`로 바꾸면 원래 창을 닫고 다시 연 뒤 각각 전달 대상 불변식이 깨졌다. `AdvanceCalibration`의 허용 단계에 `test`를 추가하면 편집 전이 속성이 실패했다. ID가 같은 캡처라도 화면 크기·배율·HDR이 바뀌면 결과를 거부하는 검사는 Rust에서 수행한다.
 
 ## Coverage Record

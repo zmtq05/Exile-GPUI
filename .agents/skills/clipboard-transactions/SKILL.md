@@ -9,9 +9,9 @@ description: "TLC로 클립보드 저장·게시·복원, 입력란과 PoB 일�
 
 - **Sync commit:** `5bfafe23`
 - 모델은 `spec/ClipboardTransactions.tla`, 상태 이름과 전이 설명은 `spec/view.mjs`에 있다.
-- 기본 설정 `spec/ClipboardTransactions.cfg`는 일곱 시나리오를 검사한다. 생성 553,900개, 고유 197,520개다.
-- `spec/ClipboardTransactionsFlow.cfg`는 게임 복사와 그 전용 불변식을 제외한다. 게임 처리 중 PoB 쓰기와 독립 쓰기는 0회다. 일반 복사 자체는 두 설정 모두 검사한다. 생성 16,917개, 고유 7,510개다.
-- 두 설정 모두 TLC 2.19와 Java 25에서 불변식, 교착 상태와 활성 검사를 통과했다. [코드 대조와 반례](../../../tools/formal-traces/clipboard-transactions/AUDIT.md)에 범위를 기록했다. 채팅의 복원 순서 검사를 직접 입력 순서와 클립보드 보존 검사로 바꿨다.
+- 기본 설정 `spec/ClipboardTransactions.cfg`는 일곱 시나리오를 검사한다.
+- `spec/ClipboardTransactionsFlow.cfg`는 게임 복사와 그 전용 불변식을 제외한다. 게임 처리 중 PoB 쓰기와 독립 쓰기는 0회다. 일반 복사 자체는 두 설정 모두 검사한다.
+- 두 설정에서 불변식, 교착 상태와 활성 속성을 검사한다. 채팅의 복원 순서 검사를 직접 입력 순서와 클립보드 보존 검사로 바꿨다.
 
 ## 실행
 

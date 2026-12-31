@@ -5,7 +5,7 @@ description: "TLC for staged Lab imports, room tracking, guide copy notices and 
 
 # 미궁 가져오기, 가이드 사본, 검색어와 템플릿 검증
 
-Source baseline `9cef00be2d15`. [18개 경로 대조와 반례](../../../tools/formal-traces/lab-and-notices/AUDIT.md)를 확인한다. 기준 커밋을 바꾸기 전에 `.github/scripts/formal_coverage.toml`의 `[lab-and-notices]` 경로와 아래 전이를 대조한다.
+Source baseline `9cef00be2d15`. 기준 커밋을 바꾸기 전에 `.github/scripts/formal_coverage.toml`의 `[lab-and-notices]` 경로와 아래 전이를 대조한다.
 
 ## 코드와 모델의 대응
 
@@ -41,7 +41,7 @@ Source baseline `9cef00be2d15`. [18개 경로 대조와 반례](../../../tools/f
 
 ## 실행
 
-Java 21에서 `bash tools/formal-traces/run.sh --negative lab-and-notices`로 [코어 관측과 경계](../../../tools/formal-traces/lab-and-notices/README.md)를 재생한다.
+Java 21에서 `bash tools/formal-traces/run.sh --negative lab-and-notices`로 [Rust 시험](../../../crates/core/tests/formal_traces/lab_and_notices.rs)의 관측값를 재생한다.
 
 저장소 루트에서 Java 25와 Git Bash로 실행한다. 스크립트가 TLC 2.19의 해시를 확인하고 임시 복사본에서 검사한다. 로컬 JAR은 `TLA2TOOLS`로 지정할 수 있다.
 
@@ -53,7 +53,7 @@ pwsh -NoProfile -File tools/tests/check-docs.ps1
 node --check .agents/skills/lab-and-notices/spec/view.mjs
 ```
 
-`LabAndNotices.cfg`에서 156,641개 생성, 27,992개 고유 상태, 대기열 0개를 확인했다. 반례가 나오면 해당 전이를 Rust 호출 순서와 대조한다. 코드가 달라지면 `/maintain-formal-verification-skill`로 다시 확인한다.
+반례가 나오면 해당 전이를 Rust 호출 순서와 대조한다. 코드가 달라지면 `/maintain-formal-verification-skill`로 다시 확인한다.
 
 ## 변이 검증
 
@@ -80,6 +80,15 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg La
 작업 유실은 주입한 장애다. 실제 두 채널은 무제한이며 정상 동작에서 수신자가 사라지는 경로는 확인하지 못했다.
 
 ## 검증 한계
+
+### 트레이스가 가정하는 것
+
+- 로그 경로 변경, 창 동작, 템플릿, 가져오기 큐와 알림 화면은 실행하지 않는다. 늦게 시작한 추적기의 지역과 이름은 환경 단계로 먼저 재생한다.
+- `ResetCopy` 한 번 안에서 잠금 안의 해시 검사와 백업 이동은 밖에서 나눠 볼 수 없다. 이 순서만 환경 전이로 허용한다.
+- 메타데이터 저장을 거부당한 뒤의 복원 성공은 실행한다. 복원 자체의 실패와 복원 뒤 백업 삭제 실패는 모델에서만 검사한다.
+- `copy.backup`은 이번 호출이 만든 백업을 가리킨다. 이름이 충돌하면 기존 백업이 남는다.
+
+### 모델의 범위
 
 - 게임 밖의 복사 안내는 `ui/lab_import_banner.rs`에서 표시한다. `ImageCopied`부터 저장 후 닫기까지의 안내 상태는 `app/coordinator/lab.rs` 단위 테스트로, 단계별 배치와 버튼 입력은 GPUI 테스트로 확인한다. TLC는 배너 창과 전경 전환에 따른 표시 여부를 검사하지 않는다.
 
