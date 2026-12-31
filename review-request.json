@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "9c8d5fdbc1d5095024dfd5e7a4169931",
+  "request_id": "8f04b06c93bd44bc1701cef431073a04",
   "pr_number": 451,
-  "head_sha": "3f3e2c36594ae074a66964c576dfad701f237aa8",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3f3e2c3`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "head_sha": "babfb71da2d20a133a424d9d1a2ad8ad419525c7",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `babfb71`\n\n이전 지적은 해결됐습니다. 남은 P3 지적이 1건 있습니다.",
   "comments": [
     {
       "path": "crates/app/src/ui/cheatsheets.rs",
-      "line": 1718,
+      "line": 1717,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 버튼을 놓은 뒤에도 치트시트가 커서를 따라갑니다**\n\n제목 표시줄에서 마우스 버튼을 놓고 다음 입력 확인 전에 커서를 옮기면, 치트시트가 버튼을 놓은 위치에서 멈추지 않습니다. 버튼이 풀린 것을 확인한 뒤에도 그 시점의 커서 좌표로 창 위치를 한 번 더 갱신하기 때문입니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 빠르게 다시 클릭하면 종료된 드래그가 이어집니다**\n\n제목 표시줄을 드래그하다가 버튼을 놓고 다음 입력 확인 전에 다시 누르면, 코드가 버튼 해제를 감지하지 못해 이전 드래그 상태를 유지합니다. 이후 탭이나 게임 화면을 클릭할 때도 치트시트가 함께 이동할 수 있습니다."
     }
   ]
 }
