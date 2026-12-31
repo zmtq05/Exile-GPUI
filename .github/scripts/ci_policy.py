@@ -79,7 +79,7 @@ def python_tests(paths):
 
 
 def classify(paths, deleted=False):
-    if paths is None or b".github/workflows/ci.yml" in paths:
+    if paths is None or b".github/workflows/ci.yml" in paths or b".github/scripts/windows_tests.py" in paths:
         checks = ("rust", "app", "extract", "docs", "links", "demo", "owner", "formal", "license", "publish", "market")
         return dict.fromkeys(checks, True) | {"models": "", "python": "discover"}
 

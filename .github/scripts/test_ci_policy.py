@@ -10,8 +10,10 @@ import tempfile
 import textwrap
 import tomllib
 import unittest
+from unittest.mock import patch
 import zipfile
 
+import windows_tests
 from ci_policy import check_results, classify, select
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
@@ -365,48 +367,51 @@ class CiPolicyTest(unittest.TestCase):
     def test_windows_matrix_keeps_workspace_checks(self):
         ci = (WORKFLOWS / "ci.yml").read_text("utf8")
         windows = ci.split("\n  windows:\n")[1].split("\n  windows-release:\n")[0]
-        self.assertIn("        suite: [checks, unit, ui, integration]", windows.splitlines())
+        self.assertIn("        suite: [checks, unit, app]", windows.splitlines())
         self.assertNotIn("continue-on-error", windows)
-        for suite, command in (
-            ("checks", "cargo fmt --check"),
-            ("checks", "cargo clippy --workspace --all-targets -- -D warnings"),
-            ("checks", "cargo build --workspace --examples --profile test"),
-            ("checks", "cargo test --workspace --doc"),
-            ("unit", "cargo test --workspace --lib --bins"),
-            ("ui", "cargo test --workspace --test ui"),
-            ("integration", "|"),
+        self.assertIn("      - run: python .github/scripts/windows_tests.py ${{ matrix.suite }}", windows.splitlines())
+        self.assertEqual(classify([b".github/scripts/windows_tests.py"]), classify(None))
+        for command in (
+            "cargo fmt --check",
+            "cargo clippy --workspace --all-targets -- -D warnings",
+            "cargo build --workspace --examples --profile test",
+            "cargo test --workspace --doc",
         ):
-            self.assertIn(f"if: matrix.suite == '{suite}'\n        run: {command}\n", windows)
+            self.assertIn(f"if: matrix.suite == 'checks'\n        run: {command}\n", windows)
 
-    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell 7")
-    def test_windows_integration_discovers_new_targets_and_propagates_failure(self):
-        ci = (WORKFLOWS / "ci.yml").read_text("utf8")
-        step = ci.split("if: matrix.suite == 'integration'\n        run: |\n")[1].split("\n\n")[0]
-        script = textwrap.dedent(step)
-        # Two workspace crates can have a test with the same name.
+    def test_windows_groups_cover_each_test_name_once_in_any_metadata_order(self):
+        def package(name, *targets):
+            return {"name": name, "targets": [{"kind": ["test"], "name": t} for t in targets]}
+
         packages = [
-            {"targets": [{"kind": [kind], "name": name} for kind, name in targets]}
-            for targets in [[("lib", "core"), ("test", "shared"), ("test", "ui")],
-                            [("test", "shared"), ("test", "new_test"), ("example", "demo")]]
+            package("exile-core", "core", "mutant_kills"),
+            package("datapack-build", "datapack", "mutant_kills"),
+            package("exile-app", "ui", "logic", "new_app_test"),
+            package("new-crate", "another_test"),
         ]
-        stub = """
-            function cargo {
-                if ($args[0] -eq 'metadata') {
-                    $global:LASTEXITCODE = [int]$env:METADATA_STATUS
-                    return $env:METADATA
-                }
-                $args -join ' '
-                $global:LASTEXITCODE = 7
-            }
-        """
-        for status, expected, output in [(0, 7, "test --workspace --test new_test --test shared"), (1, 1, "")]:
-            result = subprocess.run(
-                ["pwsh", "-NoProfile", "-Command", stub + script + "\nexit $LASTEXITCODE"],
-                env=os.environ | {"METADATA": json.dumps({"packages": packages}), "METADATA_STATUS": str(status)},
-                capture_output=True, text=True,
-            )
-            self.assertEqual(result.returncode, expected, result.stderr)
-            self.assertEqual(result.stdout.strip(), output)
+        packages[2]["targets"].extend([{"kind": [kind], "name": kind} for kind in ("lib", "bin", "example")])
+        expected = {
+            "checks": ["--bins", "--test", "datapack", "--test", "mutant_kills"],
+            "unit": ["--lib", "--test", "another_test", "--test", "core"],
+            "app": ["--test", "logic", "--test", "new_app_test", "--test", "ui"],
+        }
+        self.assertEqual(windows_tests.test_groups(packages), expected)
+        self.assertEqual(windows_tests.test_groups(reversed(packages)), expected)
+        with self.assertRaises(ValueError):
+            windows_tests.test_groups([package("exile-core", "core")])
+
+    def test_windows_runner_propagates_metadata_and_test_failures(self):
+        packages = [{"name": "exile-app", "targets": [{"kind": ["test"], "name": "ui"}]}]
+        with patch("windows_tests.subprocess.check_output") as metadata, patch("windows_tests.subprocess.run") as run:
+            metadata.side_effect = subprocess.CalledProcessError(1, "cargo metadata")
+            with self.assertRaises(subprocess.CalledProcessError):
+                windows_tests.main("app")
+            run.assert_not_called()
+            metadata.side_effect = None
+            metadata.return_value = json.dumps({"packages": packages})
+            run.return_value.returncode = 7
+            self.assertEqual(windows_tests.main("app"), 7)
+            run.assert_called_once_with(["cargo", "test", "--workspace", "--test", "ui"])
 
     def test_ui_shots_pr_paths_exclude_unrelated_tests_and_datapack(self):
         workflow = (WORKFLOWS / "ui-shots.yml").read_text(encoding="utf-8")
