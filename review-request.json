@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5f3db0a890752a87c193b0b53efe413a",
+  "request_id": "23b52f9d996a9a76109a18d2525a1e05",
   "pr_number": 456,
-  "head_sha": "3d1ad15f4f9f3a80fc2e54bb0e795575ad8a5e59",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3d1ad15`\n\n이전 ESC 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
+  "head_sha": "8eb12e768b8c5cd3c6ddc96b0782ed69f5a95736",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8eb12e7`\n\n새 P3 지적이 1건 있습니다. 기존 위치 저장 문제는 일반적인 창 전환에서는 해결됐지만, 게임 종료나 연결 해제 직전에 완료한 드래그는 여전히 저장되지 않을 수 있습니다.",
   "comments": [
     {
-      "path": "crates/app/src/app/coordinator/panels.rs",
-      "line": 89,
+      "path": "crates/platform/src/hook/dispatch.rs",
+      "line": 316,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 드래그 직후 다른 창으로 전환하면 위치가 저장되지 않습니다**\n\n치트시트를 드래그해 버튼을 놓고 다음 위치 확인 전에 Alt+Tab으로 전환하면, 입력 훅 해제 과정에서 이미 기록된 버튼 해제 좌표가 지워집니다. 완료된 드래그도 취소된 것으로 처리되므로 치트시트를 다시 열면 이전 위치나 중앙에 표시됩니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 게임 밖에서 버튼을 놓으면 취소돼야 할 드래그가 저장됩니다**\n\n드래그 버튼을 누른 채 Alt+Tab으로 전환하고 포커스 변경이 감지되기 전에 게임 밖에서 버튼을 놓으면, 이후 취소 이벤트에도 해당 해제 좌표가 남습니다. 게임을 벗어나 취소돼야 하는 드래그까지 완료된 것으로 처리되어 창 위치가 변경된 상태로 저장될 수 있습니다."
     }
   ]
 }
