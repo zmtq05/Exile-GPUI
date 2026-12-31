@@ -196,6 +196,33 @@ fn guide_fade_zero_disables_and_plus_reenables() {
     );
 }
 
+#[gpui::test]
+fn disabling_guide_restores_and_saves_the_last_valid_lookahead(app: &mut TestAppContext) {
+    let (mut opened, _dir, path) = open_pending_in(
+        app,
+        "[progress]\nlookahead_steps = 3\n",
+        SettingsSection::Guide,
+    );
+    let input = settings_edit_input(&mut opened, SettingKey::LookaheadSteps);
+    for (valid, invalid) in [("20", "21"), ("0", "")] {
+        for value in [valid, invalid] {
+            input.update(&mut opened.cx, |input, cx| input.set_text(value, cx));
+            opened.cx.run_until_parked_with_frame();
+        }
+        assert!(opened.shows("settings-apply-band"));
+        opened.click("settings-guide-enabled");
+        assert!(!opened.shows("settings-apply-band"));
+        let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!saved.guide.enabled);
+        assert_eq!(saved.progress.lookahead_steps.to_string(), valid);
+        opened.click("settings-guide-enabled");
+        assert_eq!(
+            input.read_with(&opened.cx, |input, _| input.text().to_owned()),
+            valid
+        );
+    }
+}
+
 #[test]
 fn guide_toggles_require_a_matched_left_click_during_composition() {
     type ToggleCase = (&'static str, fn(&mut LiveSettings));

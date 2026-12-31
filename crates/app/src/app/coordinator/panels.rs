@@ -36,6 +36,7 @@ use crate::{
         },
     },
     copy::feature,
+    omni::UnpublishedPurchase,
     session::UiNotice,
     ui::{
         acquire_popup::{ACQUIRE_ON_SCREEN, AcquireWindow, PopupPosition},
@@ -677,7 +678,7 @@ impl Coordinator {
             quick_note: Feature::Notepad.is_on(&self.settings)
                 && self.windows.quick_note != QuickPanel::Hidden,
         });
-        self.place_acquire(cx, desired.acquire, active_slot);
+        let acquire_raised = self.place_acquire(cx, desired.acquire, active_slot);
         if self.paste_state.popup.is_none() {
             self.close_acquire(cx);
         }
@@ -755,6 +756,12 @@ impl Coordinator {
             },
             |panel| window::hide(hwnds[panel]),
         );
+        self.shown.acquire = self
+            .overlays
+            .acquire
+            .as_ref()
+            .is_some_and(AcquireWindow::visible);
+        raise_notices |= acquire_raised;
 
         if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
@@ -867,13 +874,13 @@ impl Coordinator {
         )
     }
 
-    fn place_acquire(&mut self, cx: &mut AsyncApp, show: bool, active_slot: u8) {
+    fn place_acquire(&mut self, cx: &mut AsyncApp, show: bool, active_slot: u8) -> bool {
         if !show {
             self.hide_acquire(cx);
-            return;
+            return false;
         }
         let Some(popup) = &mut self.overlays.acquire else {
-            return;
+            return false;
         };
         let current = self.attached.as_ref().expect("visible purchase");
         let placed = popup.place(
@@ -889,6 +896,15 @@ impl Coordinator {
             },
             || game::foreground_pid() == Some(current.game.pid),
         );
+        self.finish_acquire_placement(cx, placed)
+    }
+
+    fn finish_acquire_placement(
+        &mut self,
+        cx: &mut AsyncApp,
+        placed: anyhow::Result<Option<UnpublishedPurchase>>,
+    ) -> bool {
+        let raised = matches!(placed, Ok(Some(_)));
         let placed = placed.map_err(|error| {
             UiNotice::failure(
                 "purchase-popup",
@@ -911,6 +927,7 @@ impl Coordinator {
             self.windows.notices.push(error);
             self.paste_state.popup = None;
         }
+        raised
     }
 
     fn arm_search_dismissal(&mut self, requested: bool, repositioned: bool) -> bool {
@@ -1266,6 +1283,40 @@ fn note_surfaces(
 #[cfg(all(test, windows))]
 #[path = "../../../tests/race_stress/pinned_notes.rs"]
 mod race_stress;
+
+#[cfg(windows)]
+#[test]
+fn acquire_raises_notices_on_successful_retry_and_reshow_only() {
+    use super::user_window_tests::coordinator;
+    use crate::{
+        app::tests::{reconnect_session, slot_with_gem_to_buy},
+        omni::ShownPurchase,
+        paste::PasteOutcome,
+    };
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let mut cx = app.to_async();
+    let id = c.model.update(&mut app, |model, _| {
+        model.session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+        let id = c.paste_state.purchase(&model.session).unwrap().id;
+        let outcome = PasteOutcome::Done { id, restored: true };
+        let _ = c.paste_state.complete(outcome, &model.session, true);
+        id
+    });
+    let present = |success| ShownPurchase::present(id, || true, |_| success).map(Into::into);
+    assert!(!c.finish_acquire_placement(&mut cx, Ok(present(false))));
+    assert!(
+        c.model
+            .read_with(&cx, |m, _| m.session.active_state().acquired.is_empty())
+    );
+    assert!(c.finish_acquire_placement(&mut cx, Ok(present(true))));
+    assert!(
+        c.model
+            .read_with(&cx, |m, _| !m.session.active_state().acquired.is_empty())
+    );
+    assert!(!c.finish_acquire_placement(&mut cx, Ok(None)));
+    assert!(c.finish_acquire_placement(&mut cx, Ok(present(true))));
+}
 
 #[test]
 fn single_page_note_drag_ends_purchase_wheel() {

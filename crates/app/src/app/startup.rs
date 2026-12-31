@@ -5,7 +5,7 @@ use exile_core::{
     datapack::{DATAPACK_FORMAT, DataPack},
     guide::Guide,
     settings::{ParsedSettings, Settings, default_font_size_for_dpi},
-    state::{AppState, Loaded, SlotState, load_or_default, slot_path},
+    state::{AppState, Loaded, SLOT_NUMBERS, SlotState, load_or_default, slot_path},
 };
 
 use super::{GuideFadeWatch, RuntimeAppState};
@@ -24,7 +24,7 @@ pub(crate) const FORMAT_NOTICE: &str = "datapack-format";
 
 pub(super) fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
     let mut loaded = BTreeMap::new();
-    for slot in 1..=9 {
+    for slot in SLOT_NUMBERS {
         let path = slot_path(home, slot)?;
         if path.try_exists().unwrap_or(true) {
             loaded.insert(slot, load_or_default::<SlotState>(&path));

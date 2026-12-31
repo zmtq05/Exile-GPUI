@@ -14,7 +14,7 @@ use exile_core::{
     pob::{Pob, PobError, notes::PobNotes},
     progress::Progress,
     settings::Settings,
-    state::{PobRaw, SlotState, initial_skill_selection, initial_tree_selection},
+    state::{PobRaw, SLOT_NUMBERS, SlotState, initial_skill_selection, initial_tree_selection},
     timer::{CampaignClock, CampaignCsv},
 };
 use exile_platform::log_reader::LogStatus;
@@ -632,7 +632,7 @@ impl Session {
 
     fn summaries(&self, guide: bool) -> Vec<SlotSummary> {
         let guide_missing = self.guide_missing();
-        (1..=9)
+        SLOT_NUMBERS
             .map(|number| {
                 let entry = self.bank.get(number);
                 SlotSummary {

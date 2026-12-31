@@ -626,20 +626,8 @@ impl SettingsWindow {
             ButtonPress::Action,
             cx,
             move |this, cx| {
-                if key == RuneNinjaEnabled && checked {
-                    this.edits.reset_rune_display(cx);
-                }
-                if key == StashNinjaEnabled && checked {
-                    this.edits.reset_stash_display(cx);
-                }
-                if key == MapInfoEnabled && checked {
-                    for field in super::MAP_THRESHOLDS {
-                        this.edits.reset_number(field.key, cx);
-                    }
-                }
-                // 끄면 표시 시간 칸이 잠기므로 고칠 수 없는 오류를 남기지 않는다.
-                if key == MapEventsEnabled && checked {
-                    this.edits.reset_number(MapEventNoticeSecs, cx);
+                if checked {
+                    this.edits.reset_disabled_inputs(key, cx);
                 }
                 this.edits.set(key, PendingValue::Bool(!checked));
                 if key == NotepadEnabled && checked {

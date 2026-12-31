@@ -2,12 +2,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use exile_core::game::Game;
 use exile_core::guide::schema::hint_pack_path;
-use exile_core::http_identity::user_agent;
 use sha2::{Digest, Sha256};
 
 use crate::staging;
@@ -162,12 +160,7 @@ fn run_with(
         Game::Poe1 => "hints",
         Game::Poe2 => "hints 2",
     });
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .user_agent(user_agent(env!("CARGO_PKG_VERSION"))?)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into();
+    let agent = crate::download_agent()?;
 
     let locked = lock_and_recover_cache(build_dir)?;
     let cache = locked.path();
@@ -231,6 +224,7 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
     use std::thread::{self, JoinHandle};
+    use std::time::Duration;
 
     use super::*;
 
