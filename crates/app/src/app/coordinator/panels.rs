@@ -1034,6 +1034,11 @@ impl Coordinator {
             || self.overlays.menu_widget.is_some()
             || self
                 .overlays
+                .cheatsheet
+                .as_ref()
+                .is_some_and(CheatSheetWindow::dragging)
+            || self
+                .overlays
                 .acquire
                 .as_ref()
                 .is_some_and(AcquireWindow::dragging)

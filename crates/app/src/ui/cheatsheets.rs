@@ -13,7 +13,7 @@ use exile_core::{
         filter_tab_rows, quick_filters, retain_typed_rows, reward_key, sheet,
     },
     game::Game,
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     input::Mode,
     settings::OverlayKind,
     typed_text::TypedText,
@@ -229,6 +229,7 @@ impl RankCell {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheatSheetEvent {
+    DragStart(PhysicalPoint),
     SelectPreset(String),
     Close,
     Hover(Option<u64>),
@@ -1222,6 +1223,7 @@ impl Render for CheatSheetView {
                     scale,
                 )
                 .debug_selector(move || format!("cheat-sheet-tab-{label}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .pressable(
                     label,
                     true,
@@ -1243,6 +1245,7 @@ impl Render for CheatSheetView {
                 .min_w(theme.px(34., scale))
                 .max_w(theme.px(160., scale))
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 // 시트가 많으면 이름 끝의 번호부터 잘린다.
                 .pressable(
                     Arc::<Path>::from(sheet.path.as_path()),
@@ -1275,6 +1278,7 @@ impl Render for CheatSheetView {
                 scale,
             )
             .debug_selector(|| "cheat-sheet-paste".into())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .pressable(
                 "cheat-sheet-paste",
                 !pasting,
@@ -1288,6 +1292,13 @@ impl Render for CheatSheetView {
                 cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
             ),
         )
+        .on_drag_start(cx.listener(|_, event: &gpui::MouseDownEvent, window, cx| {
+            let scale = window.scale_factor();
+            cx.emit(CheatSheetEvent::DragStart(PhysicalPoint {
+                x: (f32::from(event.position.x) * scale).round() as i32,
+                y: (f32::from(event.position.y) * scale).round() as i32,
+            }));
+        }))
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
         // 기본값 복원 버튼과 데이터 버전을 제외하고도 캡처 키 세 개가 들어가도록 한다.
@@ -1666,8 +1677,62 @@ pub(crate) struct CheatSheetWindow {
     _subscription: Subscription,
     pub(crate) generation: u64,
     placement: TransientPlacement,
+    position: SheetPosition,
     pub(crate) digits: Option<(u8, u64)>,
     pub(crate) text: Option<u64>,
+}
+
+#[derive(Default)]
+struct SheetPosition {
+    grab: Option<PhysicalPoint>,
+    offset: Option<PhysicalPoint>,
+}
+
+impl SheetPosition {
+    fn rect(&self, client: PhysicalRect, font_size: u8) -> PhysicalRect {
+        let centered = cheat_sheet_rect(client, font_size);
+        let Some(offset) = self.offset else {
+            return centered;
+        };
+        clamp_into(
+            PhysicalRect {
+                x: client.x.saturating_add(offset.x),
+                y: client.y.saturating_add(offset.y),
+                ..centered
+            },
+            client,
+        )
+    }
+
+    fn poll(
+        &mut self,
+        client: PhysicalRect,
+        font_size: u8,
+        cursor: Option<PhysicalPoint>,
+        down: bool,
+    ) {
+        let Some(grab) = self.grab else { return };
+        if !down {
+            self.grab = None;
+        }
+        if let Some(cursor) = cursor {
+            let current = self.rect(client, font_size);
+            let moved = clamp_into(
+                PhysicalRect {
+                    x: cursor.x.saturating_sub(grab.x),
+                    y: cursor.y.saturating_sub(grab.y),
+                    ..current
+                },
+                client,
+            );
+            if moved != current {
+                self.offset = Some(PhysicalPoint {
+                    x: moved.x.saturating_sub(client.x),
+                    y: moved.y.saturating_sub(client.y),
+                });
+            }
+        }
+    }
 }
 
 fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -1719,6 +1784,7 @@ impl CheatSheetWindow {
             _subscription: subscription,
             generation,
             placement: TransientPlacement::Hidden,
+            position: SheetPosition::default(),
             digits: None,
             text: None,
         })
@@ -1737,6 +1803,7 @@ impl CheatSheetWindow {
             _subscription: Subscription::new(|| {}),
             generation: 0,
             placement: TransientPlacement::Hidden,
+            position: SheetPosition::default(),
             digits: None,
             text: None,
         }
@@ -1865,6 +1932,14 @@ impl CheatSheetWindow {
         });
     }
 
+    pub(crate) fn start_drag(&mut self, grab: PhysicalPoint) {
+        self.position.grab = self.placement.rect().map(|_| grab);
+    }
+
+    pub(crate) fn dragging(&self) -> bool {
+        self.position.grab.is_some()
+    }
+
     pub fn place(
         &mut self,
         cx: &mut AsyncApp,
@@ -1877,7 +1952,15 @@ impl CheatSheetWindow {
         let _ = self.window.handle().update(cx, |view, _, cx| {
             view.set_search_input(mode, quick_note, cx)
         });
-        let rect = cheat_sheet_rect(client, font_size);
+        if self.dragging() {
+            self.position.poll(
+                client,
+                font_size,
+                exile_platform::mouse_pos::cursor_physical(),
+                exile_platform::mouse_pos::primary_button_down(),
+            );
+        }
+        let rect = self.position.rect(client, font_size);
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
     }

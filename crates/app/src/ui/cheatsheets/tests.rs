@@ -52,6 +52,7 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
         rank_hover: None,
         _subscription: Subscription::new(|| {}),
         generation: 0,
+        position: SheetPosition::default(),
         placement: TransientPlacement::Shown(Some(PhysicalRect {
             x: 0,
             y: 0,
@@ -61,6 +62,65 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
         digits,
         text: None,
     }
+}
+
+#[test]
+fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
+    let client = PhysicalRect {
+        x: -1200,
+        y: 30,
+        width: 1200,
+        height: 800,
+    };
+    let mut position = SheetPosition::default();
+    assert_eq!(position.rect(client, 14), cheat_sheet_rect(client, 14));
+    position.grab = Some(PhysicalPoint { x: 50, y: 15 });
+    position.poll(client, 14, Some(PhysicalPoint { x: -1050, y: 125 }), true);
+    let rect = position.rect(client, 14);
+    assert_eq!((rect.x, rect.y), (-1100, 110));
+    position.poll(client, 14, Some(PhysicalPoint { x: 100, y: -100 }), false);
+    assert!(position.grab.is_none());
+    let rect = position.rect(PhysicalRect { x: 50, ..client }, 14);
+    assert_eq!((rect.x, rect.y), (490, 30));
+    let small = PhysicalRect {
+        width: 600,
+        height: 400,
+        ..client
+    };
+    assert_eq!(position.rect(small, 14), small);
+}
+
+#[gpui::test]
+fn only_the_header_background_starts_a_drag(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "sheet.png");
+    let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
+    cx.run_until_parked_with_frame();
+    let starts = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = starts.clone();
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            if matches!(event, CheatSheetEvent::DragStart(_)) {
+                seen.set(seen.get() + 1);
+            }
+        })
+    });
+    for selector in [
+        "cheat-sheet-tab-배신",
+        "cheat-sheet-user-tab-0",
+        "cheat-sheet-paste",
+        "cheat-sheet-close",
+    ] {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        assert_eq!(starts.get(), 0, "{selector}");
+    }
+    let header = cx.debug_bounds("overlay-header").unwrap();
+    let title = point(header.left() + px(24.), header.center().y);
+    cx.simulate_click(title, Modifiers::default());
+    assert_eq!(starts.get(), 1);
 }
 
 fn selected(popup: &CheatSheetWindow, cx: &AsyncApp, index: usize) -> bool {
