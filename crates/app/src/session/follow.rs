@@ -2,9 +2,13 @@
 //! - **[`Login`] 시작:** 접속 줄, 로그 연결, 게임 로그 읽기 일시정지 해제, 활성 슬롯 삭제. PoB를 다시 불러와도 이어진다.
 //! - **되돌림:** 다른 슬롯의 이름이 나올 때. **확정:** 이 슬롯의 이름, 직접 고치기나 고르기, 다음 시작, 종료.
 
-use exile_core::{guide::visible_steps, ids::AreaId, log::LogEvent};
+use exile_core::{
+    guide::{Guide, visible_steps},
+    ids::AreaId,
+    log::LogEvent,
+};
 
-use crate::slots::{LoginCopy, RuntimeSlot, build_plan, read_only};
+use crate::slots::{LoginCopy, RuntimeSlot, build_plan};
 
 use super::{GuideState, NoticeLevel, Session, UiNotice, campaign::FinishedRun};
 
@@ -45,6 +49,19 @@ impl Session {
             finished: None,
             unnamed_rewards: Vec::new(),
         });
+    }
+
+    pub(super) fn login_accepts_guide(
+        &self,
+        slot: u8,
+        runtime: &RuntimeSlot,
+        guide: &Guide,
+    ) -> bool {
+        slot != self.bank.active
+            || self
+                .login
+                .as_ref()
+                .is_none_or(|login| login.before.accepts_guide(runtime, &self.pack, guide))
     }
 
     pub(super) fn confirm_login(&mut self) {
@@ -144,7 +161,7 @@ impl Session {
         );
         RuntimeSlot::relocate_progress(
             &mut runtime.state.progress,
-            &mut runtime.follow_saved_area,
+            &mut runtime.unsaved_start,
             &view,
             &mut notices,
         );
@@ -158,7 +175,7 @@ impl Session {
             runtime.state.area_hides_guide = hides_guide;
             runtime.dirty = true;
         }
-        if std::mem::take(&mut runtime.follow_saved_area) {
+        if std::mem::take(&mut runtime.unsaved_start) {
             runtime.state.progress.last_area = None;
         } else if self.last_area() == Some(area) {
             return;
@@ -191,10 +208,7 @@ impl Session {
         if let Some(error) = self.tracking_conflict(slot, name) {
             return Err(error);
         }
-        let runtime = self.bank.slot_mut(slot)?;
-        if !runtime.writable {
-            return Err(read_only());
-        }
+        let runtime = self.bank.editable_slot(slot)?;
         if runtime.state.character_name == name {
             return Ok(());
         }

@@ -113,29 +113,52 @@ fn apply_tracker_log(
     })
 }
 
+impl TrackingInput {
+    pub(super) fn sample_for(
+        &self,
+        current: Option<u64>,
+    ) -> Option<(Instant, bool, Option<Duration>)> {
+        match *self {
+            Self::Log {
+                attachment_id,
+                observed_at,
+                foreground,
+                input_age,
+                ..
+            }
+            | Self::Foreground {
+                attachment_id,
+                observed_at,
+                on: foreground,
+                input_age,
+                ..
+            } => (current == Some(attachment_id)).then_some((observed_at, foreground, input_age)),
+            Self::TogglePause {
+                observed_at,
+                foreground,
+                input_age,
+            } => Some((observed_at, foreground, input_age)),
+            Self::StartPatch(_) | Self::LogStatus { .. } => None,
+        }
+    }
+}
+
 fn apply_tracker_input(
     tracker: Option<&mut MapTracker>,
     session: &mut Session,
     current_id: Option<u64>,
     input: &TrackingInput,
 ) -> bool {
-    match *input {
-        TrackingInput::TogglePause {
-            observed_at,
-            foreground,
-            input_age,
-        } => {
+    let Some((observed_at, foreground, input_age)) = input.sample_for(current_id) else {
+        return false;
+    };
+    match input {
+        TrackingInput::TogglePause { .. } => {
             session.toggle_log_pause(observed_at, input_age);
             session.log_paused()
                 && tracker.is_some_and(|t| t.on_log_paused(observed_at, foreground, input_age))
         }
-        TrackingInput::Log {
-            ref event,
-            attachment_id,
-            observed_at,
-            foreground,
-            input_age,
-        } => {
+        TrackingInput::Log { event, .. } => {
             // 파티원의 사망도 같은 문구로 나온다.
             let mine = match event {
                 LogEvent::PlayerDeath { character } => session.owns_character(character),
@@ -151,7 +174,6 @@ fn apply_tracker_input(
                 | LogEvent::GraftbloodWarning => true,
             };
             mine && !session.log_paused()
-                && current_id == Some(attachment_id)
                 && tracker.is_some_and(|t| {
                     apply_tracker_log(
                         t,
@@ -163,16 +185,9 @@ fn apply_tracker_input(
                     )
                 })
         }
-        TrackingInput::Foreground {
-            attachment_id,
-            on,
-            observed_at,
-            input_age,
-            ..
-        } => {
+        TrackingInput::Foreground { .. } => {
             !session.log_paused()
-                && current_id == Some(attachment_id)
-                && tracker.is_some_and(|t| t.sample(observed_at, on, input_age))
+                && tracker.is_some_and(|t| t.sample(observed_at, foreground, input_age))
         }
         TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => false,
     }
@@ -197,48 +212,34 @@ impl LogCutoff {
             let MenuInput::Tracking(input) = event else {
                 return true;
             };
-            let in_time = match *input {
-                TrackingInput::Log { observed_at, .. }
-                | TrackingInput::Foreground { observed_at, .. }
-                | TrackingInput::TogglePause { observed_at, .. } => observed_at <= self.closed_at,
-                TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => true,
-            };
-            if in_time {
+            let sample = input
+                .sample_for(departing)
+                .filter(|(at, ..)| *at <= self.closed_at);
+            if sample.is_some() {
                 apply_tracker_input(tracker.as_deref_mut(), session, departing, input);
             }
             match *input {
                 TrackingInput::Log {
                     ref event,
-                    attachment_id,
                     observed_at,
-                    foreground,
-                    input_age,
-                } => {
-                    if !in_time && matches!(event, LogEvent::AreaGenerated { .. }) {
-                        session.sample_campaign_timer(self.closed_at, false, self.input_age);
-                    }
-                    let sample = (in_time && departing == Some(attachment_id)).then_some((
-                        observed_at,
-                        foreground,
-                        input_age,
-                    ));
-                    apply_sampled_log_event(session, event, tick_ms(), None, sample);
-                }
-                TrackingInput::Foreground {
-                    attachment_id,
-                    observed_at,
-                    on,
-                    input_age,
                     ..
                 } => {
+                    if observed_at > self.closed_at
+                        && matches!(event, LogEvent::AreaGenerated { .. })
+                    {
+                        session.sample_campaign_timer(self.closed_at, false, self.input_age);
+                    }
+                    apply_sampled_log_event(session, event, tick_ms(), None, sample);
+                }
+                TrackingInput::Foreground { attachment_id, .. } => {
                     if departing != Some(attachment_id) {
                         return true;
                     }
-                    if in_time {
+                    if let Some((observed_at, on, input_age)) = sample {
                         session.sample_campaign_timer(observed_at, on, input_age);
                     }
                 }
-                TrackingInput::TogglePause { .. } => return !in_time,
+                TrackingInput::TogglePause { .. } => return sample.is_none(),
                 TrackingInput::LogStatus {
                     attachment_id,
                     ref status,

@@ -4,6 +4,7 @@
 //! `relocate`를 호출해 저장된 단계 Id를 현재 목록에 맞춘다.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,23 +61,31 @@ impl StepPos {
         true
     }
 
-    fn index(&self, view: &[VisibleStep<'_>]) -> usize {
-        let i = view
-            .iter()
-            .position(|v| v.step.id == self.step)
-            .expect("이동 전에 relocate로 단계 Id를 현재 목록에 맞춰야 합니다");
-        page(view, i).start
+    fn find_index(&self, view: &[VisibleStep<'_>]) -> Option<usize> {
+        view.iter().position(|v| v.step.id == self.step)
+    }
+
+    pub(crate) fn index(&self, view: &[VisibleStep<'_>]) -> usize {
+        self.find_index(view)
+            .expect("이동 전에 relocate로 단계 Id를 현재 목록에 맞춰야 합니다")
+    }
+
+    pub fn page(&self, view: &[VisibleStep<'_>]) -> Range<usize> {
+        if view.is_empty() {
+            return 0..0;
+        }
+        page(view, self.index(view))
     }
 
     fn target<'a, 'g>(&self, view: &'a [VisibleStep<'g>]) -> &'a VisibleStep<'g> {
-        view.iter()
-            .find(|v| v.step.id == self.step)
+        self.find_index(view)
+            .map(|i| &view[i])
             .or_else(|| view.iter().find(|v| v.act == self.act))
             .unwrap_or(&view[0])
     }
 
     fn relocate_after_filter(&mut self, guide: &Guide, view: &[VisibleStep<'_>]) {
-        if view.iter().any(|v| v.step.id == self.step) {
+        if self.find_index(view).is_some() {
             return;
         }
         let mut following = view.iter().peekable();
@@ -234,7 +243,7 @@ impl Progress {
 
     /// 표시 위치의 다음 페이지로 수동 이동한다. `view`는 비어 있지 않아야 한다.
     pub fn next(&mut self, view: &[VisibleStep<'_>], now: u32) -> ProgressChange {
-        let next = page(view, self.display.index(view)).end;
+        let next = self.display.page(view).end;
         if next == view.len() {
             return ProgressChange {
                 notice: Some(ProgressNotice::EndReached),
@@ -247,7 +256,7 @@ impl Progress {
 
     /// 표시 위치의 이전 페이지로 수동 이동한다. `view`는 비어 있지 않아야 한다.
     pub fn prev(&mut self, view: &[VisibleStep<'_>], now: u32) -> ProgressChange {
-        let i = self.display.index(view);
+        let i = self.display.page(view).start;
         if i == 0 {
             return ProgressChange {
                 notice: Some(ProgressNotice::StartReached),
@@ -265,7 +274,7 @@ impl Progress {
         area: Option<&AreaId>,
     ) -> ProgressChange {
         if let Some(area) = area {
-            let after = page(view, self.display.index(view)).end;
+            let after = self.display.page(view).end;
             if let Some(step) = view[after..].iter().find(|v| &v.page.area == area) {
                 self.last_manual_at = None;
                 return self.move_to(step);

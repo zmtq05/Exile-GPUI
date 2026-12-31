@@ -6,7 +6,7 @@ use exile_core::{
     timer::{CampaignCsv, CampaignTimer, Split, TimerDisplay, format_time},
 };
 
-use crate::{slots::read_only, ui::theme::glyph};
+use crate::ui::theme::glyph;
 
 use super::{NoticeLevel, Session, UiNotice};
 
@@ -75,15 +75,20 @@ impl Session {
             .copied()
     }
 
+    fn can_edit_campaign_timer(&self) -> Result<bool, UiNotice> {
+        if self.guide_paused() || !self.campaign_timer_enabled {
+            return Ok(false);
+        }
+        self.bank.current().ensure_writable()?;
+        Ok(true)
+    }
+
     pub(crate) fn toggle_campaign_timer(
         &mut self,
         stamp: impl FnOnce() -> String,
     ) -> Result<bool, UiNotice> {
-        if self.guide_paused() || !self.campaign_timer_enabled {
+        if !self.can_edit_campaign_timer()? {
             return Ok(false);
-        }
-        if !self.bank.current().writable {
-            return Err(read_only());
         }
         if self.campaign_clock.running() {
             self.confirm_login();
@@ -113,14 +118,8 @@ impl Session {
 
     /// `view`는 초기화를 확인한 화면의 번호다. 그 뒤 슬롯이 바뀌었으면 다른 진행을 지우므로 따르지 않는다.
     pub(crate) fn reset_campaign_timer(&mut self, view: u64) -> Result<bool, UiNotice> {
-        if view != self.view_generation() {
+        if view != self.view_generation() || !self.can_edit_campaign_timer()? {
             return Ok(false);
-        }
-        if self.guide_paused() || !self.campaign_timer_enabled {
-            return Ok(false);
-        }
-        if !self.bank.current().writable {
-            return Err(read_only());
         }
         self.confirm_login();
         self.reset_guide_position();

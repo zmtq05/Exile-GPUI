@@ -151,9 +151,7 @@ fn replay_step<'g>(
             index = if let Some(cache) = positions {
                 cache.get_or_init(|| ReplayIndex::new(view)).first_step[&progress.display.step]
             } else {
-                view.iter()
-                    .position(|v| v.step.id == progress.display.step)
-                    .expect("진행 모델의 표시 단계는 현재 목록에 있어야 합니다")
+                progress.display.index(view)
             };
             start = page(view, index).start;
         }

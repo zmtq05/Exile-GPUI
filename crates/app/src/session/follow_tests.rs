@@ -280,6 +280,92 @@ fn first_visible_position_does_not_skip_the_saved_town() {
     assert_eq!(step(&s, 1), "reward");
 }
 
+fn writable_slot(value: SlotState) -> Loaded<SlotState> {
+    Loaded {
+        value,
+        writable: true,
+        notices: Vec::new(),
+    }
+}
+
+fn reward_slots(mut alpha: SlotState, saved_town: bool) -> BTreeMap<u8, Loaded<SlotState>> {
+    let bravo = SlotState {
+        character_name: "Bravo".into(),
+        ..alpha.clone()
+    };
+    alpha.character_name = "Alpha".into();
+    alpha.acquired.push(FIREBALL.into());
+    alpha.progress.last_area = saved_town.then(|| "1_1_town".into());
+    BTreeMap::from([(1, writable_slot(alpha)), (2, writable_slot(bravo))])
+}
+
+fn apply_final_saves(session: &mut Session, files: &mut BTreeMap<u8, Loaded<SlotState>>) {
+    for save in session.final_slot_saves() {
+        files.insert(
+            save.slot,
+            writable_slot(serde_json::from_slice(&save.bytes).unwrap()),
+        );
+    }
+}
+
+#[test]
+fn exhausted_guide_requires_a_position_on_restart_and_reenable() {
+    let (pack, mut guide, mut state) = fixture(Game::Poe1);
+    let pages = &mut guide.files[0].sections[0].pages;
+    pages.retain(|page| page.steps[0].id.as_str() == "reward");
+    pages[0].steps[0].optional = true;
+    state.acquired.push(FIREBALL.into());
+    let loaded = BTreeMap::from([(1, writable_slot(state.clone()))]);
+    assert!(SlotBank::new(loaded.clone(), 1, &pack, &guide).is_err());
+    let disabled =
+        || SlotBank::new_with_guide_enabled(loaded.clone(), 1, &pack, &guide, false).unwrap();
+    let mut settings = Settings::default();
+    assert!(Session::new(pack.clone(), guide.clone(), disabled(), &settings).is_err());
+    settings.guide.enabled = false;
+    let mut s = Session::new(pack.clone(), guide.clone(), disabled(), &settings).unwrap();
+    assert!(s.enable_guide(guide).is_err());
+    assert!(!s.guide_enabled());
+    assert_eq!(s.active_state(), &state);
+    assert!(s.take_slot_saves().is_empty());
+}
+
+#[test]
+fn exhausted_guide_remains_restorable_after_login_rollback() {
+    check_exhausted_guide_restart(true);
+}
+
+#[test]
+fn exhausted_guide_remains_restorable_after_inactive_shutdown() {
+    check_exhausted_guide_restart(false);
+}
+
+fn check_exhausted_guide_restart(pending_login: bool) {
+    let (pack, guide, state) = fixture(Game::Poe1);
+    let mut files = reward_slots(state, pending_login);
+    let active = if pending_login { 1 } else { 2 };
+    let bank = SlotBank::new(files.clone(), active, &pack, &guide).unwrap();
+    let mut s = Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap();
+    if pending_login {
+        login(&mut s);
+        area(&mut s, "1_1_town");
+    }
+    let mut replacement = guide.clone();
+    let pages = &mut replacement.files[0].sections[0].pages;
+    pages.retain(|page| page.steps[0].id.as_str() == "reward");
+    pages[0].steps[0].optional = true;
+    let applied = s.reload_guide(replacement.clone()).is_ok();
+    assert_eq!(applied, !pending_login);
+    if pending_login {
+        level_up(&mut s, "Bravo");
+    }
+    assert_eq!(s.active_slot(), 2);
+    apply_final_saves(&mut s, &mut files);
+    assert_eq!(files[&1].value.progress.has_position(), !pending_login);
+    let guide = if applied { replacement } else { guide };
+    let reopened = SlotBank::new(files, 2, &pack, &guide).unwrap();
+    assert_eq!(reopened.get(1).unwrap().state.acquired, [FIREBALL.into()]);
+}
+
 #[test]
 fn automatic_switch_preserves_graveyard_round_trip() {
     for visit_cave in [false, true] {
@@ -828,13 +914,47 @@ fn deleting_the_active_slot_after_login_protects_the_next_slot() {
     }
 }
 
-fn import(session: &mut Session, bandit: &str, gem: &str) {
+fn import(session: &mut Session, bandit: &str, gem: &str) -> bool {
     let raw = format!(
         r#"<PathOfBuilding><Build className="Shadow" bandit="{bandit}"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="{gem}"/></Skill></SkillSet></Skills></PathOfBuilding>"#
     );
     let imported = ImportedPob::parse(raw, session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
-    assert!(session.finish_import(token, Ok(imported), "fixture"));
+    session.finish_import(token, Ok(imported), "fixture")
+}
+
+#[test]
+fn reimport_must_leave_the_login_copy_restorable() {
+    let (pack, mut guide, state) = fixture(Game::Poe1);
+    let pages = &mut guide.files[0].sections[0].pages;
+    pages.retain(|page| matches!(page.steps[0].id.as_str(), "reward" | "after"));
+    pages[0].steps[0].optional = true;
+    let mut files = reward_slots(state, true);
+    let alpha = files[&1].value.clone();
+    let bank = SlotBank::new(files.clone(), 1, &pack, &guide).unwrap();
+    let mut s = Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    let imported = import(&mut s, "Alira", "Fireball");
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.active_slot(), 2);
+    apply_final_saves(&mut s, &mut files);
+    let bank = SlotBank::new(files.clone(), 2, &pack, &guide).unwrap();
+    assert!(!imported);
+    assert_eq!(files[&1].value, alpha);
+
+    let mut s = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    s.select_slot(1).unwrap();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    s.disable_guide();
+    assert!(import(&mut s, "Alira", "Fireball"));
+    assert!(s.enable_guide(s.guide.clone()).is_err());
+    assert!(!s.guide_enabled());
+    s.select_slot(1).unwrap();
+    s.enable_guide(s.guide.clone()).unwrap();
+    assert!(import(&mut s, "Alira", "Fireball"));
+    assert!(s.displayed().lines.is_empty());
 }
 
 /// 되돌린 슬롯은 다시 접속하지 않고, 곧 사본 없이, 같은 PoB를 불러온 슬롯과 같다.
@@ -859,7 +979,7 @@ fn reimporting_after_login_keeps_the_import_and_repairs_the_rest() {
                     }
                     assert_eq!((step(&s, 1), gems(&s, 1)), ("last", 1), "{label}");
                 }
-                import(&mut s, bandit, gem);
+                assert!(import(&mut s, bandit, gem));
                 level_up(&mut s, "Bravo");
                 assert_eq!(s.active_slot(), 2, "{label}");
                 s

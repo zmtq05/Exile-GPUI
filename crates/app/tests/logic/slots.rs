@@ -57,6 +57,43 @@ fn next(s: &mut Session) {
 }
 
 #[test]
+fn missing_and_read_only_slots_reject_edits_without_changing_selection() {
+    let loaded = |writable| Loaded {
+        value: starting_slot(),
+        writable,
+        notices: Vec::new(),
+    };
+    let mut s = session([(1, loaded(true)), (2, loaded(false))].into(), 1);
+    let generation = s.view_generation();
+    for (slot, key) in [
+        (0, "slot-missing"),
+        (2, "slot-read-only"),
+        (3, "slot-missing"),
+        (u8::MAX, "slot-missing"),
+    ] {
+        for error in [
+            s.rename_slot(slot, "new").unwrap_err(),
+            s.track_character(slot, "hero").unwrap_err(),
+            s.reset_progress(slot).unwrap_err(),
+            s.duplicate_slot(slot).unwrap_err(),
+            s.delete_slot(slot).unwrap_err(),
+        ] {
+            assert_eq!(error.key, key);
+        }
+        if slot != 2 {
+            assert_eq!(s.select_slot(slot).unwrap_err().key, key);
+        }
+    }
+    assert_eq!(s.active_slot(), 1);
+    assert_eq!(s.view_generation(), generation);
+    assert!(s.take_slot_saves().is_empty());
+    assert!(s.take_slot_removals().is_empty());
+    s.select_slot(2).unwrap();
+    assert_eq!(s.active_state(), &starting_slot());
+    assert_eq!(s.set_tree_stage(1).unwrap_err().key, "slot-read-only");
+}
+
+#[test]
 fn switch_during_save_uses_snapshot_slot() {
     let home = tempfile::tempdir().unwrap();
     let mut s = session(BTreeMap::new(), 1);

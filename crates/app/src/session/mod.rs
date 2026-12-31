@@ -22,7 +22,7 @@ use exile_platform::log_reader::LogStatus;
 use crate::copy::{action, feature, notice};
 use crate::slots::{
     ImportTarget, ImportToken, ImportedPob, RuntimeSlot, SlotBank, SlotRemoval, SlotSnapshot,
-    read_only,
+    guide_is_optional,
 };
 
 pub const GUIDE_NAME_MAX_CHARS: usize = 40;
@@ -407,24 +407,17 @@ impl Session {
         mut bank: SlotBank,
         settings: &Settings,
     ) -> Result<Session, UiNotice> {
-        let game = pack.meta.game;
-        for (_, runtime) in bank.residents() {
-            if settings.guide.enabled
-                && !(game == Game::Poe2 && guide.files.is_empty())
-                && visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref())
-                    .is_empty()
-                && !RuntimeSlot::has_acquired_guide_offer(
-                    &runtime.state,
-                    &guide,
-                    runtime.build.as_ref(),
-                )
-            {
-                return Err(UiNotice::new(
-                    "empty-guide",
-                    notice::NO_VISIBLE_STEP,
-                    NoticeLevel::Error,
-                ));
-            }
+        if settings.guide.enabled
+            && !guide_is_optional(pack.meta.game, &guide)
+            && bank
+                .residents()
+                .any(|(_, slot)| !slot.accepts_guide(&guide, slot.build.as_ref()))
+        {
+            return Err(UiNotice::new(
+                "empty-guide",
+                notice::NO_VISIBLE_STEP,
+                NoticeLevel::Error,
+            ));
         }
         let notices = std::mem::take(&mut bank.notices);
         let mut session = Session {
@@ -819,13 +812,7 @@ impl Session {
     }
 
     pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
-        if self.bank.get(slot).is_none() {
-            return Err(UiNotice::new(
-                "slot-missing",
-                notice::NO_SLOT,
-                NoticeLevel::Error,
-            ));
-        }
+        self.bank.require_slot(slot)?;
         self.bank.revoke_auto_select();
         if self.bank.active == slot {
             self.confirm_login();
@@ -883,10 +870,7 @@ impl Session {
 
     /// Names a guide. An empty name falls back to the character name.
     pub fn rename_slot(&mut self, slot: u8, name: &str) -> Result<(), UiNotice> {
-        let runtime = self.bank.slot_mut(slot)?;
-        if !runtime.writable {
-            return Err(read_only());
-        }
+        let runtime = self.bank.editable_slot(slot)?;
         let name: String = name
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -1005,6 +989,16 @@ impl Session {
         );
         let mut runtime =
             runtime.map_err(|text| UiNotice::new("pob-import", text, NoticeLevel::Error))?;
+        if self.guide_enabled()
+            && !guide_is_optional(self.game(), &self.guide)
+            && !self.login_accepts_guide(token.slot, &runtime, &self.guide)
+        {
+            return Err(UiNotice::new(
+                "pob-import",
+                notice::NO_VISIBLE_STEP,
+                NoticeLevel::Error,
+            ));
+        }
         let mut summary = import_summary(
             runtime.build.as_ref().map(BuildPlan::availability_counts),
             &unresolved,

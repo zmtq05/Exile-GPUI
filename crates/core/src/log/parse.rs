@@ -123,7 +123,10 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
             patch: patch.to_owned(),
         });
     }
-    if !msg.starts_with(CHAT_PREFIXES) && map_events::is_graftblood_warning(msg) {
+    if msg.starts_with(CHAT_PREFIXES) {
+        return None;
+    }
+    if map_events::is_graftblood_warning(msg) {
         return parse_npc_dialogue(msg).or(Some(LogEvent::GraftbloodWarning));
     }
     match *msg.as_bytes().first()? {
@@ -145,9 +148,6 @@ fn is_login_connection(msg: &str) -> bool {
 const CHAT_PREFIXES: [char; 7] = ['#', '@', '$', '%', '&', '[', '<'];
 
 fn parse_npc_dialogue(msg: &str) -> Option<LogEvent> {
-    if msg.starts_with(CHAT_PREFIXES) {
-        return None;
-    }
     const MAX_SPEAKER: usize = 64;
     let end = msg.floor_char_boundary(MAX_SPEAKER + 2);
     let (speaker, _) = msg[..end].split_once(": ")?;
@@ -238,38 +238,33 @@ fn parse_permanent_reward(msg: &str) -> Option<LogEvent> {
     use RewardKind::*;
 
     let body = msg.strip_suffix('.')?;
-    if let Some((character, reward)) = body.split_once("님이 ") {
+    let (character, reward) = if let Some((character, reward)) = body.split_once("님이 ") {
         if character.trim().is_empty() || character.contains(['\r', '\n']) {
             return None;
         }
-        let (reward, gained) = if let Some(reward) = reward.strip_suffix(" 획득했습니다") {
-            (reward, true)
-        } else {
-            (reward.strip_suffix(" 잃었습니다")?, false)
-        };
-        let (kind, delta) = parse_kakao_reward(reward)?;
+        (Some(character.trim()), reward)
+    } else {
+        (None, body)
+    };
+    if let Some((reward, gained)) = reward
+        .strip_suffix(" 획득했습니다")
+        .map(|reward| (reward, true))
+        .or_else(|| {
+            reward
+                .strip_suffix(" 잃었습니다")
+                .map(|reward| (reward, false))
+        })
+        && let Some((kind, delta)) = parse_kakao_reward(reward)
+    {
         return (delta > 0).then(|| LogEvent::PermanentReward {
-            character: Some(character.trim().to_owned()),
+            character: character.map(str::to_owned),
             kind,
             delta,
             gained,
         });
     }
-    if let Some((reward, gained)) = body
-        .strip_suffix(" 획득했습니다")
-        .map(|reward| (reward, true))
-        .or_else(|| {
-            body.strip_suffix(" 잃었습니다")
-                .map(|reward| (reward, false))
-        })
-        && let Some((kind, delta)) = parse_kakao_reward(reward)
-    {
-        return (delta > 0).then_some(LogEvent::PermanentReward {
-            character: None,
-            kind,
-            delta,
-            gained,
-        });
+    if character.is_some() {
+        return None;
     }
     let (body, gained) = if let Some(body) = body.strip_prefix("You have gained ") {
         (body, true)
@@ -496,6 +491,9 @@ mod reward_tests {
         for text in [
             "견본인물님이 [Spirit|정신력 +17을 획득했습니다.",
             "견본인물님이 정신력 +0을 획득했습니다.",
+            "정신력 +0을 잃었습니다.",
+            "견본인물님이 17 정신력을 획득했습니다.",
+            "견본인물님이 You have gained 17 Spirit.",
             "견본인물님이 정신력 +4294967296을 획득했습니다.",
             "견본인물님이 정신력 +17%를 획득했습니다.",
             "견본인물님이 예시 아이템을 획득했습니다.",

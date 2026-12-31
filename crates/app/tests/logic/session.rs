@@ -642,6 +642,23 @@ fn reload_accepts_an_exhausted_acquisition_view() {
 }
 
 #[test]
+fn exhausted_guide_cannot_keep_a_temporary_start_position() {
+    let (pack, mut guide, mut slot) = acquisition_fixture();
+    slot.acquired = [FIREBALL, FREEZING, SURGE].map(Into::into).to_vec();
+    slot.progress.last_area = Some("1_1_town".into());
+    let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
+    let before = s.displayed();
+    keep_only_reward(&mut guide);
+    assert!(s.reload_guide(guide.clone()).is_err());
+    assert_eq!(s.displayed(), before);
+    assert!(s.take_slot_saves().is_empty());
+
+    s.apply_log(&generated("1_1_town", 1), 3000);
+    s.reload_guide(guide).unwrap();
+    assert!(s.displayed().lines.is_empty());
+}
+
+#[test]
 fn repeated_visible_offer_shows_its_reward_only_once_on_the_page() {
     let (pack, mut guide, slot) = acquisition_fixture();
     let page = &mut guide.files[0].sections[0].pages[1];
@@ -1008,6 +1025,33 @@ fn hideout_lilly_list_over_several_regex_pages_marks_nothing_on_show() {
         )
         .unwrap();
     assert!(session.active_state().acquired.is_empty());
+}
+
+#[test]
+fn final_purchase_before_first_area_can_reopen_the_saved_slot() {
+    use exile_app::{
+        omni::{PasteState, ShownPurchase},
+        paste::PasteOutcome,
+    };
+    let (pack, mut guide, mut slot) = acquisition_fixture();
+    keep_only_reward(&mut guide);
+    slot.acquired = vec![FIREBALL.into(), FREEZING.into()];
+    slot.progress.last_area = Some("1_1_town".into());
+    let settings = Settings::default();
+    let mut s = new_session(pack.clone(), guide.clone(), slot, true, &settings).unwrap();
+    let mut paste = PasteState::default();
+    let id = paste.purchase(&s).unwrap().id;
+    paste.complete(PasteOutcome::Done { id, restored: true }, &s, true);
+    let popup = paste.popup.as_ref().unwrap();
+    assert_eq!(popup.rows.len(), 1);
+    assert_eq!(popup.rows[0].gem.as_str(), SURGE);
+    let shown = ShownPurchase::present(id, || true, |visible| visible).unwrap();
+    assert!(!paste.popup_shown(&mut s, shown).unwrap());
+    assert!(paste.toggle(&mut s, id, 0).unwrap());
+    let saved = serde_json::from_slice(&s.take_slot_saves()[0].bytes).unwrap();
+    let reopened = new_session(pack, guide, saved, true, &settings).unwrap();
+    assert!(reopened.active_state().acquired.contains(&SURGE.into()));
+    assert!(reopened.displayed().lines.is_empty());
 }
 
 #[test]
@@ -1715,6 +1759,9 @@ fn duplicate_slot_copies_the_build_into_a_fresh_run() {
     );
     let saves = s.take_slot_saves();
     assert!(saves.iter().any(|save| save.slot == 2));
+
+    s.reset_progress(1).unwrap();
+    assert_eq!(s.slot_state(1), s.slot_state(2));
 
     for expected in 3..=9 {
         assert_eq!(s.duplicate_slot(s.active_slot()).unwrap(), expected);

@@ -11,6 +11,7 @@ impl Coordinator {
     pub(super) async fn handle_tracking_input(&mut self, cx: &mut AsyncApp, input: TrackingInput) {
         self.track_input(cx, &input);
         let current = self.attached.as_ref().map(|a| a.attachment_id);
+        let sample = input.sample_for(current);
         match input {
             TrackingInput::LogStatus {
                 attachment_id,
@@ -27,28 +28,15 @@ impl Coordinator {
             TrackingInput::Log {
                 event,
                 attachment_id,
-                observed_at,
-                foreground,
-                input_age,
+                ..
             } => {
                 self.handle_map_event_log(cx, &event, attachment_id);
-                let sample = (current == Some(attachment_id)).then_some((
-                    observed_at,
-                    foreground,
-                    input_age,
-                ));
                 self.handle_session_log(cx, &event, sample).await;
             }
-            TrackingInput::Foreground {
-                on,
-                generation,
-                attachment_id,
-                observed_at,
-                input_age,
-            } => {
-                if current != Some(attachment_id) {
+            TrackingInput::Foreground { generation, .. } => {
+                let Some((observed_at, on, input_age)) = sample else {
                     return;
-                }
+                };
                 self.model.update(cx, |model, cx| {
                     if model
                         .session

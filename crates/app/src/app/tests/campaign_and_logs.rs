@@ -201,6 +201,30 @@ fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
 }
 
 #[test]
+fn departure_applies_other_attachments_area_without_borrowing_its_clock() {
+    for departing in [None, Some(SPLIT_ATTACHMENT + 1)] {
+        let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+        let (_tx, rx) = async_channel::unbounded();
+        let mut inbox = Inbox::new(rx);
+        inbox.ready.push_back(act_change);
+        inbox.ready.push_back(campaign_foreground_loss(lost_at));
+        LogCutoff {
+            closed_at: lost_at + Duration::from_secs(1),
+            input_age: Some(Duration::ZERO),
+        }
+        .replay(&mut session, None, departing, &mut inbox);
+        let timer = &session.active_state().campaign_timer;
+        assert_eq!(timer.cumulative_splits(), [0]);
+        assert_eq!(timer.display(Game::Poe1, true).total, 5);
+        assert!(matches!(
+            inbox.next(None, || false),
+            Some(MenuInput::Tracking(TrackingInput::Foreground { .. }))
+        ));
+        assert!(inbox.next(None, || false).is_none());
+    }
+}
+
+#[test]
 fn campaign_departure_ignores_samples_observed_after_cutoff() {
     for late_area in [false, true] {
         let (mut session, act_change, lost_at) = campaign_before_queued_act_change();

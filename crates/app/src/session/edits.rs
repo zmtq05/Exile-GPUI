@@ -7,17 +7,14 @@ use exile_core::{
 };
 
 use crate::copy::notice;
-use crate::slots::{RuntimeSlot, build_plan, read_only};
+use crate::slots::{RuntimeSlot, build_plan};
 
 use super::{NoticeLevel, Session, UiNotice};
 
 impl Session {
     /// This call is the confirmation boundary; previews must not call it.
     pub fn set_conditions(&mut self, conditions: Conditions) -> Result<(), UiNotice> {
-        if !self.bank.current().writable {
-            return Err(read_only());
-        }
-        let runtime = self.bank.current_mut();
+        let runtime = self.bank.editable_current()?;
         let old = runtime.state.conditions;
         if old == conditions {
             return Ok(());
@@ -48,6 +45,7 @@ impl Session {
         }
         if reset_progress {
             runtime.state.progress = Progress::start(&view);
+            runtime.unsaved_start = false;
         } else if !view.is_empty() {
             runtime
                 .state
@@ -71,38 +69,27 @@ impl Session {
     /// character name, while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
     /// Resetting the active slot also drops the vendor alert of the previous character's level.
     pub fn reset_progress(&mut self, slot: u8) -> Result<(), UiNotice> {
-        let runtime = self.bank.slot_mut(slot)?;
-        if !runtime.writable {
-            return Err(read_only());
-        }
-        let old_acquired = std::mem::take(&mut runtime.state.acquired);
-        let old_rewards = std::mem::take(&mut runtime.state.claimed_rewards);
+        let runtime = self.bank.editable_slot(slot)?;
+        let mut state = runtime.state.fresh_run();
         let mut notices = Vec::new();
         let build = build_plan(
-            &runtime.state,
+            &state,
             runtime.pob.as_ref(),
             &self.pack,
             &self.guide,
             &mut notices,
         );
-        let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
+        let view = visible_steps(&self.guide, &state.conditions, build.as_ref());
         if view.is_empty() && !self.guide.files.is_empty() {
-            runtime.state.acquired = old_acquired;
-            runtime.state.claimed_rewards = old_rewards;
             return Err(UiNotice::new(
                 "reset-progress",
                 notice::NO_VISIBLE_STEP,
                 NoticeLevel::Error,
             ));
         }
-        runtime.state.character_name.clear();
-        runtime.state.last_level = None;
-        runtime.state.last_league = None;
-        runtime.state.tree_stage = 0;
-        runtime.state.permanent_bonuses.clear();
-        runtime.state.progress = Progress::start(&view);
-        runtime.state.area_hides_guide = false;
-        runtime.state.campaign_timer = Default::default();
+        state.progress = Progress::start(&view);
+        runtime.state = state;
+        runtime.unsaved_start = false;
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
@@ -138,9 +125,7 @@ impl Session {
 
     pub fn set_skill_sets_all(&mut self, selected: bool) -> Result<(), UiNotice> {
         let runtime = self.bank.current();
-        if !runtime.writable {
-            return Err(read_only());
-        }
+        runtime.ensure_writable()?;
         let pob = runtime.pob.as_ref().ok_or_else(|| {
             UiNotice::new(
                 "skill-selection",
@@ -184,10 +169,7 @@ impl Session {
         &mut self,
         edit: impl FnOnce(&mut [bool]) -> Option<bool>,
     ) -> Result<(), UiNotice> {
-        let runtime = self.bank.current_mut();
-        if !runtime.writable {
-            return Err(read_only());
-        }
+        let runtime = self.bank.editable_current()?;
         let invalid = || {
             UiNotice::new(
                 "pob-tree-selection",
@@ -206,10 +188,7 @@ impl Session {
     }
 
     pub fn set_tree_stage(&mut self, stage: u32) -> Result<(), UiNotice> {
-        let runtime = self.bank.current_mut();
-        if !runtime.writable {
-            return Err(read_only());
-        }
+        let runtime = self.bank.editable_current()?;
         if runtime.state.tree_stage != stage {
             runtime.state.tree_stage = stage;
             runtime.dirty = true;
@@ -263,10 +242,7 @@ impl Session {
         if self.game() != exile_core::game::Game::Poe2 {
             return Ok(());
         }
-        let runtime = self.bank.current_mut();
-        if !runtime.writable {
-            return Err(read_only());
-        }
+        let runtime = self.bank.editable_current()?;
         use exile_core::permanent_bonuses::BONUSES;
 
         let bonuses = &mut runtime.state.permanent_bonuses;
@@ -347,10 +323,7 @@ impl Session {
         allow_empty: bool,
         edit: impl FnOnce(&mut RuntimeSlot) -> Result<EditUndo<'a>, UiNotice>,
     ) -> Result<(), UiNotice> {
-        if !self.bank.current().writable {
-            return Err(read_only());
-        }
-        let runtime = self.bank.current_mut();
+        let runtime = self.bank.editable_current()?;
         let undo = edit(runtime)?;
         let mut notices = Vec::new();
         let build = build_plan(
@@ -361,9 +334,14 @@ impl Session {
             &mut notices,
         );
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
-        if view.is_empty() && !allow_empty && !self.guide.files.is_empty() {
-            undo.restore(&mut runtime.state);
-            return Err(UiNotice::empty_acquisition_view());
+        if view.is_empty() && !self.guide.files.is_empty() {
+            if !allow_empty
+                || !RuntimeSlot::can_restore_empty_view(&runtime.state, &self.guide, build.as_ref())
+            {
+                undo.restore(&mut runtime.state);
+                return Err(UiNotice::empty_acquisition_view());
+            }
+            runtime.unsaved_start = false;
         }
         let change = (!view.is_empty()).then(|| runtime.state.progress.relocate(&view));
         runtime.build = build;

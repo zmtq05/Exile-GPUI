@@ -464,6 +464,37 @@ fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance
 }
 
 #[test]
+fn leaving_a_map_settles_once_and_clears_its_pending_name() {
+    let mut names = Names::default();
+    add_area(&mut names, TOWN, "마을", true);
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    for exit in [
+        area(TOWN, None),
+        area("G1_2", None),
+        area(MAP, Some(1)),
+        LogEvent::LoginServerConnected,
+    ] {
+        let mut tracker = MapTracker::for_game(exile_core::game::Game::Poe2);
+        assert!(log(&mut tracker, &names, start, area(MAP, Some(1))));
+        assert!(log(&mut tracker, &names, start, entered("첫 판")));
+        let first = tracker.active_run().unwrap();
+        assert!(tracker.finish_active_generation(first, start, true, INPUT));
+        assert!(log(&mut tracker, &names, start, area(MAP, Some(2))));
+        assert!(log(&mut tracker, &names, at(2), exit.clone()));
+        assert!(!log(&mut tracker, &names, at(4), exit));
+        assert!(!log(&mut tracker, &names, at(5), entered("늦은 이름")));
+        let run = tracker.snapshot().current.unwrap();
+        assert!(!run.active);
+        assert_eq!(run.name, MAP);
+        assert_eq!(run.elapsed_secs, 2);
+        assert!(log(&mut tracker, &names, at(6), area(MAP, Some(2))));
+        assert!(tracker.sample(at(7), true, INPUT));
+        assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 3);
+    }
+}
+
+#[test]
 fn visiting_a_finished_seed_excludes_its_time_and_deaths_from_the_retained_run() {
     let names = league_names();
     let mut tracker = MapTracker::new();
