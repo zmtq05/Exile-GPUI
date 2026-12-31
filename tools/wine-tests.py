@@ -30,6 +30,7 @@ ROOT = HOME / "root"
 DRIVE_Z = ROOT / "disk"
 PREFIX = HOME / "wine"
 PWSH = "/pwsh"
+CHROOT = ["chroot", "--userspec=tester:tester", str(ROOT)]
 STAMP = HOME / "ready"
 TARGET = "x86_64-pc-windows-gnu"
 EXE_BELOW_UPDATE_ZIP_LIMIT = {"CARGO_PROFILE_DEV_DEBUG": "0"}
@@ -85,7 +86,9 @@ def setup():
     run("debootstrap", "--variant=minbase", "--components=main,universe", SUITE, ROOT, MIRROR, "gutsy", env=env)
     run("chroot", ROOT, *apt, "wine", "wine64", "xvfb", "fonts-liberation", env=env)
 
+    run("chroot", ROOT, "useradd", "tester")
     (ROOT / "wine").mkdir()
+    run("chroot", ROOT, "chown", "tester:tester", "/wine")
     fonts = ROOT / "usr/share/fonts/exile"
     fonts.mkdir(parents=True)
     pwsh = Path(f"{DRIVE_Z}{PWSH}")
@@ -126,6 +129,7 @@ def copy_working_tree(built):
     subprocess.run(["tar", "-x"], cwd=copy, input=pack.stdout, check=True)
     target = copy / "target" / TARGET
     (target / "tmp").mkdir(parents=True)
+    subprocess.run(["chroot", ROOT, "chown", "-R", "tester:tester", "/disk" + str(REPO)], check=True)
     if built:
         (target / "debug").mkdir()
         subprocess.run(["mount", "--bind", "-o", "ro", REPO / "target" / TARGET / "debug", target / "debug"], check=True)
@@ -159,7 +163,7 @@ class Wine:
     def __enter__(self):
         read, write = os.pipe()
         self.screen = subprocess.Popen(
-            ["chroot", ROOT, "Xvfb", "-displayfd", str(write), *SCREEN],
+            [*CHROOT, "Xvfb", "-displayfd", str(write), *SCREEN],
             pass_fds=[write], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env,
         )
         os.close(write)
@@ -175,7 +179,7 @@ class Wine:
         self.screen.wait()
 
     def wine(self, args, cwd, timeout, env=()):
-        command = ["chroot", str(ROOT), "sh", "-c", 'cd "/disk$0" && exec "$@"', str(cwd), *map(str, args)]
+        command = [*CHROOT, "sh", "-c", 'cd "/disk$0" && exec "$@"', str(cwd), *map(str, args)]
         # Wine이 뒤에 남기는 프로세스가 파이프를 물고 있으면 끝을 알 수 없다.
         with tempfile.TemporaryFile() as log:
             try:
@@ -204,7 +208,7 @@ def prepare():
     drive = ROOT / "wine/dosdevices/z:"
     drive.unlink()
     drive.symlink_to("/disk")
-    shutil.copytree(ROOT / "wine", PREFIX, symlinks=True)
+    subprocess.run(["cp", "-a", ROOT / "wine", PREFIX], check=True)
 
 
 def cargo(command, *args, **kwargs):
