@@ -33,6 +33,7 @@ DOC_INPUTS = {
 }
 
 
+FULL_CI_INPUTS = {b".github/workflows/ci.yml", b".github/scripts/windows_tests.py"}
 COVERAGE_INPUTS = {b".github/scripts/formal_coverage.py", b".github/scripts/formal_coverage.toml"}
 
 
@@ -79,7 +80,7 @@ def python_tests(paths):
 
 
 def classify(paths, deleted=False):
-    if paths is None or b".github/workflows/ci.yml" in paths:
+    if paths is None or FULL_CI_INPUTS.intersection(paths):
         checks = ("rust", "app", "extract", "docs", "links", "demo", "formal", "license", "publish", "market")
         return dict.fromkeys(checks, True) | {"models": "", "python": "discover"}
 
@@ -135,6 +136,7 @@ def job_results(needs, release):
     scope = needs.get("changes", {}).get("outputs", {})
     required = {
         "changes": "true",
+        "scripts": "true",
         "docs": scope.get("docs"),
         "formal": scope.get("formal"),
         "windows": scope.get("app"),

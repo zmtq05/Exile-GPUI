@@ -10,8 +10,10 @@ import tempfile
 import textwrap
 import tomllib
 import unittest
+from unittest.mock import patch
 import zipfile
 
+import windows_tests
 from ci_policy import check_results, classify, select
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
@@ -22,6 +24,12 @@ def copy_datapack_rules(work):
     scripts = work / ".github/scripts"
     scripts.mkdir(parents=True)
     shutil.copyfile(Path(__file__).with_name("datapack.jq"), scripts / "datapack.jq")
+
+
+def ci_jobs():
+    ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    parts = re.split(r"^  ([\w-]+):\s*$", ci.split("\njobs:\n", 1)[1], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
 def rust_cache_save_ifs(text):
@@ -168,26 +176,29 @@ class CiPolicyTest(unittest.TestCase):
         self.assertLessEqual({"SkipRust", "SkipFormal", "Fast"}, set(result.stdout.splitlines()))
 
     def test_pipeline_suites_run_in_required_ci_and_fast_local_checks(self):
-        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        changes = re.split(r"\n  \S", ci.split("\n  changes:\n", 1)[1], maxsplit=1)[0]
+        jobs = ci_jobs()
+        scripts = jobs["scripts"].splitlines()
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         fast = local.split("if (!$SkipFormal", 1)[0]
-        self.assertIn("        working-directory: .github/scripts", changes.splitlines())
-        self.assertIn("          SUITES: ${{ steps.filter.outputs.python }}", changes.splitlines())
-        self.assertIn('          python3 -m unittest "${suites[@]}"', changes.splitlines())
+        self.assertIn("    needs: changes", scripts)
+        self.assertIn("        working-directory: .github/scripts", scripts)
+        self.assertIn("          SUITES: ${{ needs.changes.outputs.python }}", scripts)
+        self.assertIn('          python3 -m unittest "${suites[@]}"', scripts)
+        self.assertIn("        if: needs.changes.outputs.market == 'true'", scripts)
+        self.assertIn("        if: needs.changes.outputs.publish == 'true'", scripts)
+        self.assertRegex(jobs["ci-ok"], r"(?m)^    needs: \[.*\bscripts\b")
         self.assertIn("    Invoke-Check { python -m unittest discover -s .github/scripts }", fast.splitlines())
         for suite in ("essences", "map-mods", "extract", "datapack"):
             command = f"-m unittest discover -s tools/{suite}"
-            self.assertIn(f"      - run: python3 {command}", changes.splitlines())
+            self.assertIn(f"      - run: python3 {command}", scripts)
             self.assertIn(f"    Invoke-Check {{ python {command} }}", fast.splitlines())
 
     def test_core_checks_run_in_required_ubuntu_and_full_local_checks(self):
-        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        ubuntu = re.split(r"\n  \S", ci.split("\n  ubuntu:\n", 1)[1], maxsplit=1)[0]
+        ubuntu = ci_jobs()["ubuntu"].splitlines()
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         command = "bash tools/formal-traces/run.sh --check"
-        self.assertIn(f"        run: {command}", ubuntu.splitlines())
-        self.assertIn("        run: python3 tools/datapack/check_core.py", ubuntu.splitlines())
+        self.assertIn(f"        run: {command}", ubuntu)
+        self.assertIn("        run: python3 tools/datapack/check_core.py", ubuntu)
         rust = local.split("if (!$SkipRust -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
         self.assertIn("Invoke-Check { python tools/datapack/check_core.py --pack-only }", rust)
         formal = local.split("if (!$SkipFormal -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
@@ -384,6 +395,65 @@ class CiPolicyTest(unittest.TestCase):
             self.assertEqual(outputs.get(field), field)
         self.assertEqual(set(re.findall(r"steps\.filter\.outputs\.(\w+)", ci)), classify([]).keys())
 
+    def test_every_ci_job_has_a_time_limit(self):
+        jobs = ci_jobs()
+        self.assertIn("ci-ok", jobs)
+        for name, body in jobs.items():
+            with self.subTest(job=name):
+                self.assertRegex(body, r"(?m)^    timeout-minutes: [1-9]\d*$")
+
+    def test_windows_matrix_keeps_workspace_checks(self):
+        windows = ci_jobs()["windows"]
+        self.assertIn("        suite: [checks, unit, app]", windows.splitlines())
+        self.assertNotIn("continue-on-error", windows)
+        self.assertIn("      - run: python .github/scripts/windows_tests.py ${{ matrix.suite }}", windows.splitlines())
+        self.assertEqual(classify([b".github/scripts/windows_tests.py"]), classify(None))
+        for suite, command in (
+            ("unit", "cargo fmt --check"),
+            ("checks", "cargo clippy --workspace --all-targets -- -D warnings"),
+            ("checks", "cargo build --workspace --examples --profile test"),
+            ("app", "cargo test --workspace --doc"),
+        ):
+            self.assertIn(f"if: matrix.suite == '{suite}'\n        run: {command}\n", windows)
+
+    def test_windows_groups_cover_each_test_name_once_in_any_metadata_order(self):
+        def package(name, *targets):
+            return {"name": name, "targets": [{"kind": ["test"], "name": t} for t in targets]}
+
+        app = package("exile-app", "ui", "logic", "new_app_test")
+        app["targets"].extend({"kind": [kind], "name": kind} for kind in ("lib", "bin", "example"))
+        packages = [
+            package("exile-core", "core", "mutant_kills"),
+            package("datapack-build", "datapack", "mutant_kills"),
+            app,
+            package("exile-platform", "capture"),
+            package("new-crate", "another_test", "logic"),
+        ]
+        expected = {
+            "checks": ["--bins", "--test", "core", "--test", "datapack", "--test", "mutant_kills"],
+            "unit": ["--lib", "--test", "another_test", "--test", "capture"],
+            "app": ["--test", "logic", "--test", "new_app_test", "--test", "ui"],
+        }
+        self.assertEqual(windows_tests.test_groups(packages), expected)
+        self.assertEqual(windows_tests.test_groups(reversed(packages)), expected)
+        with self.assertRaises(ValueError):
+            windows_tests.test_groups([package("exile-core", "core"), package("exile-app", "logic")])
+        with self.assertRaises(ValueError):
+            windows_tests.test_groups([package("exile-platform", "ui")])
+
+    def test_windows_runner_propagates_metadata_and_test_failures(self):
+        packages = [{"name": "exile-app", "targets": [{"kind": ["test"], "name": "ui"}]}]
+        with patch("windows_tests.subprocess.check_output") as metadata, patch("windows_tests.subprocess.run") as run:
+            metadata.side_effect = subprocess.CalledProcessError(1, "cargo metadata")
+            with self.assertRaises(subprocess.CalledProcessError):
+                windows_tests.main("app")
+            run.assert_not_called()
+            metadata.side_effect = None
+            metadata.return_value = json.dumps({"packages": packages})
+            run.return_value.returncode = 7
+            self.assertEqual(windows_tests.main("app"), 7)
+            run.assert_called_once_with(["cargo", "test", "--workspace", "--test", "ui"])
+
     def test_ui_shots_pr_paths_exclude_unrelated_tests_and_datapack(self):
         workflow = (WORKFLOWS / "ui-shots.yml").read_text(encoding="utf-8")
         paths = workflow.split("  pull_request:", 1)[1].split("  push:", 1)[0]
@@ -477,6 +547,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_gate_enforces_selected_jobs(self):
         needs = {
+            "scripts": {"result": "success"},
             "changes": {"result": "success", "outputs": {
                 "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
             "docs": {"result": "success"},
@@ -487,13 +558,13 @@ class CiPolicyTest(unittest.TestCase):
             "windows-release": {"result": "skipped"},
         }
         self.assertEqual(check_results(needs, "false"), [])
-        for job in ("changes", "docs", "formal", "windows", "ubuntu"):
+        for job in ("changes", "scripts", "docs", "formal", "windows", "ubuntu"):
+            self.assertTrue(check_results({k: v for k, v in needs.items() if k != job}, "false"))
             for result in ("failure", "cancelled", "skipped"):
                 with self.subTest(job=job, result=result):
                     bad = needs | {job: needs[job] | {"result": result}}
                     self.assertTrue(check_results(bad, "false"))
         self.assertTrue(check_results(needs, "true"))
-        self.assertTrue(check_results({k: v for k, v in needs.items() if k != "formal"}, "false"))
         self.assertTrue(check_results(needs | {"changes": {"result": "success"}}, "false"))
         self.assertTrue(check_results(needs | {"extra": {"result": "skipped"}}, "false"))
 
@@ -501,6 +572,7 @@ class CiPolicyTest(unittest.TestCase):
         scope = dict.fromkeys(("app", "rust", "extract", "formal"), "false") | {"docs": "true"}
         needs = {job: {"result": "skipped"} for job in ("windows", "windows-release", "ubuntu", "extract")}
         needs["changes"] = {"result": "success", "outputs": scope}
+        needs["scripts"] = {"result": "success"}
         needs["docs"] = {"result": "success"}
         needs["formal"] = {"result": "skipped"}
         self.assertEqual(check_results(needs, "false"), [])
@@ -513,6 +585,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_evidence_names_both_revisions_even_when_a_required_job_is_skipped(self):
         needs = {
+            "scripts": {"result": "success"},
             "changes": {"result": "success", "outputs": {
                 "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
             "docs": {"result": "success"},
@@ -551,10 +624,11 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_rust_cache_saves_only_on_main_push(self):
         main_push_save = f"${{{{ {MAIN_PUSH_EXPR} }}}}"
+        windows_save = f"${{{{ {MAIN_PUSH_EXPR} && matrix.suite == 'checks' }}}}"
         ci_text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertEqual(
             rust_cache_save_ifs(ci_text),
-            {"windows": [main_push_save], "windows-release": [None], "ubuntu": [main_push_save]},
+            {"windows": [windows_save], "windows-release": [None], "ubuntu": [main_push_save]},
         )
         self.assertRegex(
             ci_text,

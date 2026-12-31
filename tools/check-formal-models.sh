@@ -40,9 +40,8 @@ if [[ ${#spec_dirs[@]} -eq 0 ]]; then
     exit 1
 fi
 
-total_runs=0
+declare -a checks=()
 for spec_dir in "${spec_dirs[@]}"; do
-    skill=$(basename "$(dirname "$spec_dir")")
     mapfile -t tla_files < <(find "$spec_dir" -maxdepth 1 -name '*.tla' | LC_ALL=C sort)
     mapfile -t cfg_files < <(find "$spec_dir" -maxdepth 1 -name '*.cfg' | LC_ALL=C sort)
     if [[ ${#tla_files[@]} -ne 1 ]]; then
@@ -61,26 +60,30 @@ for spec_dir in "${spec_dirs[@]}"; do
     fi
 
     for cfg_path in "${cfg_files[@]}"; do
-        cfg_name=$(basename "$cfg_path")
-        run_dir="$work/$skill-${cfg_name%.cfg}"
-        mkdir -p "$run_dir"
-        cp -- "${tla_files[0]}" "$cfg_path" "$run_dir/"
-        start_sec=$SECONDS
-        log_file="$run_dir/tlc.log"
-        if ! (
-            cd "$run_dir"
-            java -Xmx512m -XX:+UseParallelGC -Djava.io.tmpdir="$PWD" -cp "$work/tla2tools.jar" \
-                tlc2.TLC -workers 1 -fp 0 -config "$cfg_name" "$tla_name" >"$log_file" 2>&1
-        ); then
-            echo "FAIL: $skill ($cfg_name)" >&2
-            cat "$log_file" >&2
-            exit 1
-        fi
-        elapsed=$((SECONDS - start_sec))
-        summary=$(grep -E 'states generated' "$log_file" | tail -n 1 || true)
-        printf 'PASS: %-30s %-30s %2ds  %s\n' "$skill" "$cfg_name" "$elapsed" "$summary"
-        total_runs=$((total_runs + 1))
+        checks+=("${tla_files[0]}" "$cfg_path")
     done
 done
 
-echo "All $total_runs TLA+ model checks passed."
+check_config() {
+    local skill tla_name=${1##*/} cfg_name=${2##*/} run_dir start_sec summary
+    skill=$(basename "$(dirname "$(dirname "$1")")")
+    run_dir=$(mktemp -d "$work/run.XXXXXXXX")
+    cp -- "$1" "$2" "$run_dir/"
+    cd "$run_dir"
+    start_sec=$SECONDS
+    if ! java -Xmx512m -XX:+UseParallelGC -Djava.io.tmpdir="$PWD" -cp "$work/tla2tools.jar" \
+        tlc2.TLC -workers 1 -fp 0 -config "$cfg_name" "$tla_name" >tlc.log 2>&1; then
+        echo "FAIL: $skill ($cfg_name)" >&2
+        cat tlc.log >&2
+        exit 1
+    fi
+    summary=$(grep -E 'states generated' tlc.log | tail -n 1 || true)
+    printf 'PASS: %-30s %-30s %2ds  %s\n' "$skill" "$cfg_name" "$((SECONDS - start_sec))" "$summary"
+}
+
+jobs=${TLC_JOBS:-1}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid TLC_JOBS: $jobs" >&2; exit 1; }
+export -f check_config
+export work
+printf '%s\0' "${checks[@]}" | xargs -0 -n 2 -P "$jobs" bash -euo pipefail -c 'check_config "$@"' _
+echo "All $((${#checks[@]} / 2)) TLA+ model checks passed."

@@ -4,7 +4,7 @@
 
 ## UI 위치 변화 검사
 
-Windows에서 `cargo test -p exile-app --lib --test ui layout_shift_`로 실행합니다. [Windows CI](../../.github/workflows/ci.yml)의 `cargo test --workspace`에도 포함됩니다.
+Windows에서 `cargo test -p exile-app --lib --test ui layout_shift_`로 실행합니다. [Windows CI](../../.github/workflows/ci.yml)에서는 `unit`과 `app` 작업에서 나눠 실행합니다.
 
 클릭하거나 상태가 바뀔 때 그대로 있어야 할 탭, 입력칸, 이웃 버튼이 움직이지 않는지 검사합니다. 실제 글꼴의 영향은 아래 스크린샷의 `map-tracker-50` 장면으로 확인합니다.
 
