@@ -262,18 +262,12 @@ $allowedDocs = [ordered]@{
     'release' = @('app.md', 'datapack.md')
     'ci'      = @('dot-review-publisher.md')
 }
-foreach ($d in (Get-ChildItem -LiteralPath $docsDir -Directory)) {
-    if ($d.Name -ne 'designs' -and -not $allowedDocs.Contains($d.Name) -and (Get-ChildItem -LiteralPath $d.FullName -Recurse -Filter '*.md' -File)) {
-        Add-CheckError "SSoT guard: unexpected docs folder 'docs/$($d.Name)'"
-    }
-}
-foreach ($entry in $allowedDocs.GetEnumerator()) {
-    $dir = Join-Path $docsDir $entry.Key
-    if (-not (Test-Path -LiteralPath $dir)) { continue }
-    foreach ($f in (Get-ChildItem -LiteralPath $dir -Filter '*.md' -File)) {
-        if ($entry.Value -notcontains $f.Name) {
-            Add-CheckError "SSoT guard: unexpected doc '$(ConvertTo-RepoRelative $f.FullName)' (see docs/README.md for where docs go; update tools/check-docs.ps1 to add one)"
-        }
+foreach ($f in (Get-ChildItem -LiteralPath $docsDir -Recurse -Filter '*.md' -File)) {
+    $folder = [System.IO.Path]::GetRelativePath($docsDir, $f.DirectoryName).Replace('\', '/')
+    if ($folder -eq '.') { $folder = '' }
+    # designs의 개수와 크기는 아래에서 따로 검사한다.
+    if ($folder -ne 'designs' -and $allowedDocs[$folder] -notcontains $f.Name) {
+        Add-CheckError "SSoT guard: unexpected doc '$(ConvertTo-RepoRelative $f.FullName)' (see docs/README.md for where docs go; update tools/check-docs.ps1 to add one)"
     }
 }
 
