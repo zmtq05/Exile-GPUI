@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "70af209028e55900a2134aa66025d9dc",
-  "pr_number": 457,
-  "head_sha": "f81147794f8c0215334298f7f3e23f1615726623",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f811477`\n\n이전 P2 지적 1건이 남아 있습니다. `setup`의 권한은 낮췄지만 Wine 테스트가 여전히 root로 실행되고 호스트의 `/proc`, `/sys`, `/dev`에 쓰기 가능한 상태입니다. 나머지 3건은 해결됐습니다.\n\n새 P3 지적 1건: [UI 문구 검토 지침](https://github.com/zmtq05/Exile-GPUI/blob/f81147794f8c0215334298f7f3e23f1615726623/.agents/skills/unslop-ko-ui/SKILL.md#L13)이 이동 전 파일 `crates/app/tests/logic/invariants.rs`를 가리킵니다. 해당 경로에는 더 이상 `check_ui_literals` 검사가 없습니다.",
+  "request_id": "908cf926b6bea707ef4dfd0813fe2dfd",
+  "pr_number": 460,
+  "head_sha": "3039d2e7555f4caea90d905c86d17b36f6cfba59",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3039d2e`\n\n이전 P3 지적 1건이 남아 있습니다. 키보드 입력의 포커스 확인은 추가됐지만, 마우스 이동 후 대기 중 커서가 다른 앱으로 옮겨지면 검사한 위치와 실제 클릭 위치가 달라져 해당 앱에 클릭이 전달될 수 있습니다. #457의 호스트 root 권한 문제도 남아 있습니다.",
   "comments": []
 }
