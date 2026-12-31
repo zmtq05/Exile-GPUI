@@ -387,18 +387,21 @@ class CiPolicyTest(unittest.TestCase):
             package("exile-core", "core", "mutant_kills"),
             package("datapack-build", "datapack", "mutant_kills"),
             package("exile-app", "ui", "logic", "new_app_test"),
+            package("exile-platform", "capture"),
             package("new-crate", "another_test"),
         ]
         packages[2]["targets"].extend([{"kind": [kind], "name": kind} for kind in ("lib", "bin", "example")])
         expected = {
             "checks": ["--bins", "--test", "datapack", "--test", "mutant_kills"],
-            "unit": ["--lib", "--test", "another_test", "--test", "core"],
-            "app": ["--test", "logic", "--test", "new_app_test", "--test", "ui"],
+            "unit": ["--lib", "--test", "another_test", "--test", "capture"],
+            "app": ["--test", "core", "--test", "logic", "--test", "new_app_test", "--test", "ui"],
         }
         self.assertEqual(windows_tests.test_groups(packages), expected)
         self.assertEqual(windows_tests.test_groups(reversed(packages)), expected)
         with self.assertRaises(ValueError):
-            windows_tests.test_groups([package("exile-core", "core")])
+            windows_tests.test_groups([package("exile-core", "core"), package("exile-app", "logic")])
+        with self.assertRaises(ValueError):
+            windows_tests.test_groups([package("exile-platform", "ui")])
 
     def test_windows_runner_propagates_metadata_and_test_failures(self):
         packages = [{"name": "exile-app", "targets": [{"kind": ["test"], "name": "ui"}]}]

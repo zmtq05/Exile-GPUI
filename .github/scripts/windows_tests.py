@@ -11,14 +11,18 @@ def test_groups(packages):
     # --workspace --test NAME builds every target with that name. Assign it once,
     # even if Cargo lists packages in different orders on different runners.
     for package in sorted(packages, key=lambda p: p["name"]):
-        suite = {"exile-app": "app", "datapack-build": "checks"}.get(package["name"], "unit")
+        suite = {
+            "datapack-build": "checks",
+            "exile-app": "app",
+            "exile-core": "app",
+        }.get(package["name"], "unit")
         for target in package["targets"]:
             if "test" in target["kind"]:
                 owners.setdefault(target["name"], suite)
     for name, suite in sorted(owners.items()):
         groups[suite].extend(["--test", name])
-    if not groups["app"]:
-        raise ValueError("No exile-app integration tests found")
+    if "ui" not in owners or not groups["app"]:
+        raise ValueError("Missing UI test target or empty app test group")
     return groups
 
 
