@@ -5377,7 +5377,8 @@ fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
     assert!(rx.try_recv().is_err());
     assert!(!mouse_input(down, 550, 450));
     let held = stats.primary_buttons().held.unwrap();
-    with_state(|s| set_foreground(s, false));
+    with_state(|s| s.foreground_pid = || Some(2));
+    assert!(!mouse_input(up, 700, 600));
     assert!(!stats.mouse_hook_installed());
     let buttons = stats.primary_buttons();
     assert_eq!(buttons.held, None);
