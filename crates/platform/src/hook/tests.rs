@@ -5340,13 +5340,15 @@ fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
         surface.interactive = false;
         assert!(controls.set_scene(scene([surface])));
     }
-    assert!(controls.set_scene(scene([panel(SurfaceKind::Guide, 2)])));
+    assert!(controls.set_scene(scene([panel(SurfaceKind::CheatSheet, 2)])));
     let stats = STATE.with(|s| Arc::clone(&s.borrow().as_ref().unwrap().stats));
+    assert!(!stats.mouse_hook_installed());
     with_state(|s| {
         s.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
         s.unhook_mouse = |_| Ok(());
         publish_mouse_state(s);
     });
+    assert!(stats.mouse_hook_installed());
     let (down, up) = if crate::mouse_pos::is_primary(false) {
         (WM_LBUTTONDOWN, WM_LBUTTONUP)
     } else {
@@ -5375,29 +5377,8 @@ fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
     assert!(rx.try_recv().is_err());
     with_state(uninstall_mouse_hook);
     assert_eq!(stats.primary_buttons(), PrimaryButtons::default());
-    STATE.with(|slot| *slot.borrow_mut() = None);
-}
-
-#[test]
-fn cheatsheet_tracks_outside_release_without_consuming_clicks() {
-    let (controls, rx) = short_long_keyboard();
-    assert!(controls.set_scene(scene([panel(SurfaceKind::CheatSheet, 1)])));
-    let stats = STATE.with(|s| Arc::clone(&s.borrow().as_ref().unwrap().stats));
-    assert_eq!(stats.primary_releases(), None);
-    with_state(|s| {
-        s.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-        publish_mouse_state(s);
-    });
-    assert_eq!(stats.primary_releases(), Some(0));
-    for message in [
-        windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP,
-        WM_RBUTTONUP,
-        WM_LBUTTONDOWN,
-    ] {
-        assert!(!mouse_input(message, -200, -200));
-    }
-    assert_eq!(stats.primary_releases(), Some(1));
-    assert!(rx.try_recv().is_err());
+    with_state(|s| publish_mouse_state(s));
+    assert!(!stats.mouse_hook_installed());
     assert!(controls.set_scene(scene([])));
     STATE.with(|slot| *slot.borrow_mut() = None);
 }
