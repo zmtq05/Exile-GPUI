@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "87253f8f344faa3e54169d8218512626",
-  "pr_number": 451,
-  "head_sha": "7a48c3af6917d9f4bd7d188e9e5bd8bdcbeb8936",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7a48c3a`\n\n이전 지적은 모두 해결됐습니다. 새 지적은 없습니다.",
-  "comments": []
+  "request_id": "c3e7bcd9cecbc3219d2f059bc84d77f9",
+  "pr_number": 453,
+  "head_sha": "ca4dbf5f602f7740ba76224b6c69bac44aee2ea1",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ca4dbf5`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/lab.rs",
+      "line": 158,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 저장 중 가져오기를 취소하면 이전 미궁 지도가 남습니다**\n\n저장 작업이 가져오기 토큰을 확인한 뒤 `Saved` 이벤트를 보내기 전에 배너를 닫으면, 취소 후에도 파일 저장이 완료될 수 있습니다. 이후 `Saved` 이벤트가 무시되므로 새 지도 파일이 저장됐는데도 다음 재로드까지 이전 지도나 빈 화면이 표시됩니다."
+    }
+  ]
 }
