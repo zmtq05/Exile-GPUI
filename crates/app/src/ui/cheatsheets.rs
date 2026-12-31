@@ -275,6 +275,7 @@ pub struct CheatSheetView {
     ranked: Option<RankDigit<RankCell>>,
     preset_revision: u64,
     reset_hold: HoldConfirm<()>,
+    title_pressed: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
@@ -286,6 +287,10 @@ pub struct CheatSheetView {
 }
 
 impl CheatSheetView {
+    fn release_title(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.title_pressed = false;
+    }
+
     const RESET_HOLD: HoldOwner<Self, ()> = HoldOwner {
         hold: |view| &mut view.reset_hold,
         generation: |view, _| view.preset_revision,
@@ -363,6 +368,7 @@ impl CheatSheetView {
             ranked: None,
             preset_revision: 0,
             reset_hold: HoldConfirm::default(),
+            title_pressed: false,
             game_in_front: Box::new(|_| false),
             user_dir: None,
             clipboard: read_clipboard_image,
@@ -1285,6 +1291,16 @@ impl Render for CheatSheetView {
                 cx.listener(|view, _, _, cx| view.paste(cx)),
             )
         });
+        let start = cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+            view.title_pressed = true;
+            let scale = window.scale_factor();
+            cx.emit(CheatSheetEvent::DragStart(PhysicalPoint {
+                x: (f32::from(event.position.x) * scale).round() as i32,
+                y: (f32::from(event.position.y) * scale).round() as i32,
+            }));
+        });
+        let release = cx.listener(Self::release_title);
+        let release_out = cx.listener(Self::release_title);
         let close = widgets::OverlayTitleBar::new(
             feature::CHEAT_SHEETS,
             widgets::CloseAction::new(
@@ -1292,13 +1308,11 @@ impl Render for CheatSheetView {
                 cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
             ),
         )
-        .on_drag_start(cx.listener(|_, event: &gpui::MouseDownEvent, window, cx| {
-            let scale = window.scale_factor();
-            cx.emit(CheatSheetEvent::DragStart(PhysicalPoint {
-                x: (f32::from(event.position.x) * scale).round() as i32,
-                y: (f32::from(event.position.y) * scale).round() as i32,
-            }));
-        }))
+        .draggable(move |bar| {
+            bar.on_mouse_down(MouseButton::Left, start)
+                .on_mouse_up(MouseButton::Left, release)
+                .on_mouse_up_out(MouseButton::Left, release_out)
+        })
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
         // 기본값 복원 버튼과 데이터 버전을 제외하고도 캡처 키 세 개가 들어가도록 한다.
@@ -1950,15 +1964,20 @@ impl CheatSheetWindow {
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.set_search_input(mode, quick_note, cx)
-        });
+        let pressed = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| {
+                view.set_search_input(mode, quick_note, cx);
+                view.title_pressed
+            })
+            .unwrap_or(false);
         if self.dragging() {
             self.position.poll(
                 client,
                 font_size,
                 exile_platform::mouse_pos::cursor_physical(),
-                exile_platform::mouse_pos::primary_button_down(),
+                pressed && exile_platform::mouse_pos::primary_button_down(),
             );
         }
         let rect = self.position.rect(client, font_size);

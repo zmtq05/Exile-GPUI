@@ -123,8 +123,21 @@ fn only_the_header_background_starts_a_drag(app: &mut TestAppContext) {
     }
     let header = cx.debug_bounds("overlay-header").unwrap();
     let title = point(header.left() + px(24.), header.center().y);
-    cx.simulate_click(title, Modifiers::default());
+    cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+    assert!(cx.read(|cx| view.read(cx).title_pressed));
+    let tab = cx.debug_bounds("cheat-sheet-tab-배신").unwrap().center();
+    cx.simulate_mouse_up(title, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_down(tab, MouseButton::Left, Modifiers::default());
+    assert!(!cx.read(|cx| view.read(cx).title_pressed));
+    cx.simulate_mouse_up(tab, MouseButton::Left, Modifiers::default());
     assert_eq!(starts.get(), 1);
+    cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(
+        point(px(50.), px(200.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    assert!(!cx.read(|cx| view.read(cx).title_pressed));
 }
 
 fn selected(popup: &CheatSheetWindow, cx: &AsyncApp, index: usize) -> bool {

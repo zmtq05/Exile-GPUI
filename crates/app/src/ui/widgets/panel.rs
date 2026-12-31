@@ -275,14 +275,9 @@ impl OverlayTitleBar {
         }
     }
 
-    pub(crate) fn on_drag_start(
-        mut self,
-        start: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub(crate) fn draggable(mut self, bind: impl FnOnce(Div) -> Div + 'static) -> Self {
         self.action = self.action.stop_mouse_down();
-        self.drag = Some(Box::new(move |bar| {
-            bar.cursor_grab().on_mouse_down(MouseButton::Left, start)
-        }));
+        self.drag = Some(Box::new(move |bar| bind(bar.cursor_grab())));
         self
     }
 
