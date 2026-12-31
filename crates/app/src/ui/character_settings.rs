@@ -1102,12 +1102,7 @@ impl CharacterSettings {
                             )),
                     )
             };
-            let label = |title: &str, start: Option<u32>, fallback: String, selector: String| {
-                let shown = if title.trim().is_empty() {
-                    fallback
-                } else {
-                    title.to_owned()
-                };
+            let label = |shown: String, start: Option<u32>, selector: String| {
                 div()
                     .flex_1()
                     .min_w_0()
@@ -1147,9 +1142,8 @@ impl CharacterSettings {
                     selection_row(
                         i,
                         label(
-                            &set.title,
+                            display::skill_set_title(&set.title, i).into_owned(),
                             pob.skill_set_start_level(set),
-                            format!("스킬 세트 {}", i + 1),
                             format!("character-set-level-{i}"),
                         ),
                         &state.skill_set_selection,
@@ -1177,9 +1171,12 @@ impl CharacterSettings {
                             selection_row(
                                 i,
                                 label(
-                                    &tree.title,
+                                    if tree.title.trim().is_empty() {
+                                        format!("트리 {}", i + 1)
+                                    } else {
+                                        tree.title.to_string()
+                                    },
                                     tree.start_level,
-                                    format!("트리 {}", i + 1),
                                     format!("character-tree-level-{i}"),
                                 ),
                                 selected,

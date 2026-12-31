@@ -47,6 +47,14 @@ pub(crate) mod display {
     pub const THEME: &str = "테마";
     pub const OPACITY: &str = "전체 불투명도";
 
+    pub fn skill_set_title(title: &str, original_index: usize) -> std::borrow::Cow<'_, str> {
+        if title.trim().is_empty() {
+            format!("스킬 세트 {}", original_index + 1).into()
+        } else {
+            title.into()
+        }
+    }
+
     pub fn preset_name(preset: ThemePreset) -> &'static str {
         match preset {
             ThemePreset::Carbon => "Carbon",

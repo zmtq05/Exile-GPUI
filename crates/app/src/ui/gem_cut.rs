@@ -24,7 +24,7 @@ use super::{
     theme::{self, Theme},
     widgets::{self, OverlayMessage, TRACK_WIDTH},
 };
-use crate::copy::feature;
+use crate::copy::{display, feature};
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, gem_cut_rect, open_hidden_overlay_with,
 };
@@ -207,7 +207,8 @@ impl GemCutView {
     ) -> Result<Vec<Set>, RegexError> {
         pob.skill_sets
             .iter()
-            .map(|set| {
+            .enumerate()
+            .map(|(index, set)| {
                 let cut = gem_cut::for_set(set, kind, pack, acquired, uncut_level, only_eligible)?;
                 let groups = cut.groups.into_iter().map(|group| Group {
                     label: group.label.into(),
@@ -225,7 +226,7 @@ impl GemCutView {
                         .collect(),
                 });
                 Ok(Set {
-                    title: set.title.as_str().into(),
+                    title: display::skill_set_title(&set.title, index).as_ref().into(),
                     all_patterns: cut.all_patterns,
                     has_candidates_of_kind: cut.has_candidates_of_kind,
                     groups: groups.collect(),
@@ -1191,7 +1192,7 @@ pub(crate) mod tests {
         let pack = DataPack::load(&fixture, Game::Poe1).unwrap();
         let skill_set = |id, label: &str, gem: &str| SkillSet {
             id,
-            title: format!("세트 {id}").into(),
+            title: if id == 9 { "   " } else { "첫 세트" }.into(),
             groups: vec![SkillGroup {
                 enabled: true,
                 label: label.into(),
@@ -1223,7 +1224,7 @@ pub(crate) mod tests {
         let picked = Rc::new(RefCell::new(Vec::new()));
         let callback = Rc::clone(&picked);
         let mut app = test_app();
-        let (_, ref mut cx) = app.add_window_view(|_, _| {
+        let (view, ref mut cx) = app.add_window_view(|_, _| {
             GemCutView::new(
                 &pob,
                 &SlotState {
@@ -1239,6 +1240,10 @@ pub(crate) mod tests {
                 },
             )
             .unwrap()
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.sets[0].title.as_ref(), "첫 세트");
+            assert_eq!(view.sets[1].title.as_ref(), "스킬 세트 2");
         });
         cx.simulate_resize(size(px(360.), px(440.)));
         cx.run_until_parked_with_frame();
