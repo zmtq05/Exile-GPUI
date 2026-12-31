@@ -30,9 +30,9 @@ use crate::{
         MenuInput, OverlayInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
-            ALARM_IN_CLIENT, CHEATSHEET_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN,
-            NOTEPAD_IN_CLIENT, Panel, PanelMap, PanelVisibilityInput, notepad_page_rects,
-            notes_limits, panel_visibility, saved_in_client,
+            ALARM_IN_CLIENT, CHEATSHEET_IN_CLIENT, GUIDE_IN_CLIENT, NOTEPAD_IN_CLIENT, Panel,
+            PanelMap, PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
+            saved_in_client,
         },
     },
     copy::feature,
@@ -252,17 +252,10 @@ impl Coordinator {
             )
         });
         let sheet_dir = self.dirs.game_home.join("cheatsheets");
-        let model = self.model.downgrade();
-        let pid = current.game.pid;
         match CheatSheetWindow::open(
             cx,
             CheatSheetView::new(game, self.qol.last_cheatsheet_tab)
-                .with_game_in_front(move |cx| {
-                    model
-                        .read_with(cx, |model, _| model.debug.game_foreground)
-                        .unwrap_or(false)
-                        && exile_platform::game::foreground_pid() == Some(pid)
-                })
+                .with_game_in_front(current.hold_foreground(&self.model))
                 .with_user_dir(sheet_dir)
                 .with_presets(chips, revision)
                 .with_betrayal_ranks(ranks),
@@ -411,26 +404,17 @@ impl Coordinator {
         }
     }
 
-    fn save_window_rect(&mut self, cx: &AsyncApp, key: &str, rect: Option<PhysicalRect>) {
+    fn save_window_rect(&mut self, cx: &AsyncApp, key: &str, rect: Option<PhysicalRect>) -> bool {
+        if !self.app_state.set_window_rect(key, rect) {
+            return false;
+        }
         let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-        self.saves.placement_save = self.app_state.save_window_rect(
-            key,
-            rect,
+        self.saves.placement_save = self.app_state.save_placement(
             active_slot,
             &self.app_file,
             self.saves.queue.borrow().as_ref(),
         );
-    }
-
-    /// 저장한 위치가 있었으면 지우고 true를 돌려준다.
-    fn forget_window_rect(&mut self, cx: &AsyncApp, key: &str) -> bool {
-        let rects = &self.app_state.saved.value.window_rects;
-        let saved = rects.contains_key(key)
-            || (key == GUIDE_IN_CLIENT && rects.contains_key(GUIDE_ON_SCREEN));
-        if saved {
-            self.save_window_rect(cx, key, None);
-        }
-        saved
+        true
     }
 
     /// 가이드 창을 다시 놓아야 하면 true.
@@ -444,7 +428,7 @@ impl Coordinator {
             HandleEvent::ResetPosition => {
                 self.guide_mover.cancel();
                 let previewed = self.windows.guide_preview.take().is_some();
-                self.forget_window_rect(cx, GUIDE_IN_CLIENT) || previewed
+                self.save_window_rect(cx, GUIDE_IN_CLIENT, None) || previewed
             }
         }
     }
@@ -458,7 +442,7 @@ impl Coordinator {
             HandleEvent::ResetPosition => {
                 self.notepad_mover.cancel();
                 self.windows.notepad_preview = None;
-                self.forget_window_rect(cx, NOTEPAD_IN_CLIENT);
+                self.save_window_rect(cx, NOTEPAD_IN_CLIENT, None);
             }
         }
     }
@@ -476,7 +460,7 @@ impl Coordinator {
             HandleEvent::DragStart(press) => alarm.start_drag(press),
             HandleEvent::ResetPosition => {
                 alarm.cancel_drag();
-                self.forget_window_rect(cx, ALARM_IN_CLIENT);
+                self.save_window_rect(cx, ALARM_IN_CLIENT, None);
             }
         }
     }
@@ -1498,6 +1482,39 @@ fn cheatsheet_restores_a_release_between_polls_after_reopening() {
         restored.x + 75
     );
     c.close_cheatsheet(&mut cx);
+}
+
+#[cfg(windows)]
+#[test]
+fn resetting_the_guide_clears_both_position_keys_and_keeps_unrelated_saves() {
+    use crate::app::windows::GUIDE_ON_SCREEN;
+    let mut app = gpui::TestAppContext::single();
+    let mut c = super::user_window_tests::coordinator(&mut app);
+    let cx = app.to_async();
+    let rect = c.windows.guide_placement.unwrap();
+    for (legacy, current) in [(false, false), (true, false), (false, true), (true, true)] {
+        let rects = &mut c.app_state.saved.value.window_rects;
+        if legacy {
+            rects.insert(GUIDE_ON_SCREEN.into(), rect.into());
+        }
+        if current {
+            rects.insert(GUIDE_IN_CLIENT.into(), rect.into());
+        }
+        rects.insert(NOTEPAD_IN_CLIENT.into(), rect.into());
+        assert_eq!(
+            c.guide_handle(&cx, HandleEvent::ResetPosition),
+            legacy || current
+        );
+        let rects = &c.app_state.saved.value.window_rects;
+        assert!(!rects.contains_key(GUIDE_ON_SCREEN));
+        assert!(!rects.contains_key(GUIDE_IN_CLIENT));
+        assert!(rects.contains_key(NOTEPAD_IN_CLIENT));
+        c.saves.placement_save = Some(7);
+        assert!(!c.guide_handle(&cx, HandleEvent::ResetPosition));
+        assert_eq!(c.saves.placement_save, Some(7));
+    }
+    c.windows.guide_preview = Some(rect);
+    assert!(c.guide_handle(&cx, HandleEvent::ResetPosition));
 }
 
 #[cfg(windows)]

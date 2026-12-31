@@ -111,10 +111,15 @@ impl Coordinator {
     pub(super) async fn apply_menu_effect(
         &mut self,
         cx: &mut AsyncApp,
-        effect: MenuEffect,
+        mut effect: MenuEffect,
         mut menu_anchor: Option<PhysicalRect>,
         refresh_targets: &mut bool,
     ) {
+        if matches!(effect, MenuEffect::Purchase | MenuEffect::PasteNow { .. })
+            && self.foreground_game(cx).is_none()
+        {
+            effect = MenuEffect::None;
+        }
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if matches!(effect, MenuEffect::Tree)
             && (self.model.read_with(cx, |model, _| model.session.game()) == Game::Poe2
@@ -639,4 +644,73 @@ impl Coordinator {
             });
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+async fn a_dead_window_after_omni_copy_blocks_new_pastes_and_keeps_the_item_menu(
+    app: &mut gpui::TestAppContext,
+) {
+    use crate::app::{
+        OmniTarget,
+        tests::{reconnect_session, slot_with_gem_to_buy},
+    };
+    use exile_core::{
+        detect::{CaptureContext, CaptureMethod},
+        input::{ActionPhase, OmniProfile},
+    };
+
+    let mut c = super::coordinator_with_dead_window(app);
+    let mut cx = app.to_async();
+    c.omni_target = c.model.update(app, |model, _| {
+        model.session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+        OmniTarget::capture(&model.session, None)
+    });
+    let generation = c.foreground_epoch.current();
+    let id = c.menu_state.begin_omni(
+        generation,
+        OmniProfile::ShortLong,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1280, 720),
+        scale: 1.,
+    };
+    assert!(
+        c.menu_state
+            .prepare_detection(Ok(context.clone()), &c.search, &c.templates.cache)
+            .is_none()
+    );
+    assert!(c.menu_state.omni_copy(id, generation, None));
+    assert!(matches!(
+        c.resolve_omni(&mut cx, generation),
+        MenuEffect::None
+    ));
+    assert!(
+        c.menu_state
+            .omni_hold(generation, ActionPhase::Long, 1000, 500)
+    );
+    let purchase = c.resolve_omni(&mut cx, generation);
+    assert!(matches!(purchase, MenuEffect::Purchase));
+    c.overlays.item_menu = Some(OpenItemMenu::test_open(app));
+    let paste = MenuEffect::PasteNow {
+        list_id: "vendor".into(),
+        entry_index: 0,
+    };
+    for effect in [purchase, paste] {
+        c.apply_menu_effect(&mut cx, effect, None, &mut false).await;
+        assert!(c.paste_state.pending_id().is_none());
+        assert!(c.overlays.item_menu.is_some());
+    }
+    assert_eq!(
+        c.model
+            .read_with(app, |m, _| m.debug.capture_context.clone()),
+        Some(context)
+    );
+    c.overlays.item_menu.take().unwrap().close(&mut cx, None);
 }

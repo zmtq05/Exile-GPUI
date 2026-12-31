@@ -562,6 +562,7 @@ mod tests {
             .step_for_epoch(false, 1, Default::default())
             .unwrap()
             .unwrap();
+        paste.set_mode_ticket(&second, 6);
         let third = paste
             .step_for_epoch(false, 1, Default::default())
             .unwrap()
@@ -570,9 +571,15 @@ mod tests {
         assert_eq!(second.text, "b");
         assert_eq!(third.text, "c");
         assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
+        paste.set_mode_ticket(&third, 7);
+        assert_eq!(
+            paste.wheel_ticket(&PasteOutcome::Cancelled { id: third.id }),
+            None
+        );
 
         for (id, index, restored) in [(second.id, 1, true), (third.id, 2, false)] {
             let outcome = PasteOutcome::Done { id, restored };
+            assert_eq!(paste.wheel_ticket(&outcome), (id == third.id).then_some(7));
             assert!(paste.complete(outcome, &session, true).is_some());
             assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, index);
         }
@@ -824,6 +831,7 @@ mod tests {
 #[test]
 fn screen_search_filters_candidates_and_skips_hidden_wheel_entries() {
     use crate::capture_worker::CaptureResult;
+    use crate::ui::search_menu::MenuRow;
 
     let data = SearchStrings::parse(
         std::path::Path::new("search_strings.toml"),
@@ -861,7 +869,13 @@ town = ["테스트 마을"]
         false,
         &|_| false,
     );
-    assert_eq!(rows.len(), 2);
+    assert!(matches!(
+        rows.as_slice(),
+        [
+            MenuRow::Item { entry_index: 0, .. },
+            MenuRow::Item { entry_index: 2, .. }
+        ]
+    ));
     let mut menu = MenuState::new(Game::Poe2);
     let detection = || CaptureResult::Detected {
         list_id: "vendor".into(),
@@ -904,6 +918,32 @@ town = ["테스트 마을"]
 
     let mut paste = PasteState::default();
     assert!(paste.pick(context, &data, "vendor", 1).is_none());
+    let changed = EntryContext {
+        level: Some(22),
+        current_town: None,
+        ..context
+    };
+    assert!(matches!(
+        capture_result(changed, &mut menu, detection(), &data),
+        MenuEffect::PasteNow { entry_index: 1, .. }
+    ));
+    assert!(paste.pick(changed, &data, "vendor", 0).is_none());
+    assert!(paste.pick(changed, &data, "vendor", 2).is_none());
+    assert_eq!(
+        paste
+            .pick(changed, &data, "vendor", 1)
+            .unwrap()
+            .unwrap()
+            .text,
+        "hidden"
+    );
+    let mut disabled = data.clone();
+    disabled.lists[0].enabled = false;
+    assert!(matches!(
+        capture_result(changed, &mut menu, detection(), &disabled),
+        MenuEffect::None
+    ));
+    assert!(paste.pick(changed, &disabled, "vendor", 1).is_none());
     let outcome = |id| crate::paste::PasteOutcome::Done { id, restored: true };
     let first = paste.pick(context, &data, "vendor", 0).unwrap().unwrap();
     assert_eq!(first.text, "first");

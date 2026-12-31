@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use exile_core::{
     anoints::{AnointDatabase, anoint_notes, anointed_amulet},
     datapack::{DataPack, Names, is_hideout},
@@ -471,12 +469,8 @@ impl MenuState {
         self.last_context = Some(current.clone());
         let mut targets = Vec::new();
         for (id, name) in detection_lists(self.game, search, press.join.modifiers) {
-            if let Some(template) = templates.get_for(id, &current) {
-                targets.push(DetectTarget {
-                    list_id: id.to_owned(),
-                    rect: template.entry.rect.clone().into(),
-                    template: Arc::clone(&template.image),
-                });
+            if let Some(target) = templates.detect_target(id, &current) {
+                targets.push(target);
             } else if templates.has_entries(id) {
                 press.invalid.push(name.to_owned());
             }

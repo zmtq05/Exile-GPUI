@@ -12,7 +12,7 @@ use exile_core::{
 
 use crate::{
     calibration_store::{LoadedTemplates, Template, load_templates, save_template},
-    capture_worker::CaptureResult,
+    capture_worker::{CaptureResult, DetectTarget},
     session::{NoticeAction, NoticeLevel, UiNotice},
     startup_messages::{LogDetail as _, search_read_error},
 };
@@ -82,6 +82,15 @@ pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<Calibratio
 pub struct TemplateCache(pub LoadedTemplates);
 
 impl TemplateCache {
+    pub(crate) fn detect_target(&self, id: &str, context: &CaptureContext) -> Option<DetectTarget> {
+        let template = self.get_for(id, context)?;
+        Some(DetectTarget {
+            list_id: id.to_owned(),
+            rect: template.entry.rect.clone().into(),
+            template: template.image.clone(),
+        })
+    }
+
     pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&Template> {
         self.0
             .get(id)?
@@ -257,11 +266,8 @@ fn open_all(
     search: &SearchStrings,
 ) -> MenuEffect {
     let any = search
-        .lists
-        .iter()
-        .filter(|list| list.enabled)
-        .flat_map(|list| &list.entries)
-        .any(|entry| entry.visible(context));
+        .enabled_lists()
+        .any(|list| list.visible_entries(context).next().is_some());
     if any {
         open(state, MenuRequest::All)
     } else {
@@ -277,19 +283,11 @@ pub fn capture_result(
 ) -> MenuEffect {
     match result {
         CaptureResult::Detected { list_id } => {
-            let Some(list) = search
-                .lists
-                .iter()
-                .find(|list| list.enabled && list.id == list_id)
-            else {
+            let Some(list) = search.enabled_list(&list_id) else {
                 return MenuEffect::None;
             };
             state.outcome = Some(DetectOutcome::List(list.name.clone()));
-            let mut usable = list
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| entry.visible(context));
+            let mut usable = list.visible_entries(context);
             let Some((entry_index, _)) = usable.next() else {
                 let mut conditions = list
                     .entries

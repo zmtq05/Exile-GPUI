@@ -7,7 +7,7 @@ use crate::{
     app::{
         WorkerResult, hook_inbox_drained,
         pumps::apply_search_reload,
-        windows::{Attached, calibration_notice, reset_wheel, submit_search},
+        windows::{calibration_notice, reset_wheel, submit_search},
     },
     copy::notice,
     omni::{self, MenuEffect},
@@ -180,9 +180,9 @@ impl Coordinator {
                 entry_index,
             } => {
                 if !self.slots.borrow().is_open() {
+                    let foreground = self.foreground_game(cx).is_some();
                     let request = self.model.read_with(cx, |model, _| {
-                        let context = (self.attached.is_some() && model.debug.game_foreground)
-                            .then(|| model.session.search_context());
+                        let context = foreground.then(|| model.session.search_context());
                         self.menu_state.pick_search_opening(
                             opening_id,
                             &mut self.paste_state,
@@ -227,7 +227,7 @@ impl Coordinator {
                         self.menu_state.open,
                         Some(omni::MenuRequest::CalibrationTargets(_))
                     )
-                    || !self.model.read_with(cx, |m, _| m.debug.game_foreground)
+                    || self.foreground_game(cx).is_none()
                 {
                     return None;
                 }
@@ -261,10 +261,7 @@ impl Coordinator {
                     self.handle_calibration_reply(cx, reply, result, guide_client_changed);
                     return None;
                 }
-                if !self.attached.as_ref().is_some_and(Attached::in_foreground) {
-                    return None;
-                }
-                if !self.model.read_with(cx, |m, _| m.debug.game_foreground)
+                if self.foreground_game(cx).is_none()
                     || !self.menu_state.complete_capture(id, epoch, result)
                 {
                     return None;
@@ -334,8 +331,7 @@ impl Coordinator {
             | PasteOutcome::CopyFailed { .. }
             | PasteOutcome::CopyCancelled { .. }) => {
                 let epoch = self.foreground_epoch.current();
-                if !self.attached.as_ref().is_some_and(Attached::in_foreground)
-                    || !self.model.read_with(cx, |m, _| m.debug.game_foreground)
+                if self.foreground_game(cx).is_none()
                     || !self.menu_state.omni_copy_outcome(outcome, epoch)
                 {
                     return None;
@@ -351,4 +347,45 @@ impl Coordinator {
             }
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+fn a_dead_window_drops_the_search_pick_but_closes_only_its_own_menu(
+    app: &mut gpui::TestAppContext,
+) {
+    let mut c = super::coordinator_with_dead_window(app);
+    let mut cx = app.to_async();
+    c.search = exile_core::search_strings::SearchStrings::parse(
+        &c.dirs.search_strings_file,
+        "[[list]]\nid = 'vendor'\nname = '상인'\nentry = [{name = '검색', strings = ['vendor']}]",
+    )
+    .unwrap();
+    c.menu_state.open = Some(omni::MenuRequest::All);
+    c.menu_state.set_search_opening(42);
+    let generation = c.foreground_epoch.current();
+    let select = SearchMenuEvent::GuideSelect { opening_id: 42 };
+    assert!(
+        c.handle_search_input(&mut cx, select, generation, &mut None)
+            .is_none()
+    );
+    assert!(!c.slots.borrow().is_open());
+    for opening_id in [41, 42] {
+        let pick = SearchMenuEvent::Pick {
+            opening_id,
+            mode_ticket: Some(11),
+            list_id: "vendor".into(),
+            entry_index: 0,
+        };
+        assert!(
+            c.handle_search_input(&mut cx, pick, generation, &mut None)
+                .is_none()
+        );
+        assert_eq!(
+            c.menu_state.search_opening(),
+            (opening_id == 41).then_some(42)
+        );
+        assert!(c.paste_state.pending_id().is_none());
+    }
+    assert!(c.menu_state.open.is_none());
 }

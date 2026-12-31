@@ -1730,6 +1730,8 @@ fn same_act_area_change_cancels_queued_purchase_and_purchase_waiting_for_modifie
     worker.submit_purchase(request(2, "old queued purchase"));
     worker.submit(request(3, "search"));
     worker.submit_omni(request(4, "old detected search"), false, || true);
+    worker.submit_wheel(request(5, "old wheel purchase"), 1, true);
+    worker.submit_wheel(request(6, "wheel search"), 1, false);
 
     session.apply_log(&area_event("1_1_3"), 1);
     assert_eq!(session.view_generation(), view);
@@ -1747,10 +1749,19 @@ fn same_act_area_change_cancels_queued_purchase_and_purchase_waiting_for_modifie
         }
     );
     assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 4 });
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 5 });
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Done {
+            id: 6,
+            restored: true
+        }
+    );
     assert_eq!(
         *calls.lock().unwrap(),
         std::iter::once(Call::Wait(500))
             .chain(expected("search"))
+            .chain(expected("wheel search"))
             .collect::<Vec<_>>()
     );
 }

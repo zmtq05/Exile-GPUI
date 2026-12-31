@@ -324,7 +324,13 @@ fn capture_error_reports_once_and_menu_stays_closed() {
     let targets = menu
         .prepare_detection(Ok(context.clone()), &data, &templates)
         .unwrap();
-    assert_eq!(targets.len(), 2);
+    assert_eq!(
+        targets
+            .iter()
+            .map(|target| target.list_id.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "second"]
+    );
     worker.submit(id, detect(targets, None));
     let (reply, result) = receive(&rx);
     assert_eq!(reply, id);

@@ -250,14 +250,7 @@ impl RuntimeAppState {
     }
 
     /// `rect`가 None이면 저장한 위치를 지워 기본 자리로 돌려보낸다.
-    fn save_window_rect(
-        &mut self,
-        key: &str,
-        rect: Option<PhysicalRect>,
-        active_slot: u8,
-        file: &Path,
-        queue: Option<&SaveQueue>,
-    ) -> Option<u64> {
+    fn set_window_rect(&mut self, key: &str, rect: Option<PhysicalRect>) -> bool {
         let rects = &mut self.saved.value.window_rects;
         let old = (key == windows::GUIDE_IN_CLIENT)
             .then(|| rects.remove(windows::GUIDE_ON_SCREEN))
@@ -265,12 +258,10 @@ impl RuntimeAppState {
         match rect {
             Some(rect) => {
                 rects.insert(key.into(), rect.into());
+                true
             }
-            None => {
-                rects.remove(key).or(old)?;
-            }
+            None => rects.remove(key).or(old).is_some(),
         }
-        self.save_placement(active_slot, file, queue)
     }
 
     /// 메모가 바뀐 때만 저장한다. `N#` 메모의 남은 판 수가 옛 값으로 돌아가지 않도록

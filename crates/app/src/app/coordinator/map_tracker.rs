@@ -15,7 +15,7 @@ use gpui::{AsyncApp, WindowId};
 
 use super::{
     Coordinator, LOG_TARGET, LogCutoff, MapTracking, load_map_history,
-    overlays::{MapOverlayEvent, overlay_open_failed},
+    overlays::{OverlayEvent, overlay_open_failed},
 };
 use crate::{
     app::{
@@ -463,18 +463,11 @@ impl Coordinator {
             self.map.publish(cx, true);
             cx.global::<MapDisplay>().snapshot.clone()
         });
-        let model = self.model.downgrade();
-        let pid = current.game.pid;
         match MapTrackerWindow::open(
             cx,
             MapTrackerView::new(snapshot)
                 .of_game(self.settings.game, status)
-                .with_game_in_front(move |cx| {
-                    model
-                        .read_with(cx, |model, _| model.debug.game_foreground)
-                        .unwrap_or(false)
-                        && exile_platform::game::foreground_pid() == Some(pid)
-                }),
+                .with_game_in_front(current.hold_foreground(&self.model)),
             current.rect,
             current.scale,
             generation,
@@ -499,15 +492,6 @@ impl Coordinator {
     pub(super) fn close_map_tracker(&mut self, cx: &mut AsyncApp) {
         if let Some(popup) = self.overlays.map_tracker.take() {
             popup.close(cx);
-        }
-    }
-
-    pub(super) fn map_tracker_foreground_lost(&mut self, cx: &mut AsyncApp) {
-        if self.overlays.map_tracker.as_ref().is_some_and(|popup| {
-            !self.foreground_epoch.accepts(popup.generation())
-                || !self.attached.as_ref().is_some_and(Attached::in_foreground)
-        }) {
-            self.close_map_tracker(cx);
         }
     }
 
@@ -593,7 +577,7 @@ impl Coordinator {
         event: MapTrackerEvent,
     ) {
         if !self.settings.map_tracker.enabled
-            || !MapOverlayEvent::Tracker(&event).allowed(
+            || !OverlayEvent::Tracker(&event).allowed(
                 self.foreground_epoch.accepts(generation),
                 self.overlays
                     .map_tracker
@@ -1252,13 +1236,13 @@ mod tests {
             MapTrackerEvent::RestoreNotes(Vec::new()),
             MapTrackerEvent::EditNotes,
         ] {
-            let input = MapOverlayEvent::Tracker(&event);
+            let input = OverlayEvent::Tracker(&event);
             assert!(!input.allowed(true, true, || false));
             assert!(input.allowed(true, true, || true));
             assert!(!input.allowed(true, false, || true));
             assert!(!input.allowed(false, true, || true));
         }
-        let close = MapOverlayEvent::Tracker(&MapTrackerEvent::Close);
+        let close = OverlayEvent::Tracker(&MapTrackerEvent::Close);
         assert!(close.allowed(true, true, || false));
         assert!(!close.allowed(true, false, || false));
         assert!(!close.allowed(false, true, || false));

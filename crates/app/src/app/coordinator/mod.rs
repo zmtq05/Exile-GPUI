@@ -256,6 +256,14 @@ struct Coordinator {
 }
 
 impl Coordinator {
+    fn foreground_game(&self, cx: &AsyncApp) -> Option<&Attached> {
+        self.attached.as_ref().filter(|current| {
+            self.model
+                .read_with(cx, |model, _| model.debug.game_foreground)
+                && current.in_foreground()
+        })
+    }
+
     fn settings_host<'a>(
         &'a mut self,
         cx: &'a mut gpui::AsyncApp,

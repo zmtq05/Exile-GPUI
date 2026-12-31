@@ -49,6 +49,14 @@ use crate::{
     watch::{self, WatchResult},
 };
 
+fn starts_action(action: Action) -> bool {
+    match action.phase {
+        ActionPhase::Press | ActionPhase::Pending => true,
+        ActionPhase::Short | ActionPhase::Long => action.key != ActionKey::Omni,
+        ActionPhase::Release => false,
+    }
+}
+
 impl Coordinator {
     fn dismiss_item_menu(&mut self, cx: &mut AsyncApp, event: HookEvent) {
         if let Some(popup) = take_dismissed_item_menu(
@@ -411,10 +419,13 @@ impl Coordinator {
     }
 
     fn current_input(&self, cx: &AsyncApp, generation: u64) -> bool {
-        self.foreground_epoch.accepts(generation) && self.game_foreground(cx)
+        self.foreground_epoch.accepts(generation) && self.foreground_game(cx).is_some()
     }
 
-    fn game_foreground(&self, cx: &AsyncApp) -> bool {
+    fn action_foreground(&self, cx: &AsyncApp, action: Action) -> bool {
+        if starts_action(action) {
+            return self.foreground_game(cx).is_some();
+        }
         self.model.read_with(cx, |m, _| m.debug.game_foreground)
             && self
                 .attached
@@ -440,7 +451,7 @@ impl Coordinator {
                     self.attached.as_ref().map(|_| self.settings.as_ref()),
                     &self.foreground_epoch,
                     generation,
-                    || self.game_foreground(cx),
+                    || self.action_foreground(cx, action),
                 ) {
                     return None;
                 }
@@ -613,7 +624,7 @@ impl Coordinator {
                     self.handle_tree_wheel(cx, kind, up, generation)
                 }
                 MouseEvent::Wheel { up, epoch } => {
-                    if self.foreground_epoch.accepts(generation) {
+                    if self.current_input(cx, generation) {
                         self.step_wheel(cx, up, epoch);
                     }
                 }
@@ -716,7 +727,7 @@ impl Coordinator {
                 event,
                 self.attached.is_some(),
                 self.calibration.is_active(),
-                self.model.read_with(cx, |m, _| m.debug.game_foreground),
+                self.foreground_game(cx).is_some(),
                 &self.foreground_epoch,
             )
             && self.model.update(cx, |m, _| {
@@ -800,12 +811,7 @@ impl Coordinator {
         click: crate::ui::toast::ChoiceClick,
         generation: u64,
     ) -> bool {
-        if !self.foreground_epoch.accepts(generation)
-            || !self
-                .attached
-                .as_ref()
-                .is_some_and(|current| game::foreground_pid() == Some(current.game.pid))
-        {
+        if !self.current_input(cx, generation) {
             return false;
         }
         let Some(action) = self.windows.notices.choose(click) else {
@@ -907,6 +913,110 @@ impl Coordinator {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_omni_reports_a_press_before_its_short_or_long_decision() {
+    use ActionKey::*;
+    use ActionPhase::*;
+    let chat = ChatMacro(
+        exile_core::settings::Settings::default()
+            .chat_macros
+            .id(0)
+            .unwrap(),
+    );
+    for key in [GuidePrev, GuideNext, chat] {
+        for phase in [Short, Long] {
+            assert!(starts_action(Action { key, phase }));
+        }
+    }
+    for key in [GuideHint, ZoneLayout] {
+        assert!(starts_action(Action { key, phase: Long }));
+    }
+    for phase in [Press, Pending] {
+        assert!(starts_action(Action { key: Omni, phase }));
+    }
+    for phase in [Short, Long, Release] {
+        assert!(!starts_action(Action { key: Omni, phase }));
+    }
+    for key in [
+        GuideHint,
+        ZoneLayout,
+        RuneNinjaDebug,
+        MapInfoRecall,
+        TreeHide,
+    ] {
+        assert!(!starts_action(Action {
+            key,
+            phase: Release
+        }));
+    }
+}
+
+#[cfg(all(test, windows))]
+fn coordinator_with_dead_window(app: &mut gpui::TestAppContext) -> Coordinator {
+    use super::user_window_tests::{attached, coordinator};
+    let mut c = coordinator(app);
+    let mut current = attached();
+    c.model.update(app, |m, _| m.debug.game_foreground = true);
+    current.game.pid = game::foreground_pid().unwrap_or_default();
+    c.attached = Some(current);
+    c
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+fn new_input_and_holds_require_a_live_window(app: &mut gpui::TestAppContext) {
+    let c = coordinator_with_dead_window(app);
+    let cx = app.to_async();
+    let held = c.attached.as_ref().unwrap().hold_foreground(&c.model);
+    assert!(!c.current_input(&cx, c.foreground_epoch.current()));
+    assert!(!app.update(|app| held(app)));
+    for (key, phase) in [
+        (ActionKey::Omni, ActionPhase::Press),
+        (ActionKey::Omni, ActionPhase::Pending),
+        (ActionKey::GuidePrev, ActionPhase::Long),
+        (ActionKey::GuideNext, ActionPhase::Short),
+        (ActionKey::GuideHint, ActionPhase::Long),
+        (ActionKey::ZoneLayout, ActionPhase::Long),
+    ] {
+        assert!(!c.action_foreground(&cx, Action { key, phase }));
+    }
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+async fn a_dead_window_rejects_wheel_paste_but_still_ends_the_wheel(
+    app: &mut gpui::TestAppContext,
+) {
+    use crate::paste::PasteOutcome;
+    let mut c = coordinator_with_dead_window(app);
+    let mut cx = app.to_async();
+    let pick = c
+        .paste_state
+        .pick_generated("검색".into(), vec!["a".into(), "b".into()])
+        .unwrap()
+        .unwrap();
+    c.paste_state.set_mode_ticket(&pick, 11);
+    let done = PasteOutcome::Done {
+        id: pick.id,
+        restored: true,
+    };
+    let ticket = c.paste_state.wheel_ticket(&done);
+    assert!(c.paste_state.outcome(done).is_some());
+    assert!(c.paste_state.start_wheel(ticket, |_| Some(7)));
+    let generation = c.foreground_epoch.current();
+    let step = HookEvent::Mouse(MouseEvent::Wheel {
+        up: false,
+        epoch: 7,
+    });
+    assert!(c.handle_hook(&mut cx, step, generation).await.is_none());
+    assert!(c.paste_state.pending_id().is_none());
+    assert!(c.paste_state.wheel.is_some());
+    let end = HookEvent::ModeEnded(EndedMode::Wheel { epoch: 7 });
+    assert!(c.handle_hook(&mut cx, end, generation).await.is_none());
+    assert!(c.paste_state.wheel.is_none());
 }
 
 #[cfg(all(test, windows))]
