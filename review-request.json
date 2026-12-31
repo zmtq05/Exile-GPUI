@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "cc4144bf95d74b1098ebb3793fd885ba",
-  "pr_number": 449,
-  "head_sha": "e65c279fa1cad1955e80a717a5d571c0425304fd",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e65c279`\n\n이전 지적의 남은 원본 식별 문제까지 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "9c8d5fdbc1d5095024dfd5e7a4169931",
+  "pr_number": 451,
+  "head_sha": "3f3e2c36594ae074a66964c576dfad701f237aa8",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3f3e2c3`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/cheatsheets.rs",
+      "line": 1718,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 버튼을 놓은 뒤에도 치트시트가 커서를 따라갑니다**\n\n제목 표시줄에서 마우스 버튼을 놓고 다음 입력 확인 전에 커서를 옮기면, 치트시트가 버튼을 놓은 위치에서 멈추지 않습니다. 버튼이 풀린 것을 확인한 뒤에도 그 시점의 커서 좌표로 창 위치를 한 번 더 갱신하기 때문입니다."
+    }
+  ]
 }
