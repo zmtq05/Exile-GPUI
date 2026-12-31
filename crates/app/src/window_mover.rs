@@ -41,6 +41,23 @@ impl Drag {
         (cursor, buttons)
     }
 
+    pub(crate) fn poll_in_client(
+        &mut self,
+        client: PhysicalRect,
+        cursor: Option<PhysicalPoint>,
+        buttons: PrimaryButtons,
+    ) -> MoveStep {
+        match self.sample(client, cursor, buttons) {
+            Some((rect, false)) => MoveStep::Moved(rect),
+            Some((rect, true)) => MoveStep::Released(PhysicalRect {
+                x: rect.x.saturating_sub(client.x),
+                y: rect.y.saturating_sub(client.y),
+                ..rect
+            }),
+            None => MoveStep::Idle,
+        }
+    }
+
     pub(crate) fn sample(
         &mut self,
         client: PhysicalRect,
@@ -174,15 +191,7 @@ impl WindowMover {
             self.update_handle(false);
             return MoveStep::Idle;
         };
-        let step = match self.drag.sample(client, cursor, buttons) {
-            Some((rect, false)) => MoveStep::Moved(rect),
-            Some((rect, true)) => MoveStep::Released(PhysicalRect {
-                x: rect.x.saturating_sub(client.x),
-                y: rect.y.saturating_sub(client.y),
-                ..rect
-            }),
-            None => MoveStep::Idle,
-        };
+        let step = self.drag.poll_in_client(client, cursor, buttons);
         self.near = cursor.is_some_and(|cursor| contains(guide, NEAR_MARGIN, cursor));
         let over = |area: PhysicalRect| {
             cursor.is_some_and(|cursor| {

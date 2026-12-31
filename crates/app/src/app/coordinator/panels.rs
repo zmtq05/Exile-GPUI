@@ -30,9 +30,9 @@ use crate::{
         MenuInput, OverlayInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
-            ALARM_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, NOTEPAD_IN_CLIENT, Panel, PanelMap,
-            PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
-            saved_in_client,
+            ALARM_IN_CLIENT, CHEATSHEET_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN,
+            NOTEPAD_IN_CLIENT, Panel, PanelMap, PanelVisibilityInput, notepad_page_rects,
+            notes_limits, panel_visibility, saved_in_client,
         },
     },
     copy::feature,
@@ -208,6 +208,11 @@ impl Coordinator {
                 .with_presets(chips, revision)
                 .with_betrayal_ranks(ranks),
             current.rect,
+            saved_in_client(
+                &self.app_state.saved.value,
+                CHEATSHEET_IN_CLIENT,
+                current.rect,
+            ),
             current.scale,
             generation,
             move |window_id, event| {
@@ -230,8 +235,14 @@ impl Coordinator {
 
     /// 끌어 옮길 수 있는 창의 손잡이를 확인한다. 가이드 창을 다시 놓아야 하면 true.
     pub(super) fn poll_movers(&mut self, cx: &mut AsyncApp) -> bool {
-        let shown =
-            self.shown.guide || self.shown.notepad || self.overlays.alarm.as_ref().is_some();
+        let shown = self.shown.guide
+            || self.shown.notepad
+            || self.overlays.alarm.is_some()
+            || self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .is_some_and(CheatSheetWindow::dragging);
         let current = self
             .attached
             .as_ref()
@@ -296,10 +307,17 @@ impl Coordinator {
             .as_mut()
             .and_then(|alarm| alarm.poll_drag(cx, client, cursor, buttons));
 
+        let cheatsheet_saved = self
+            .overlays
+            .cheatsheet
+            .as_mut()
+            .and_then(|sheet| sheet.poll_drag(client, cursor, buttons));
+
         for (key, rect) in [
             (GUIDE_IN_CLIENT, guide_saved),
             (NOTEPAD_IN_CLIENT, notepad_saved),
             (ALARM_IN_CLIENT, alarm_saved),
+            (CHEATSHEET_IN_CLIENT, cheatsheet_saved),
         ] {
             if rect.is_some() {
                 self.save_window_rect(cx, key, rect);
@@ -831,11 +849,14 @@ impl Coordinator {
                 );
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+                popup.sync_input(cx, current.hook.as_deref(), quick_note);
                 raise_notices |= popup.place(
-                    cx,
-                    current.hook.as_deref(),
-                    quick_note,
                     current.rect,
+                    saved_in_client(
+                        &self.app_state.saved.value,
+                        CHEATSHEET_IN_CLIENT,
+                        current.rect,
+                    ),
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
                     || current.in_foreground(),
                 );
@@ -1206,6 +1227,66 @@ fn front_windows_keep_wheel_over_paged_note() {
     })
     .collect::<Vec<_>>();
     assert_eq!(leaks, vec![]);
+}
+
+#[cfg(windows)]
+#[test]
+fn cheatsheet_restores_a_release_between_polls_after_reopening() {
+    use super::user_window_tests::coordinator;
+    use crate::overlay::TestHwnd;
+    use exile_platform::hook::PrimaryPress;
+
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let mut cx = app.to_async();
+    let client = PhysicalRect {
+        x: 40,
+        y: 30,
+        width: 1200,
+        height: 800,
+    };
+    let open = |app: &mut gpui::TestAppContext, c: &mut Coordinator, client| {
+        let native = TestHwnd::hidden();
+        window::adopt(
+            native.hwnd(),
+            WindowMode::Passive,
+            Some(SurfaceKind::CheatSheet),
+        )
+        .unwrap();
+        let mut sheet = CheatSheetWindow::test_open(app, native.hwnd());
+        let saved = saved_in_client(&c.app_state.saved.value, CHEATSHEET_IN_CLIENT, client);
+        assert!(sheet.place(client, saved, 14, || true));
+        c.overlays.cheatsheet = Some(sheet);
+        native
+    };
+    let first = open(&mut app, &mut c, client);
+    let initial = window::outer_rect(first.hwnd()).unwrap();
+    let press = PrimaryPress {
+        point: PhysicalPoint {
+            x: initial.x + 20,
+            y: initial.y + 10,
+        },
+        time: 1,
+    };
+    c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+    let mut buttons = PrimaryButtons::default();
+    buttons.held = Some(press);
+    buttons.release(PhysicalPoint {
+        x: client.x + 120,
+        y: client.y + 60,
+    });
+    c.poll_movers_at(&mut cx, Some(client), Some(press.point), buttons);
+    c.close_cheatsheet(&mut cx);
+
+    let moved = PhysicalRect {
+        x: 100,
+        y: 80,
+        ..client
+    };
+    let second = open(&mut app, &mut c, moved);
+    let restored = window::outer_rect(second.hwnd()).unwrap();
+    assert_eq!((restored.x, restored.y), (moved.x + 100, moved.y + 50));
+    c.close_cheatsheet(&mut cx);
 }
 
 #[cfg(windows)]
