@@ -1172,11 +1172,7 @@ impl MapTracker {
                     AreaKind::Map => {
                         let instance = MapInstanceKey::new(area.as_str(), *seed, *level);
                         if self.finished_seeded_instances.contains(&instance) {
-                            self.awaiting_name_generation = None;
-                            if let Some(active) = &mut self.active {
-                                active.location = Location::Outside;
-                            }
-                            self.clock.stop();
+                            self.leave_map();
                             return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
@@ -1230,11 +1226,7 @@ impl MapTracker {
                         changed
                     }
                     AreaKind::Hideout | AreaKind::Town | AreaKind::Other => {
-                        self.awaiting_name_generation = None;
-                        if let Some(active) = &mut self.active {
-                            active.location = Location::Outside;
-                        }
-                        self.clock.stop();
+                        self.leave_map();
                         changed || was_ticking
                     }
                 }
@@ -1307,13 +1299,17 @@ impl MapTracker {
         let was_ticking = self.is_ticking();
         if was_ticking {
             self.sample(now, foreground, input_age);
-            self.clock.stop();
         }
+        self.leave_map();
+        was_ticking
+    }
+
+    fn leave_map(&mut self) {
+        self.clock.stop();
         if let Some(active) = &mut self.active {
             active.location = Location::Outside;
         }
         self.awaiting_name_generation = None;
-        was_ticking
     }
 
     pub fn sample(&mut self, now: Instant, foreground: bool, input_age: Option<Duration>) -> bool {

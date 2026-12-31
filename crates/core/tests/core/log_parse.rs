@@ -525,7 +525,7 @@ fn map_event_lines_become_events_without_their_text() {
         )),
         Some(LogEvent::GraftbloodWarning)
     );
-    for chat in ["#", "@", "%", "&", "$"] {
+    for chat in ["#", "@", "%", "&", "$", "[", "<"] {
         let line = format!(
             "{header} [INFO Client 1] {chat}Example: {}",
             GRAFTBLOOD_MARKS[0]
