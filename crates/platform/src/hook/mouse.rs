@@ -118,14 +118,22 @@ pub(super) fn handle_mouse_with_modifiers(
             return;
         }
         let message = wparam.0 as u32;
+        if message != WM_MOUSEMOVE
+            && !refresh_foreground(s)
+            && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP)
+        {
+            return;
+        }
         let point = PhysicalPoint {
             x: mouse.pt.x,
             y: mouse.pt.y,
         };
-        if matches!(
-            message,
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP
-        ) && crate::mouse_pos::is_primary(matches!(message, WM_RBUTTONDOWN | WM_RBUTTONUP))
+        if s.game_foreground
+            && matches!(
+                message,
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP
+            )
+            && crate::mouse_pos::is_primary(matches!(message, WM_RBUTTONDOWN | WM_RBUTTONUP))
         {
             s.stats
                 .primary_button(if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
@@ -136,12 +144,6 @@ pub(super) fn handle_mouse_with_modifiers(
                 } else {
                     PrimaryEvent::Up(point)
                 });
-        }
-        if message != WM_MOUSEMOVE
-            && !refresh_foreground(s)
-            && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP)
-        {
-            return;
         }
         if message == WM_LBUTTONDOWN && s.game_foreground {
             if let Some(id) = s.controls.item_menu.outside(point) {

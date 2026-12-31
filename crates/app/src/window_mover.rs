@@ -41,15 +41,36 @@ impl Drag {
         (cursor, buttons)
     }
 
+    pub(crate) fn poll_in_client(
+        &mut self,
+        client: PhysicalRect,
+        cursor: Option<PhysicalPoint>,
+        buttons: PrimaryButtons,
+    ) -> MoveStep {
+        match self.sample(client, cursor, buttons) {
+            Some((rect, false)) => MoveStep::Moved(rect),
+            Some((rect, true)) => MoveStep::Released(PhysicalRect {
+                x: rect.x.saturating_sub(client.x),
+                y: rect.y.saturating_sub(client.y),
+                ..rect
+            }),
+            None => MoveStep::Idle,
+        }
+    }
+
     pub(crate) fn sample(
         &mut self,
         client: PhysicalRect,
         cursor: Option<PhysicalPoint>,
         buttons: PrimaryButtons,
     ) -> Option<(PhysicalRect, bool)> {
+        let mut released = None;
         while let Some(&(press, rect)) = self.presses.front() {
             let up = buttons.released(press);
             if up.is_none() && buttons.held == Some(press) {
+                if released.is_some() {
+                    break;
+                }
                 return Some((drag_into(rect, press.point, cursor?, client), false));
             }
             self.presses.pop_front();
@@ -60,10 +81,10 @@ impl Drag {
                 next.y = placed.y;
             }
             if placed != rect {
-                return Some((placed, true));
+                released = Some(placed);
             }
         }
-        None
+        released.map(|rect| (rect, true))
     }
 }
 
@@ -174,15 +195,7 @@ impl WindowMover {
             self.update_handle(false);
             return MoveStep::Idle;
         };
-        let step = match self.drag.sample(client, cursor, buttons) {
-            Some((rect, false)) => MoveStep::Moved(rect),
-            Some((rect, true)) => MoveStep::Released(PhysicalRect {
-                x: rect.x.saturating_sub(client.x),
-                y: rect.y.saturating_sub(client.y),
-                ..rect
-            }),
-            None => MoveStep::Idle,
-        };
+        let step = self.drag.poll_in_client(client, cursor, buttons);
         self.near = cursor.is_some_and(|cursor| contains(guide, NEAR_MARGIN, cursor));
         let over = |area: PhysicalRect| {
             cursor.is_some_and(|cursor| {
@@ -488,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn both_releases_before_the_next_poll_keep_the_first_drop_and_rebase_the_next_drag() {
+    fn one_poll_combines_completed_drags_without_losing_the_first_drop() {
         let first = press(PhysicalPoint { x: 1145, y: 1045 });
         let second = PrimaryPress {
             time: first.time + 1,
@@ -511,25 +524,12 @@ mod tests {
                 ..second.point
             });
             let placed = PhysicalRect {
-                x: GUIDE.x + 20,
+                x: GUIDE.x + 20 + dx,
                 ..GUIDE
             };
             assert_eq!(
                 m.poll(Some((GUIDE, CLIENT)), None, buttons, |_| true),
                 MoveStep::Released(placed)
-            );
-            assert!(m.dragging());
-            let step = m.poll(Some((placed, CLIENT)), None, buttons, |_| true);
-            assert_eq!(
-                step,
-                if dx == 0 {
-                    MoveStep::Idle
-                } else {
-                    MoveStep::Released(PhysicalRect {
-                        x: placed.x + dx,
-                        ..placed
-                    })
-                }
             );
             assert!(!m.dragging());
         }

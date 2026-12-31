@@ -146,6 +146,7 @@ pub(super) const GUIDE_ON_SCREEN: &str = "guide";
 
 pub(super) const NOTEPAD_IN_CLIENT: &str = "notepad_in_client";
 pub(super) const ALARM_IN_CLIENT: &str = "alarm_in_client";
+pub(super) const CHEATSHEET_IN_CLIENT: &str = "cheatsheet_in_client";
 
 /// 게임 클라이언트 기준으로 저장한 위치를 화면 기준으로 바꾼다.
 pub(super) fn saved_in_client(

@@ -86,10 +86,8 @@ fn deliver_alarm_notices(
 
 impl Coordinator {
     pub(super) fn apply_qol_settings(&mut self, cx: &mut AsyncApp) {
-        if !Feature::Alarm.is_on(&self.settings)
-            && let Some(alarm) = self.overlays.alarm.take()
-        {
-            alarm.close(cx);
+        if !Feature::Alarm.is_on(&self.settings) {
+            self.close_current_alarm(cx);
         }
         if !Feature::Notepad.is_on(&self.settings) {
             self.edit_quick_note(cx, QolModel::dismiss_quick_note);
@@ -149,16 +147,21 @@ impl Coordinator {
     }
 
     pub(super) async fn toggle_alarm(&mut self, cx: &mut AsyncApp) {
-        if let Some(alarm) = self.overlays.alarm.take() {
-            alarm.close(cx);
+        if self.overlays.alarm.is_some() {
+            self.close_current_alarm(cx);
         } else {
             self.open_alarm(cx).await;
         }
     }
 
     pub(super) fn close_alarm(&mut self, cx: &mut AsyncApp, window_id: WindowId) {
-        if let Some(alarm) = self.overlays.alarm.take_if(|alarm| alarm.id() == window_id) {
-            alarm.close(cx);
+        if self
+            .overlays
+            .alarm
+            .as_ref()
+            .is_some_and(|alarm| alarm.id() == window_id)
+        {
+            self.close_current_alarm(cx);
         }
     }
 
@@ -169,8 +172,8 @@ impl Coordinator {
         {
             self.windows.notices.push(notice);
         }
-        if !foreground && let Some(alarm) = self.overlays.alarm.take() {
-            alarm.close(cx);
+        if !foreground {
+            self.close_current_alarm(cx);
         }
     }
 

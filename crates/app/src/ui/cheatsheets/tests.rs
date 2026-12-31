@@ -52,7 +52,8 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
         rank_hover: None,
         _subscription: Subscription::new(|| {}),
         generation: 0,
-        position: SheetPosition::default(),
+        drag: Drag::default(),
+        preview: None,
         placement: TransientPlacement::Shown(Some(PhysicalRect {
             x: 0,
             y: 0,
@@ -64,17 +65,19 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
     }
 }
 
-#[test]
-fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
+#[gpui::test]
+fn drag_keeps_the_grab_point_and_stays_inside_the_game(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut popup = user_popup(app, dir.path());
     let client = PhysicalRect {
         x: -1200,
         y: 30,
         width: 1200,
         height: 800,
     };
-    let mut position = SheetPosition::default();
-    let initial = position.rect(client, 14);
-    assert_eq!(initial, cheat_sheet_rect(client, 14));
+    let initial = popup.rect(client, None, 14);
+    assert_eq!((initial.x, initial.y), (-980, 160));
+    popup.placement = TransientPlacement::Shown(Some(initial));
     let press = PrimaryPress {
         point: PhysicalPoint {
             x: initial.x + 50,
@@ -82,69 +85,43 @@ fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
         },
         time: 1,
     };
-    position.drag.start(press, initial);
+    popup.start_drag(press);
     let mut buttons = PrimaryButtons::default();
     buttons.held = Some(press);
-    let rect = position.layout(
-        client,
-        14,
-        Some(PhysicalPoint { x: -1050, y: 125 }),
-        buttons,
+    assert_eq!(
+        popup.poll_drag(
+            Some(client),
+            Some(PhysicalPoint { x: -1050, y: 125 }),
+            buttons
+        ),
+        None
     );
+    let rect = popup.rect(client, Some(initial), 14);
     assert_eq!((rect.x, rect.y), (-1100, 110));
     let outside = PhysicalPoint { x: 100, y: -100 };
-    let edge = position.layout(client, 14, Some(outside), buttons);
+    assert_eq!(popup.poll_drag(Some(client), Some(outside), buttons), None);
+    let edge = popup.rect(client, None, 14);
     assert_eq!((edge.x, edge.y), (-760, 30));
     buttons.release(outside);
-    assert_eq!(
-        position.layout(client, 14, Some(PhysicalPoint { x: -950, y: 215 }), buttons),
-        edge
-    );
-    assert!(!position.drag.active());
-    assert_eq!(position.rect(client, 14), edge);
-    let rect = position.rect(PhysicalRect { x: 50, ..client }, 14);
-    assert_eq!((rect.x, rect.y), (490, 30));
+    let saved = popup
+        .poll_drag(
+            Some(client),
+            Some(PhysicalPoint { x: -950, y: 215 }),
+            buttons,
+        )
+        .unwrap();
+    assert_eq!((saved.x, saved.y), (440, 0));
+    assert!(!popup.dragging());
+    assert_eq!(popup.preview, None);
+    let enlarged = popup.rect(client, Some(edge), 21);
+    assert_eq!((enlarged.x, enlarged.width), (-1140, 1140));
     let small = PhysicalRect {
         width: 600,
         height: 400,
         ..client
     };
-    assert_eq!(position.rect(small, 14), small);
-}
-
-#[gpui::test]
-fn cheatsheet_uses_release_between_polls_until_closed(app: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut popup = user_popup(app, dir.path());
-    let client = PhysicalRect {
-        x: 0,
-        y: 0,
-        width: 1200,
-        height: 800,
-    };
-    let initial = popup.position.rect(client, 14);
-    popup.placement = TransientPlacement::Shown(Some(initial));
-    let press = PrimaryPress {
-        point: PhysicalPoint {
-            x: initial.x + 20,
-            y: initial.y + 10,
-        },
-        time: 1,
-    };
-    popup.start_drag(press);
-    let mut buttons = PrimaryButtons::default();
-    buttons.held = Some(press);
-    buttons.release(PhysicalPoint { x: 120, y: 60 });
-    let drop = popup
-        .position
-        .layout(client, 14, Some(press.point), buttons);
-    assert_eq!((drop.x, drop.y), (100, 50));
-    assert!(!popup.dragging());
-    assert_eq!(popup.position.rect(client, 14), drop);
+    assert_eq!(popup.rect(small, Some(edge), 14), small);
     popup.close(&mut app.to_async());
-    let reopened = user_popup(app, dir.path());
-    assert_eq!(reopened.position.rect(client, 14), initial);
-    reopened.close(&mut app.to_async());
 }
 
 fn watch_drag(
@@ -186,8 +163,8 @@ fn second_title_press_before_dispatch_never_moves_the_sheet(app: &mut TestAppCon
         height: 800,
     };
     let starts = watch_drag(&view, &mut cx);
-    let mut position = SheetPosition::default();
-    let initial = position.rect(client, 14);
+    let mut drag = Drag::default();
+    let initial = cheat_sheet_rect(client, None, 14);
     let header = cx.debug_bounds("overlay-header").unwrap();
     let first = point(px(20.), header.center().y);
     let second = point(px(50.), header.center().y);
@@ -205,17 +182,20 @@ fn second_title_press_before_dispatch_never_moves_the_sheet(app: &mut TestAppCon
     buttons.held = Some(first_press);
     buttons.release(first_press.point);
     buttons.held = Some(second_press);
-    position.drag.start(first_press, initial);
-    position.drag.start(second_press, initial);
+    drag.start(first_press, initial);
+    drag.start(second_press, initial);
     assert_eq!(
-        position.layout(client, 14, Some(second_press.point), buttons),
-        initial
+        drag.poll_in_client(client, Some(second_press.point), buttons),
+        crate::window_mover::MoveStep::Moved(initial)
     );
     let mut cursor = second_press.point;
     cursor.x += 8;
     assert_eq!(
-        position.layout(client, 14, Some(cursor), buttons).x,
-        initial.x + 8
+        drag.poll_in_client(client, Some(cursor), buttons),
+        crate::window_mover::MoveStep::Moved(PhysicalRect {
+            x: initial.x + 8,
+            ..initial
+        })
     );
     cx.simulate_mouse_up(second, MouseButton::Left, Modifiers::default());
 }
@@ -433,7 +413,7 @@ fn unmeasurable_move_clears_the_cheatsheet_digit_area() {
         x: 200,
         ..popup.placement.rect().unwrap()
     };
-    assert!(!popup.place(&mut app.to_async(), None, false, moved, 14, || true));
+    assert!(!popup.place(moved, None, 14, || true));
     assert_eq!(popup.digit_keys(), None);
     assert!(popup.placement.is_visible());
     let mut cx = app.to_async();
