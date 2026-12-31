@@ -354,6 +354,52 @@ class CiPolicyTest(unittest.TestCase):
             self.assertEqual(outputs.get(field), field)
         self.assertEqual(set(re.findall(r"steps\.filter\.outputs\.(\w+)", ci)), classify([]).keys())
 
+    def test_windows_matrix_keeps_workspace_checks(self):
+        ci = (WORKFLOWS / "ci.yml").read_text("utf8")
+        windows = ci.split("\n  windows:\n")[1].split("\n  windows-release:\n")[0]
+        self.assertIn("        suite: [checks, unit, ui, integration]", windows.splitlines())
+        self.assertNotIn("continue-on-error", windows)
+        for suite, command in (
+            ("checks", "cargo fmt --check"),
+            ("checks", "cargo clippy --workspace --all-targets -- -D warnings"),
+            ("checks", "cargo build --workspace --examples --profile test"),
+            ("checks", "cargo test --workspace --doc"),
+            ("unit", "cargo test --workspace --lib --bins"),
+            ("ui", "cargo test --workspace --test ui"),
+            ("integration", "|"),
+        ):
+            self.assertIn(f"if: matrix.suite == '{suite}'\n        run: {command}\n", windows)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell 7")
+    def test_windows_integration_discovers_new_targets_and_propagates_failure(self):
+        ci = (WORKFLOWS / "ci.yml").read_text("utf8")
+        step = ci.split("if: matrix.suite == 'integration'\n        run: |\n")[1].split("\n\n")[0]
+        script = textwrap.dedent(step)
+        # Two workspace crates can have a test with the same name.
+        packages = [
+            {"targets": [{"kind": [kind], "name": name} for kind, name in targets]}
+            for targets in [[("lib", "core"), ("test", "shared"), ("test", "ui")],
+                            [("test", "shared"), ("test", "new_test"), ("example", "demo")]]
+        ]
+        stub = """
+            function cargo {
+                if ($args[0] -eq 'metadata') {
+                    $global:LASTEXITCODE = [int]$env:METADATA_STATUS
+                    return $env:METADATA
+                }
+                $args -join ' '
+                $global:LASTEXITCODE = 7
+            }
+        """
+        for status, expected, output in [(0, 7, "test --workspace --test new_test --test shared"), (1, 1, "")]:
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-Command", stub + script + "\nexit $LASTEXITCODE"],
+                env=os.environ | {"METADATA": json.dumps({"packages": packages}), "METADATA_STATUS": str(status)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, expected, result.stderr)
+            self.assertEqual(result.stdout.strip(), output)
+
     def test_ui_shots_pr_paths_exclude_unrelated_tests_and_datapack(self):
         workflow = (WORKFLOWS / "ui-shots.yml").read_text(encoding="utf-8")
         paths = workflow.split("  pull_request:", 1)[1].split("  push:", 1)[0]
@@ -521,10 +567,11 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_rust_cache_saves_only_on_main_push(self):
         main_push_save = f"${{{{ {MAIN_PUSH_EXPR} }}}}"
+        windows_save = f"${{{{ {MAIN_PUSH_EXPR} && matrix.suite == 'checks' }}}}"
         ci_text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertEqual(
             rust_cache_save_ifs(ci_text),
-            {"windows": [main_push_save], "windows-release": [None], "ubuntu": [main_push_save]},
+            {"windows": [windows_save], "windows-release": [None], "ubuntu": [main_push_save]},
         )
         self.assertRegex(
             ci_text,
