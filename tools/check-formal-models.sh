@@ -40,9 +40,7 @@ if [[ ${#spec_dirs[@]} -eq 0 ]]; then
     exit 1
 fi
 
-jobs=${TLC_JOBS:-1}
-[[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid TLC_JOBS: $jobs" >&2; exit 1; }
-declare -a slow=() checks=()
+declare -a checks=()
 for spec_dir in "${spec_dirs[@]}"; do
     mapfile -t tla_files < <(find "$spec_dir" -maxdepth 1 -name '*.tla' | LC_ALL=C sort)
     mapfile -t cfg_files < <(find "$spec_dir" -maxdepth 1 -name '*.cfg' | LC_ALL=C sort)
@@ -62,14 +60,6 @@ for spec_dir in "${spec_dirs[@]}"; do
     fi
 
     for cfg_path in "${cfg_files[@]}"; do
-        # CI 실행 53047275430에서 61~89초가 걸린 설정 네 개를 먼저 시작한다.
-        case ${cfg_path##*/} in
-            WheelPasteAcquire.cfg|OmniMenuPaste.cfg|SettingsPersistence.cfg|Win32HookCapture.cfg)
-                if [[ $jobs != 1 ]]; then
-                    slow+=("${tla_files[0]}" "$cfg_path")
-                    continue
-                fi ;;
-        esac
         checks+=("${tla_files[0]}" "$cfg_path")
     done
 done
@@ -91,7 +81,9 @@ check_config() {
     printf 'PASS: %-30s %-30s %2ds  %s\n' "$skill" "$cfg_name" "$((SECONDS - start_sec))" "$summary"
 }
 
+jobs=${TLC_JOBS:-1}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid TLC_JOBS: $jobs" >&2; exit 1; }
 export -f check_config
 export work
-printf '%s\0' "${slow[@]}" "${checks[@]}" | xargs -0 -n 2 -P "$jobs" bash -euo pipefail -c 'check_config "$@"' _
-echo "All $(((${#slow[@]} + ${#checks[@]}) / 2)) TLA+ model checks passed."
+printf '%s\0' "${checks[@]}" | xargs -0 -n 2 -P "$jobs" bash -euo pipefail -c 'check_config "$@"' _
+echo "All $((${#checks[@]} / 2)) TLA+ model checks passed."
