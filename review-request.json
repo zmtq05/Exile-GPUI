@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "413fc20af8a5d0d6bb50498c2a7eb3f0",
-  "pr_number": 451,
-  "head_sha": "7ec9ab54c84cc6ef40f455d3a4c0f253c7633e98",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7ec9ab5`\n\n이전 P3 지적 1건이 남아 있습니다. 새 클릭에 이전 드래그 좌표를 적용하던 문제는 해결됐습니다. 다만 입력 훅 초기화에 실패한 상태에서 트레이로 치트시트를 열면, 창 밖에서 버튼을 놓고 다음 입력 확인 전에 다시 누를 때 이전 드래그가 이어질 수 있습니다.",
+  "request_id": "c1229809c54d7c90e6663a170e023d1e",
+  "pr_number": 452,
+  "head_sha": "2c89245598370e35f9f0e6b3ff287670431de469",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2c89245`\n\n새 지적은 없습니다. 기존 기록 폴더 접근 문제는 해결됐습니다. 입력 훅 실패 시 오버레이를 열 수 없는 제한은 의도적으로 유지됐습니다.",
   "comments": []
 }
