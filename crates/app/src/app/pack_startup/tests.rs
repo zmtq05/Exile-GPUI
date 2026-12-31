@@ -512,10 +512,7 @@ fn default_guide_junction_suspends_staged_updates() {
     let target = live.join("custom");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("act-1.toml"), "mine").unwrap();
-    assert!(std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:LINK -Target $env:DEST -ErrorAction Stop | Out-Null"])
-        .env("LINK", &dirs.user_guide).env("DEST", &target)
-        .status().unwrap().success());
+    crate::datapack_update::tests::link_to_fixture(&dirs.user_guide, &target);
     let ready = run_prepare(home.path(), &home.path().join("exe"), "")
         .unwrap()
         .unwrap();

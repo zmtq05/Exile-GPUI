@@ -1,0 +1,100 @@
+# Wine에서 실패하는 것이 확인된 Windows 테스트. tools/wine-tests.py가 읽는다.
+# 여기 없는 실패는 오류다. 여기 있는데 통과하면 지우라고 알린다. skip은 실행하지 않고,
+# vacuous는 통과해도 검사한 것이 없으므로 통과로 세지 않는다.
+
+[[gap]]
+reason = "Wine에 WinRT OCR이 없다. Windows의 OCR 언어 팩도 필요하다"
+tests = [
+    "platform/lib::ocr::tests::cache_switches_languages_and_reuses_engine",
+    "platform/lib::ocr::tests::unsupported_tag_has_no_language",
+    "app/lib::rune_ninja::tests::rune_icons_work_without_an_ocr_language",
+]
+
+[[gap]]
+reason = "OCR 언어가 없으면 아무것도 검사하지 않고 통과한다"
+vacuous = true
+tests = [
+    "platform/lib::ocr::tests::cache_serializes_four_workers",
+    "platform/lib::ocr::tests::ocr_recognizes_rendered_text",
+    "platform/lib::ocr::tests::recognition_errors_keep_engine_usable",
+    "platform/lib::ocr::tests::replacing_shared_cache_drops_old_engine_when_scan_finishes",
+    "app/lib::rune_ninja::tests::cancel_keeps_ocr_warm_until_clear_or_close",
+    "app/lib::rune_ninja::tests::cancel_waiting_ocr_then_rescan_returns_new_capture",
+]
+
+[[gap]]
+reason = "Wine의 Windows.Graphics.Capture에 화면을 읽는 부분이 없다. 부르면 프로세스가 끝난다"
+skip = true
+tests = [
+    "platform/capture::wgc_reads_cropped_quadrants",
+    "platform/capture::wgc_second_capture_without_change_succeeds",
+    "platform/capture::wgc_capture_after_idle_sees_changed_content",
+    "platform/capture::wgc_continuously_repainting_window_uses_current_pattern",
+    "platform/capture::wgc_capture_thread_may_exit_before_process",
+]
+
+[[gap]]
+reason = "Wine의 DirectWrite에 GPUI가 글꼴을 고를 때 쓰는 GetMatchingFonts가 없어 실제 글꼴과 창을 쓰지 못한다"
+tests = [
+    "app/lib::app::tests::settings_and_hooks::attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect",
+    "app/lib::ui::widgets::keep_all_tests::word_joiner_keeps_measured_width_unchanged_and_prevents_mid_word_wrap",
+]
+
+[[gap]]
+reason = "Wine은 안에 열린 파일이 있는 폴더의 이름 변경을 허용한다"
+tests = [
+    "app/lib::datapack_update::tests::locked_backup_blocks_displacement_until_the_directory_can_be_renamed",
+    "core/lib::datapack::install::tests::keeps_the_backup_if_moving_a_locked_live_pack_fails",
+]
+
+[[gap]]
+reason = "Wine은 열린 파일을 지워도 이름이 바로 사라지지 않고, 다른 핸들의 구간 잠금이 읽기를 막지 않는다"
+tests = [
+    "platform/unit::log_reader::missing_file_reports_once_and_reads_first_file_from_start",
+    "platform/unit::log_reader::rotation_retries_locked_tail_and_bounds_permanent_failure",
+]
+
+[[gap]]
+reason = "Wine은 Z:의 볼륨 번호를 핸들마다 다르게 알려 준다"
+tests = [
+    "platform/lib::file_id::tests::shared_file_identity_survives_rename_and_destination_conflict",
+]
+
+[[gap]]
+reason = "Wine의 X11 키보드 표가 확장 키(오른쪽 Ctrl, Windows 키, 숫자패드 /)를 구분하지 않는다"
+tests = [
+    "platform/lib::hook::tests::scan_mapping_preserves_modifier_sides_and_extended_keys",
+    "platform/unit::keys::recorded_index_becomes_the_windows_key_name",
+]
+
+[[gap]]
+reason = "Wine의 탐색기가 파일 내용(FileContents)을 클립보드에 싣지 않는다"
+tests = ["platform/clipboard_shell::files_copied_in_explorer_survive_an_item_copy"]
+
+[[gap]]
+reason = "windows-gnu는 스레드 지역 값을 MSVC와 다른 순서로 없앤다"
+tests = [
+    "platform/lib::window::tests::native_destroy_can_run_after_the_overlay_queues_have_been_dropped",
+    "platform/lib::winrt::tests::initialization_during_thread_teardown_returns_an_error_without_panicking",
+]
+
+[[gap]]
+reason = "Windows용 git이 필요하다. 같은 테스트를 Ubuntu CI가 돌린다"
+tests = ["datapack-build/mutant_kills::pack::pack_records_the_source_revision_when_built_from_a_git_checkout"]
+
+[[gap]]
+reason = "Wine의 subst가 드라이브를 만들지 못한다"
+tests = ["scripts::tools/tests/demo-reset.ps1"]
+
+[[gap]]
+reason = "검사가 아니라 성능 비교다"
+skip = true
+tests = [
+    "app/lib::capture_worker::bench::synthetic_detection",
+    "app/lib::capture_worker::bench::synthetic_omni_roundtrip_trace_off",
+]
+
+[[gap]]
+reason = "tools/ui-shots.sh로 돌린다"
+skip = true
+tests = ["app/ui_shots::capture_ui"]

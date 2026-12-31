@@ -169,6 +169,6 @@ try {
 } finally {
     $env:EXILE_GPUI_HOME = $previous
     if ((Split-Path $root -Leaf) -match '^owner-checks-[0-9a-f-]{36}$' -and (Test-Path -LiteralPath $root)) {
-        Remove-Item -LiteralPath $root -Force -Recurse
+        [IO.Directory]::Delete($root, $true)
     }
 }

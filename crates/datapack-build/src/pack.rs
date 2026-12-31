@@ -834,7 +834,11 @@ mod tests {
 
     #[test]
     fn generated_packs_exclude_legacy_fonts_and_only_poe1_has_pob_notice() {
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        // Wine은 `/`를 재분석 지점으로 알려 준다. `components`가 구분자를 `\`로 바꾼다.
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../core/tests/fixtures")
+            .components()
+            .collect::<PathBuf>();
         for game in [Game::Poe1, Game::Poe2] {
             let temp = tempfile::tempdir().unwrap();
             let repo = temp.path();

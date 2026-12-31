@@ -296,6 +296,7 @@ class CiPolicyTest(unittest.TestCase):
             (["docs/testing/owner-checks-todo.md"], {"docs", "links", "owner"}),
             (["tools/owner-checks.ps1"], {"docs", "owner"}),
             (["tools/owner-checks/steps.json"], {"docs", "owner"}),
+            (["tools/wine-tests.py", "tools/wine/gaps.toml"], set()),
             (["tools/owner-checks/session.ps1"], {"docs", "owner"}),
             (["tools/tests/owner-checks.ps1"], {"docs", "owner"}),
             (["tools/tests/owner-game.ps1"], {"docs", "owner"}),

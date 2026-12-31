@@ -1041,12 +1041,11 @@ fn staged_cleanup_preserves_an_ordinary_file_instead_of_a_pack() {
 }
 
 #[cfg(windows)]
-fn link_to_fixture(link: &Path, other: &Path) {
-    let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command",
-            "New-Item -ItemType Junction -Path $env:EXILE_TEST_LINK -Target $env:EXILE_TEST_LINK_TARGET -ErrorAction Stop | Out-Null"])
-        .env("EXILE_TEST_LINK", link)
-        .env("EXILE_TEST_LINK_TARGET", other)
+pub(crate) fn link_to_fixture(link: &Path, other: &Path) {
+    let with_backslashes = |path: &Path| path.components().collect::<PathBuf>();
+    let output = std::process::Command::new("cmd.exe")
+        .args(["/D", "/C", "mklink", "/J"])
+        .args([link, other].map(with_backslashes))
         .output()
         .unwrap();
     assert!(

@@ -1,4 +1,9 @@
-use std::{ffi::OsString, fs, path::Path, process::Command};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use exile_app::cli::{CliEnv, run};
 use exile_core::game::Game;
@@ -173,10 +178,15 @@ fn copy_and_reset_refuse_managed_guide_destinations() {
             fs::create_dir(guide.parent().unwrap()).unwrap();
             guide.clone()
         };
-        assert!(Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:LINK -Target $env:DEST -ErrorAction Stop | Out-Null"])
-            .env("LINK", link).env("DEST", &target)
-            .status().unwrap().success());
+        let with_backslashes = |path: &PathBuf| path.components().collect::<PathBuf>();
+        assert!(
+            Command::new("cmd.exe")
+                .args(["/D", "/C", "mklink", "/J"])
+                .args([&link, &target].map(with_backslashes))
+                .status()
+                .unwrap()
+                .success()
+        );
         let (code, output) = f.run(&["guide", action, "1"]);
         assert_eq!(code, 1, "{output}");
         assert!(fs::read_dir(&target).unwrap().next().is_none());

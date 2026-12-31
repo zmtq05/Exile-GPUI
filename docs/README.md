@@ -15,7 +15,7 @@
 
 - [게임 없이 시험하기](testing/simulation.md): 더미 창과 로그 재생
 - [UI 검사](testing/ui.md): 위치 변화 검사와 스크린샷
-- [수동 점검과 플랫폼 시험](testing/manual.md): 실게임 점검 창, 직접 실행하는 시험
+- [수동 점검과 플랫폼 시험](testing/manual.md): 실게임 점검 창, 직접 실행하는 시험, 리눅스에서 Windows 테스트
 - [실게임 점검 항목](testing/owner-checks-todo.md): 게임에서 직접 확인할 것
 - [화면 감지 시간 재기](testing/capture-latency.md): CapsLock 반응 시간 측정
 - [성능 측정](testing/performance.md): 벤치마크 실행과 입력 준비

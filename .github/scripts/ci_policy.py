@@ -13,7 +13,7 @@ from formal_coverage import COVERAGE
 NO_RUST = re.compile(
     rb"\.md\Z|^docs/|^\.agents/|^LICENSE-|^\.github/|^\.githooks/"
     rb"|^(deny\.toml|about\.toml|about\.hbs|paseo\.json|\.gitignore|\.rgignore)\Z"
-    rb"|^tools/(tests/|owner-checks/|release/|market-mirror/|essences/|map-mods/|[^/]+\.(ps1|sh|py)\Z)"
+    rb"|^tools/(tests/|wine/|owner-checks/|release/|market-mirror/|essences/|map-mods/|[^/]+\.(ps1|sh|py)\Z)"
     rb"|^tools/extract/(src/|schema/|package(-lock)?\.json\Z|tsconfig[^/]*\.json\Z)"
 )
 # datapack-build/Cargo.toml is checked by the app's invariant tests.
