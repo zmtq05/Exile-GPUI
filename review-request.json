@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "83137e85bc1eb84a130900763341d1d8",
+  "request_id": "3096780cb71c6df5f356408121dd47fd",
   "pr_number": 451,
-  "head_sha": "3c27b9f4dfd4772c8c449b3f5021013ae4e80e1e",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3c27b9f`\n\n이전 P3 지적 1건이 남아 있습니다. 창 밖에서 버튼을 놓고 다음 입력 확인 전에 다시 누르면 이전 드래그가 이어질 수 있습니다.",
+  "head_sha": "c2e993ef79273338dd8a0de6e7147a19d860e1c5",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c2e993e`\n\n이전 P3 지적 1건이 남아 있습니다. 버튼을 놓고 제목 표시줄을 다시 누를 때 새 드래그 시작 좌표보다 클릭 상태가 먼저 반영되면, 이전 드래그 좌표를 사용해 클릭만으로 창이 이동할 수 있습니다.",
   "comments": []
 }
