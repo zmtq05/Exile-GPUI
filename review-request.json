@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "24ce8f058aa265e1479c6d62abb69cb6",
-  "pr_number": 457,
-  "head_sha": "2b7b76373a16346b8c3e56d271cc04d57fb04457",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2b7b763`\n\n이전 P2 지적 1건이 남아 있습니다. `setup`의 테스트 폰트 스크립트와 .NET 빌드는 여전히 호스트 root 권한으로 실행됩니다. 나머지 3건은 해결됐고 새 지적은 없습니다. 최신 `main`과 충돌해 병합본 CI는 확인되지 않았습니다.",
-  "comments": []
+  "request_id": "6f5bfa7b768b6782a270aa787e07c030",
+  "pr_number": 460,
+  "head_sha": "72dbd3aecab8124f0fde086b79eacf8967b7c559",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `72dbd3a`\n\n새 P3 지적이 1건 있습니다. #457의 호스트 root 권한 문제도 이 PR에 남아 있습니다. 최신 `main`과 충돌해 병합본 CI는 확인되지 않았습니다.",
+  "comments": [
+    {
+      "path": "crates/platform/tests/game_input.rs",
+      "line": 297,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 테스트 중 포커스가 바뀌면 실제 앱에 입력이 전달됩니다**\n\n테스트는 시작할 때만 테스트용 창이 전경 창인지 확인하고, 이후 `SendInput`은 특정 창을 대상으로 하지 않습니다. 실행 중 다른 앱이 포커스를 가져가면 키 입력과 마우스 클릭이 그 앱으로 전달됩니다. 결과 검사는 이미 전달된 입력을 막지 못합니다."
+    }
+  ]
 }
