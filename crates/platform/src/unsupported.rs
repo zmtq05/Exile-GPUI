@@ -433,10 +433,6 @@ pub mod log_reader {
 pub mod mouse_pos {
     use exile_core::geometry::PhysicalPoint;
 
-    pub fn primary_releases() -> u64 {
-        0
-    }
-
     pub fn cursor_physical() -> Option<PhysicalPoint> {
         None
     }

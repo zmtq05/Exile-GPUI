@@ -253,12 +253,18 @@ pub struct HookStats {
     pub last_install_error: AtomicU32,
     /// 비트 0은 마우스 훅 설치, 비트 1은 휠 게이트 활성 상태다.
     pub mouse_state: AtomicU8,
+    pub(super) primary_releases: AtomicU64,
     pub(super) focus_taken: AtomicU64,
     pub(super) keys_consumed: AtomicU64,
     pub(super) releases_recovered: AtomicU64,
 }
 
 impl HookStats {
+    pub fn primary_releases(&self) -> Option<u64> {
+        (self.mouse_state.load(Ordering::Acquire) & 1 != 0)
+            .then(|| self.primary_releases.load(Ordering::Relaxed))
+    }
+
     pub fn take_counts(&self) -> SafetyCounts {
         let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed);
         SafetyCounts {

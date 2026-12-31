@@ -256,7 +256,7 @@ enum ActiveTab {
 #[derive(Clone, Copy)]
 struct TitlePress {
     grab: PhysicalPoint,
-    releases: u64,
+    releases: Option<u64>,
 }
 
 pub struct CheatSheetView {
@@ -282,6 +282,7 @@ pub struct CheatSheetView {
     preset_revision: u64,
     reset_hold: HoldConfirm<()>,
     title_press: Option<TitlePress>,
+    mouse_hook: Option<Arc<exile_platform::hook::HookStats>>,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
@@ -293,6 +294,18 @@ pub struct CheatSheetView {
 }
 
 impl CheatSheetView {
+    pub(crate) fn with_mouse_hook(
+        mut self,
+        hook: Option<Arc<exile_platform::hook::HookStats>>,
+    ) -> Self {
+        self.mouse_hook = hook;
+        self
+    }
+
+    fn primary_releases(&self) -> Option<u64> {
+        self.mouse_hook.as_ref()?.primary_releases()
+    }
+
     fn release_title(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.title_press = None;
     }
@@ -375,6 +388,7 @@ impl CheatSheetView {
             preset_revision: 0,
             reset_hold: HoldConfirm::default(),
             title_press: None,
+            mouse_hook: None,
             game_in_front: Box::new(|_| false),
             user_dir: None,
             clipboard: read_clipboard_image,
@@ -1304,12 +1318,13 @@ impl Render for CheatSheetView {
                     x: (f32::from(event.position.x) * scale).round() as i32,
                     y: (f32::from(event.position.y) * scale).round() as i32,
                 },
-                releases: exile_platform::mouse_pos::primary_releases(),
+                releases: view.primary_releases(),
             });
             cx.emit(CheatSheetEvent::DragStart);
         });
         let release = cx.listener(Self::release_title);
         let release_out = cx.listener(Self::release_title);
+        let view = cx.weak_entity();
         let close = widgets::OverlayTitleBar::new(
             feature::CHEAT_SHEETS,
             widgets::CloseAction::new(
@@ -1321,6 +1336,24 @@ impl Render for CheatSheetView {
             bar.on_mouse_down(MouseButton::Left, start)
                 .on_mouse_up(MouseButton::Left, release)
                 .on_mouse_up_out(MouseButton::Left, release_out)
+                .child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+                                if phase == gpui::DispatchPhase::Capture {
+                                    let _ = view.update(cx, |view, _| {
+                                        if view.primary_releases().is_none() {
+                                            view.title_press = None;
+                                        }
+                                    });
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
         })
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
@@ -1735,14 +1768,16 @@ impl SheetPosition {
         cursor: Option<PhysicalPoint>,
         down: bool,
     ) {
-        let Some(press) =
-            press.filter(|p| down && p.releases == exile_platform::mouse_pos::primary_releases())
-        else {
+        let Some(press) = press.filter(|_| down) else {
             self.dragging = false;
             return;
         };
         if let Some(cursor) = cursor {
             let current = self.rect(client, font_size);
+            if press.releases.is_none() && !current.contains(cursor) {
+                self.dragging = false;
+                return;
+            }
             let moved = clamp_into(
                 PhysicalRect {
                     x: cursor.x.saturating_sub(press.grab.x),
@@ -1975,23 +2010,24 @@ impl CheatSheetWindow {
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
+        let cursor = self
+            .dragging()
+            .then(exile_platform::mouse_pos::cursor_physical)
+            .flatten();
+        let down = self.dragging() && exile_platform::mouse_pos::primary_button_down();
         let press = self
             .window
             .handle()
             .update(cx, |view, _, cx| {
                 view.set_search_input(mode, quick_note, cx);
                 view.title_press
+                    .filter(|press| press.releases == view.primary_releases())
             })
             .ok()
             .flatten();
         if self.dragging() {
-            self.position.poll_title(
-                client,
-                font_size,
-                press,
-                exile_platform::mouse_pos::cursor_physical(),
-                exile_platform::mouse_pos::primary_button_down(),
-            );
+            self.position
+                .poll_title(client, font_size, press, cursor, down);
         }
         let rect = self.position.rect(client, font_size);
         self.placement

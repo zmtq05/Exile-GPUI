@@ -44,6 +44,7 @@ pub(super) fn remove_mouse_hook(s: &mut State) {
 
 pub(super) fn uninstall_mouse_hook(s: &mut State) {
     if s.mouse_hook.is_some() && release_hook(&mut s.mouse_hook, s.unhook_mouse).is_ok() {
+        s.stats.primary_releases.fetch_add(1, Ordering::Relaxed);
         s.controls.clear_menu_ready();
     }
 }
@@ -117,8 +118,10 @@ pub(super) fn handle_mouse_with_modifiers(
             return;
         }
         let message = wparam.0 as u32;
-        if matches!(message, WM_LBUTTONUP | WM_RBUTTONUP) {
-            crate::mouse_pos::record_release(message == WM_RBUTTONUP);
+        if matches!(message, WM_LBUTTONUP | WM_RBUTTONUP)
+            && crate::mouse_pos::is_primary(message == WM_RBUTTONUP)
+        {
+            s.stats.primary_releases.fetch_add(1, Ordering::Relaxed);
         }
         let point = PhysicalPoint {
             x: mouse.pt.x,

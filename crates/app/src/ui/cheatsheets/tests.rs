@@ -79,7 +79,7 @@ fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
     assert_eq!(position.rect(client, 14), cheat_sheet_rect(client, 14));
     let press = Some(TitlePress {
         grab: PhysicalPoint { x: 50, y: 15 },
-        releases: exile_platform::mouse_pos::primary_releases(),
+        releases: Some(0),
     });
     let cursor = |x, y| Some(PhysicalPoint { x, y });
     position.poll_title(client, 14, press, cursor(-1050, 125), true);
@@ -141,6 +141,27 @@ fn second_title_press_before_dispatch_never_moves_the_sheet(app: &mut TestAppCon
     position.poll_title(client, 14, press, cursor(second, 8), true);
     assert_eq!(position.rect(client, 14).x, initial.x + 8);
     cx.simulate_mouse_up(second, MouseButton::Left, Modifiers::default());
+}
+
+#[gpui::test]
+fn leaving_the_sheet_without_a_mouse_hook_ends_the_press(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    assert!(release.try_send(Vec::new()).is_ok());
+    cx.run_until_parked_with_frame();
+    let title = point(
+        px(20.),
+        cx.debug_bounds("overlay-header").unwrap().center().y,
+    );
+    cx.simulate_mouse_move(title, None, Modifiers::default());
+    cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+    assert!(cx.read(|cx| view.read(cx).title_press.is_some()));
+    cx.simulate_event(gpui::MouseExitEvent {
+        position: title,
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    });
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
 }
 
 #[gpui::test]
