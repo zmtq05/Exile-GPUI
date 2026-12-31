@@ -8,7 +8,7 @@ use crate::datapack::{BaseEntry, DataPack};
 use crate::game::Game;
 use crate::item_info::{self, ItemMod, StatLine};
 pub use crate::item_text::POE2_AUGMENT_CLASS;
-use crate::item_text::{ItemText, Rarity};
+use crate::item_text::{ItemText, Rarity, is_poe2_augment_class};
 use crate::url_encoding::ENCODE_SET;
 
 /// `_classes` in Exile-UI 16503's PoE1 base database (not all game item classes).
@@ -93,6 +93,13 @@ pub const POE2_EQUIPMENT_CLASSES: [(&str, bool); 35] = [
     ("Mana Flasks", false),
     ("Charms", false),
 ];
+
+pub fn poe2_equipment_class(class_en: &str) -> Option<(&'static str, bool)> {
+    POE2_EQUIPMENT_CLASSES
+        .iter()
+        .copied()
+        .find(|(name, _)| class_en.eq_ignore_ascii_case(name))
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemMenu {
@@ -458,14 +465,14 @@ fn build_poe2(item: &ItemText, pack: &DataPack, stats: Option<&item_info::ItemSt
         Some(false) if item.base.as_deref() == Some(&item.name) => base_en,
         Some(false) => base_by_name(&item.name).map(|b| b.en.as_str()),
     };
+    let augment = is_poe2_augment_class(&class.en);
     if (unique == Some(false) || identified)
         && (item.base.is_some()
             || !matches!(
                 item.rarity,
                 Some(Rarity::Magic | Rarity::Rare | Rarity::Currency)
             )
-            || (item.rarity == Some(Rarity::Currency)
-                && !class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)))
+            || (item.rarity == Some(Rarity::Currency) && !augment))
         && let Some(target) = if unique == Some(false) && item.base.is_some() {
             base_en
         } else {
@@ -480,11 +487,9 @@ fn build_poe2(item: &ItemText, pack: &DataPack, stats: Option<&item_info::ItemSt
         menu.add(format!("{WIKI}{name}"), poe2_wiki_url(target), None);
     }
 
-    let equipment = POE2_EQUIPMENT_CLASSES
-        .iter()
-        .find(|(name, _)| class.en.eq_ignore_ascii_case(name));
+    let equipment = poe2_equipment_class(&class.en);
     if unique == Some(false) {
-        if let Some(&(class_en, split)) = equipment {
+        if let Some((class_en, split)) = equipment {
             menu.add(
                 format!("{WIKI}{}", class.ko),
                 poe2_wiki_url(poe2_wiki_class_page(class_en)),
@@ -501,13 +506,11 @@ fn build_poe2(item: &ItemText, pack: &DataPack, stats: Option<&item_info::ItemSt
                     None,
                 );
             }
-        } else if class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)
-            && let Some((label, page)) = poe2_augment(base_en.or(name), &item.name)
-        {
+        } else if augment && let Some((label, page)) = poe2_augment(base_en.or(name), &item.name) {
             menu.add(format!("{WIKI}{label}"), poe2_wiki_url(page), None);
         }
     } else if unique == Some(true)
-        && let Some(&(class_en, true)) = equipment
+        && let Some((class_en, true)) = equipment
         && let Some(b) = base.filter(|b| b.armour || b.evasion || b.energy_shield)
         && let Some(mut url) = poe2db_class_page(class_en, true, Some(b))
     {

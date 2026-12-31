@@ -21,7 +21,9 @@ use exile_core::ids::AreaId;
 use exile_core::log::tail::{
     FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, scan_startup_with_lines,
 };
-use exile_core::log::{LogEvent, LogTime, is_stale_log, parse_line, parse_log_time};
+use exile_core::log::{
+    LogEvent, LogTime, has_startup_prefix, is_stale_log, parse_line, parse_log_time,
+};
 use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, SYSTEMTIME};
 
 use crate::file_id::{identity, open_shared};
@@ -418,10 +420,7 @@ fn local_start_with(
 fn startup_event(bytes: &[u8], pid: u32) -> Option<LogEvent> {
     let line = std::str::from_utf8(bytes).ok()?;
     let (header, message) = line.split_once("] ")?;
-    if !message.starts_with("Generating level ")
-        && !message.starts_with("Connected to ")
-        && !message.starts_with("Web root: ")
-    {
+    if !has_startup_prefix(message) {
         return None;
     }
     let (_, client) = header.split_once('[')?;
@@ -757,6 +756,19 @@ mod tests {
 
     const AREA: &str =
         "2026/01/02 03:04:05 1 a [DEBUG Client 1] Generating level 2 area \"gate\" with seed 1\r\n";
+
+    #[test]
+    fn startup_rejects_chat_wrong_severity_and_invalid_utf8() {
+        for line in [
+            AREA.replace("Generating", "#speaker: Generating"),
+            AREA.replace("DEBUG", "WARN"),
+        ] {
+            assert_eq!(startup_event(line.as_bytes(), 1), None);
+        }
+        let mut binary = AREA.as_bytes().to_vec();
+        binary.push(0xff);
+        assert_eq!(startup_event(&binary, 1), None);
+    }
 
     #[test]
     fn startup_reports_only_the_latest_matching_area_before_live_events() {

@@ -610,6 +610,7 @@ impl Theme {
         let fg = match kind {
             SpanKind::Plain
             | SpanKind::Key
+            | SpanKind::HoldKey(_)
             | SpanKind::Icon(_)
             | SpanKind::Gem(GemColor::White) => self.colors.text,
             SpanKind::Muted => self.colors.muted_text,
@@ -620,7 +621,7 @@ impl Theme {
             SpanKind::Npc => color(0xE2E4E7),
             SpanKind::Monster => color(0xDE9664),
             SpanKind::Buy => color(0xC28FE0),
-            SpanKind::Direction => color(0xDFBC8A),
+            SpanKind::Direction(_) => color(0xDFBC8A),
             SpanKind::Gem(GemColor::Str) => color(0xD96D66),
             SpanKind::Gem(GemColor::Dex) => color(0x74C482),
             SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
@@ -926,6 +927,8 @@ mod contrast_tests {
 
     #[test]
     fn guide_and_warning_colors_survive_a_preset_change() {
+        use exile_core::guide::placeholder::Direction;
+
         for preset in ThemePreset::ALL {
             for opacity in [20, 55, 88, 100] {
                 let theme = Theme::new(
@@ -940,7 +943,7 @@ mod contrast_tests {
                 for (kind, rgb) in [
                     (SpanKind::Npc, 0xE2E4E7),
                     (SpanKind::Area, 0xDFBC8A),
-                    (SpanKind::Direction, 0xDFBC8A),
+                    (SpanKind::Direction(Direction::Up), 0xDFBC8A),
                     (SpanKind::Quest, 0xDFC978),
                     (SpanKind::QuestItem, 0x7EB589),
                     (SpanKind::Hint, 0x7FAAB5),

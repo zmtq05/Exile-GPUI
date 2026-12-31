@@ -327,7 +327,8 @@ impl PasteState {
         Some(Ok(self.pick_snapshot(
             PasteSelection {
                 label,
-                search: (list_id != exile_core::search_strings::UNIVERSAL_ID)
+                search: list
+                    .cycles_entries()
                     .then(|| (Arc::new(list.clone()), entry_index)),
                 entry: entry.clone(),
             },

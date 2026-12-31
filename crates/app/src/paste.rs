@@ -1297,32 +1297,20 @@ impl WheelSession {
         context: exile_core::search_strings::EntryContext<'_>,
     ) -> Option<String> {
         let entry = &self.selection.entry;
-        if !entry.visible(context) {
-            return None;
-        }
+        let (position, count) = match &self.selection.search {
+            Some((list, index)) => list.wheel_position(*index, context)?,
+            None if entry.visible(context) && entry.scrollable() => (1, 1),
+            None => return None,
+        };
         let mut label = entry.name.clone();
-        let mut scrollable = entry.scrollable();
-        if let Some((list, index)) = &self.selection.search {
-            let mut count = 0;
-            let mut position = 0;
-            for (index_in_list, entry) in list.entries.iter().enumerate() {
-                if entry.visible(context) {
-                    count += 1;
-                    if index_in_list == *index {
-                        position = count;
-                    }
-                }
-            }
-            if count > 1 {
-                label.push_str(&format!(" {position}/{count}"));
-                scrollable = true;
-            }
+        if count > 1 {
+            label.push_str(&format!(" {position}/{count}"));
         }
         if entry.scrollable() {
             label.push(' ');
             label.push_str(&entry.position_label(self.cursor));
         }
-        scrollable.then_some(label)
+        Some(label)
     }
 
     pub fn step(&mut self, up: bool) -> Option<Result<String, TooLong>> {
@@ -1382,6 +1370,25 @@ n = { start = 2, min = 1, max = 3 }
 name = '하나'
 strings = ['only']
 ";
+
+    #[test]
+    fn wheel_position_counts_only_visible_siblings_outside_universal() {
+        let source = format!("[[list]]\nid = 'vendor'\nname = '목록'\n{ONE}{TWO}");
+        let mut search =
+            SearchStrings::parse(std::path::Path::new("search_strings.toml"), &source).unwrap();
+        let list = &mut search.lists[0];
+        assert_eq!(list.wheel_position(0, LOW), Some((1, 3)));
+        assert_eq!(list.wheel_position(2, LOW), None);
+        assert_eq!(list.wheel_position(3, LOW), None);
+        assert_eq!(list.wheel_position(4, LOW), Some((3, 3)));
+
+        list.entries.retain(|entry| entry.when.is_empty());
+        list.id = "universal".into();
+        assert_eq!(list.wheel_position(0, LOW), None);
+        assert_eq!(list.wheel_position(1, LOW), Some((1, 1)));
+        list.enabled = false;
+        assert_eq!(list.wheel_position(1, LOW), None);
+    }
 
     #[test]
     fn wheel_goes_round_over_the_visible_entries_both_ways() {

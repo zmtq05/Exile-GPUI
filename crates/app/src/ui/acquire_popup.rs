@@ -14,14 +14,14 @@ use crate::{
     window_mover::Drag,
 };
 use exile_core::input::{
-    ActionKey,
+    reserved_hold_digits,
     scene::{DigitRow, DigitTarget, Digits, Surface, SurfaceKind},
 };
 use exile_core::{
     datapack::GemColor,
     geometry::{PhysicalPoint, PhysicalRect, clamp_into, physical_height_ceil},
     guide::SpanKind,
-    settings::{KeyName, Modifiers, OverlayKind, Settings},
+    settings::{OverlayKind, Settings},
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
@@ -119,7 +119,7 @@ pub struct AcquireView {
     scroll: ScrollHandle,
     grip: Rc<HitAreas>,
     client_width: u32,
-    hold_digits: [Option<usize>; 2],
+    hold_digits: DigitRow,
     measured: Rc<Cell<(u32, u32)>>,
     input: Rc<dyn Fn(u64, Input)>,
     _theme: Subscription,
@@ -173,31 +173,15 @@ impl AcquireView {
             scroll: ScrollHandle::new(),
             grip: Rc::default(),
             client_width,
-            hold_digits: [None; 2],
+            hold_digits: DigitRow::default(),
             measured,
             input,
             _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
         }
     }
 
-    fn hold_digits(settings: &Settings) -> [Option<usize>; 2] {
-        // 띄울 창이 없어도 길게 누르는 키는 젬 체크에 쓰이지 않는다.
-        [
-            (ActionKey::GuideHint, settings.hotkeys.guide_hint),
-            (ActionKey::ZoneLayout, settings.hotkeys.zone_layout),
-        ]
-        .map(|(action, key)| {
-            let key = key?;
-            let KeyName::Digit(digit) = key.key else {
-                return None;
-            };
-            (key.modifiers == Modifiers(0) && action.enabled(settings))
-                .then_some(usize::from(digit))
-        })
-    }
-
     pub fn set_hold_keys(&mut self, settings: &Settings, cx: &mut Context<Self>) {
-        let digits = Self::hold_digits(settings);
+        let digits = reserved_hold_digits(settings);
         if self.hold_digits != digits {
             self.hold_digits = digits;
             cx.notify();
@@ -239,7 +223,7 @@ impl Render for AcquireView {
                 );
             }
             let input = Rc::clone(&self.input);
-            let show_key = i < 9 && !self.hold_digits.contains(&Some(i + 1));
+            let show_key = i < 9 && !self.hold_digits.contains(i as u8 + 1);
             body = body.child(
                 div()
                     .debug_selector(move || format!("purchase-row-{i}"))
@@ -490,7 +474,7 @@ impl AcquireWindow {
         let model = model.clone();
         let input = Rc::clone(input);
         let view_measured = Rc::clone(&measured);
-        let hold_digits = AcquireView::hold_digits(settings);
+        let hold_digits = reserved_hold_digits(settings);
         let opened = open_hidden_overlay(
             cx,
             WindowTheme::Overlay(OverlayKind::Acquire),

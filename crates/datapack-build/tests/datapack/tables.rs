@@ -409,6 +409,23 @@ fn poe2_tables_export_menu_bases_with_defences_and_unique_names() {
 }
 
 #[test]
+fn poe2_menu_bases_ignore_ascii_case_in_class_names() {
+    let (raw, cfg) = poe2_fixture("poe2_menu_class_case");
+    let classes = raw.join("tables/English/ItemClasses.json");
+    rename_item_row(classes.clone(), 1, "gloves");
+    rename_item_row(classes, 2, "aUgMeNt");
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    for (id, class) in [
+        ("Metadata/Items/Armours/Gloves/FourGlovesInt1", "Gloves"),
+        ("Metadata/Items/SoulCores/RuneEnhance", "SoulCore"),
+    ] {
+        assert_eq!(items.bases[id].class.as_str(), class);
+    }
+}
+
+#[test]
 fn poe2_tables_name_every_class_with_exchange_prices() {
     let (raw, cfg) = poe2_fixture("poe2_priced_classes");
     let classes = [

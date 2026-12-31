@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
@@ -9,6 +10,15 @@ from tempfile import NamedTemporaryFile
 
 # Larger batches keep enough nested stats and weights alive to trigger frequent GC.
 CHUNK_BYTES = 32 * 1024
+TAG = re.compile(r"\[([^\[\]|\r\n]+)(?:\|([^\[\]|\r\n]+))?\]")
+
+
+def strip_mod_tags(text):
+    return TAG.sub(lambda m: m[2] or m[1], text)
+
+
+def invalid_mod_text(text):
+    return not text.strip() or re.search(r"[\[\]|\ud800-\udfff]", text) is not None
 
 
 def parse_args(files):

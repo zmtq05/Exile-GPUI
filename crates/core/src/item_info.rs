@@ -395,19 +395,29 @@ pub struct ItemMod {
     pub lines: Vec<String>,
 }
 
-fn parse_mod_header(line: &str) -> Option<ItemMod> {
+pub(crate) fn mod_header(line: &str) -> Option<(ModKind, &str)> {
     let inner = line.strip_prefix('{')?.strip_suffix('}')?.trim();
-    let inner = inner.split_once(" — ").map_or(inner, |(head, _)| head);
-    let has = |words: &[&str]| words.iter().any(|word| inner.contains(word));
-    let kind = if has(&["접두어", "Prefix"]) {
+    let label = inner.split(['"', '“', '(', '—']).next()?;
+    let has = |ko, en| {
+        label
+            .split_whitespace()
+            .any(|word| word == ko || word.eq_ignore_ascii_case(en))
+    };
+    let kind = if has("접두어", "Prefix") {
         ModKind::Prefix
-    } else if has(&["접미어", "Suffix"]) {
+    } else if has("접미어", "Suffix") {
         ModKind::Suffix
-    } else if has(&["고정", "Implicit"]) {
+    } else if has("고정", "Implicit") {
         ModKind::Implicit
     } else {
         ModKind::Other
     };
+    Some((kind, inner))
+}
+
+fn parse_mod_header(line: &str) -> Option<ItemMod> {
+    let (kind, inner) = mod_header(line)?;
+    let inner = inner.split_once(" — ").map_or(inner, |(head, _)| head);
     let name = inner
         .split_once('"')
         .and_then(|(_, rest)| rest.split_once('"'))

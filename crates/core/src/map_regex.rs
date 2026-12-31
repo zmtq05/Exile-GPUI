@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 
 use crate::game::Game;
 use crate::map_info::{MapModOverrides, ModDanger, effective_danger, rules};
+use crate::regex::PatternChunks;
 use crate::search_strings::MAX_STRING_CHARS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,35 +39,21 @@ pub fn generate_avoid_regex(
         .collect();
     selected.sort_by_key(|(danger, _)| Reverse(*danger));
 
-    let limit = options.max_chars.min(MAX_STRING_CHARS).saturating_sub(3);
-    let mut output = MapRegexOutput {
-        patterns: Vec::new(),
-        included_ids: Vec::new(),
-        skipped_ids: Vec::new(),
-    };
-    let mut body = String::new();
+    let mut patterns = PatternChunks::new(options.max_chars.min(MAX_STRING_CHARS), "!\"", "\"");
+    let mut included_ids = Vec::new();
+    let mut skipped_ids = Vec::new();
     for (_, rule) in selected {
-        let group = rule_tokens(rule.patterns);
-        let len = group.chars().count();
-        if group.is_empty() || len > limit {
-            output.skipped_ids.push(rule.id);
-            continue;
+        if patterns.try_push(&rule_tokens(rule.patterns)) {
+            included_ids.push(rule.id);
+        } else {
+            skipped_ids.push(rule.id);
         }
-        if !body.is_empty() {
-            if body.chars().count() + 1 + len > limit {
-                output.patterns.push(format!("!\"{body}\""));
-                body.clear();
-            } else {
-                body.push('|');
-            }
-        }
-        body.push_str(&group);
-        output.included_ids.push(rule.id);
     }
-    if !body.is_empty() {
-        output.patterns.push(format!("!\"{body}\""));
+    MapRegexOutput {
+        patterns: patterns.finish(),
+        included_ids,
+        skipped_ids,
     }
-    output
 }
 
 fn rule_tokens(patterns: &[&str]) -> String {

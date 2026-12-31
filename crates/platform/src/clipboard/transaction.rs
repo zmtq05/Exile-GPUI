@@ -7,7 +7,7 @@ use super::snapshot::SavedFormat;
 use super::win32::{Clipboard, ClipboardMemory, allocate};
 use super::{
     ClipboardError, FORMATS, MAX_PUBLIC_BYTES, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE,
-    Restore, Saved, is_our_current_write, matches_write_sequence, may_read_current, sequence,
+    Restore, Saved, is_our_current_write, matches_sequence, may_read_current, sequence,
 };
 
 /// Publishes ordinary clipboard text and returns the sequence observed under the write lock.
@@ -60,7 +60,7 @@ fn publish_text<B: Board>(
     text: B::Memory,
     expected: Option<u32>,
 ) -> Result<bool, ClipboardError> {
-    if expected.is_some_and(|seq| !matches_write_sequence(board.sequence(), seq)) {
+    if expected.is_some_and(|seq| !matches_sequence(board.sequence(), seq)) {
         return Ok(false);
     }
     if !board.empty() {
@@ -96,7 +96,7 @@ pub fn set_private_text_if_sequence(
             (FORMATS[3], ClipboardMemory::Global(identity)),
             (CF_UNICODETEXT.0.into(), text),
         ],
-        matches_write_sequence(sequence(), saved_seq),
+        matches_sequence(sequence(), saved_seq),
     )? {
         return Ok(None);
     }
@@ -214,7 +214,7 @@ fn restore_when_current(
     expected: u32,
     restore: impl FnOnce() -> Result<Restore, ClipboardError>,
 ) -> Result<Restore, ClipboardError> {
-    if matches_write_sequence(current, expected) {
+    if matches_sequence(current, expected) {
         restore()
     } else {
         Ok(Restore::Skipped)
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn changed_capture_sequence_skips_empty_and_publish() {
         let mut board = FakeBoard::failing(&[]);
-        let can_replace = matches_write_sequence(43, 42);
+        let can_replace = matches_sequence(43, 42);
         assert!(!replace(&mut board, &public(), OURS, can_replace).unwrap());
         assert!(board.ops.is_empty());
     }

@@ -1,4 +1,4 @@
-use exile_core::guide::{Span, SpanKind};
+use exile_core::guide::{Span, SpanKind, placeholder::Direction};
 use gpui::{Div, HighlightStyle, Pixels, StyledText, div, prelude::*};
 
 use super::{
@@ -41,17 +41,16 @@ fn styled_run(spans: impl Iterator<Item = Span>, muted: bool, theme: &Theme) -> 
     }
 }
 
-fn direction_icon(thin: &str) -> Icon {
-    match thin {
-        "↑" => Icon::Up,
-        "↗" => Icon::UpRight,
-        "→" => Icon::Right,
-        "↘" => Icon::DownRight,
-        "↓" => Icon::Down,
-        "↙" => Icon::DownLeft,
-        "←" => Icon::Left,
-        "↖" => Icon::UpLeft,
-        _ => unreachable!("unexpected direction span: {thin:?}"),
+fn direction_icon(direction: Direction) -> Icon {
+    match direction {
+        Direction::Up => Icon::Up,
+        Direction::UpRight => Icon::UpRight,
+        Direction::Right => Icon::Right,
+        Direction::DownRight => Icon::DownRight,
+        Direction::Down => Icon::Down,
+        Direction::DownLeft => Icon::DownLeft,
+        Direction::Left => Icon::Left,
+        Direction::UpLeft => Icon::UpLeft,
     }
 }
 
@@ -93,7 +92,7 @@ pub(crate) fn rich_line(
     let is_inline = |span: &Span| {
         matches!(
             span.kind,
-            SpanKind::Key | SpanKind::Direction | SpanKind::Icon(_)
+            SpanKind::Key | SpanKind::HoldKey(_) | SpanKind::Direction(_) | SpanKind::Icon(_)
         )
     };
     let Some(first_inline) = spans.iter().position(is_inline) else {
@@ -101,54 +100,43 @@ pub(crate) fn rich_line(
     };
     let keep_text_spacing = spans[first_inline..]
         .iter()
-        .any(|span| matches!(span.kind, SpanKind::Direction | SpanKind::Icon(_)));
+        .any(|span| matches!(span.kind, SpanKind::Direction(_) | SpanKind::Icon(_)));
     let gap = if keep_text_spacing {
         Pixels::ZERO
     } else {
         theme.px(4., scale)
     };
     let mut row = row.flex().flex_wrap().items_center().gap_x(gap);
-    // 젬 구매 안내에서 첫 조합과 떼는 보조 키를 지나 마지막 키만 계속 누른다.
-    let purchase_binding = if spans.iter().any(|s| s.kind == SpanKind::Buy) {
-        spans
-            .iter()
-            .find(|s| s.kind == SpanKind::Key)
-            .map(|s| s.text.clone())
-    } else {
-        None
-    };
     let mut spans = spans.into_iter().peekable();
     while let Some(next) = spans.peek() {
         match next.kind {
-            SpanKind::Key => {
-                let label = spans.next().unwrap().text;
-                let key = if let Some(binding) = &purchase_binding
-                    && binding.rsplit('+').next() == Some(label.as_str())
-                {
+            SpanKind::Key | SpanKind::HoldKey(_) => {
+                let key = if let SpanKind::HoldKey(binding) = next.kind {
                     super::key_hold::hold_key(
-                        &label,
-                        binding,
+                        &next.text,
+                        &binding.label(),
                         crate::copy::hotkey::HoldKind::Long,
                         theme,
                         scale,
                     )
                 } else {
-                    key_combo(&label, theme, scale)
+                    key_combo(&next.text, theme, scale)
                 }
                 .max_w_full()
                 .flex_wrap();
+                spans.next();
                 row = row.child(if keep_text_spacing {
                     key.mx(theme.px(2., scale))
                 } else {
                     key
                 });
             }
-            SpanKind::Direction => {
-                let arrow = spans.next().unwrap();
+            SpanKind::Direction(direction) => {
                 row = row.child(
-                    icon(direction_icon(&arrow.text), font_size)
-                        .text_color(theme.span_color(SpanKind::Direction)),
+                    icon(direction_icon(direction), font_size)
+                        .text_color(theme.span_color(next.kind)),
                 );
+                spans.next();
             }
             SpanKind::Icon(icon) => {
                 spans.next();
@@ -207,21 +195,21 @@ pub(crate) fn single_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Icon, direction_icon, icon_word_end};
+    use super::{Direction, Icon, direction_icon, icon_word_end};
 
     #[test]
     fn direction_icon_preserves_all_eight_headings() {
-        for (thin, expected) in [
-            ("↑", Icon::Up),
-            ("↗", Icon::UpRight),
-            ("→", Icon::Right),
-            ("↘", Icon::DownRight),
-            ("↓", Icon::Down),
-            ("↙", Icon::DownLeft),
-            ("←", Icon::Left),
-            ("↖", Icon::UpLeft),
+        for (direction, expected) in [
+            (Direction::Up, Icon::Up),
+            (Direction::UpRight, Icon::UpRight),
+            (Direction::Right, Icon::Right),
+            (Direction::DownRight, Icon::DownRight),
+            (Direction::Down, Icon::Down),
+            (Direction::DownLeft, Icon::DownLeft),
+            (Direction::Left, Icon::Left),
+            (Direction::UpLeft, Icon::UpLeft),
         ] {
-            assert_eq!(direction_icon(thin), expected);
+            assert_eq!(direction_icon(direction), expected);
         }
     }
 

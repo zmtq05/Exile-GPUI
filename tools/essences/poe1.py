@@ -14,9 +14,13 @@ import re
 import subprocess
 
 if __package__:
-    from .repoe_tables import iter_rows, load_table, parse_args, source_revision, write_output
+    from .repoe_tables import (
+        invalid_mod_text, iter_rows, load_table, parse_args, source_revision, strip_mod_tags, write_output,
+    )
 else:
-    from repoe_tables import iter_rows, load_table, parse_args, source_revision, write_output
+    from repoe_tables import (
+        invalid_mod_text, iter_rows, load_table, parse_args, source_revision, strip_mod_tags, write_output,
+    )
 
 TIERS = ["Whispering", "Muttering", "Weeping", "Wailing", "Screaming", "Shrieking", "Deafening"]
 
@@ -41,15 +45,13 @@ GROUPS = [
     (ARMOUR, "방어구"),
     (JEWELLERY, "장신구"),
 ]
-TAG = re.compile(r"\[([^\[\]|\r\n]+)(?:\|([^\[\]|\r\n]+))?\]")
 
 
 def clean(text):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("missing mod text")
-    text = TAG.sub(lambda m: m[2] or m[1], text)
-    text = " / ".join(text.splitlines())
-    if not text.strip() or re.search(r"[\[\]|\ud800-\udfff]", text):
+    text = " / ".join(strip_mod_tags(text).splitlines())
+    if invalid_mod_text(text):
         raise ValueError(f"invalid mod text: {text!r}")
     return text
 

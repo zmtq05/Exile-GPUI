@@ -8,6 +8,10 @@ use crate::pob::gems;
 /// PoE2 룬·영혼핵·우상의 `ItemClasses` 영어 이름.
 pub const POE2_AUGMENT_CLASS: &str = "Augment";
 
+pub fn is_poe2_augment_class(class_en: &str) -> bool {
+    class_en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemItem {
     Cut(Option<GemId>),
@@ -179,7 +183,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         && class
             .as_ref()
             .and_then(|id| pack.names.item_classes.get(id))
-            .is_some_and(|entry| entry.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS));
+            .is_some_and(|entry| is_poe2_augment_class(&entry.en));
     let (quality, synthesised) = if augment {
         (None, None)
     } else {
@@ -250,9 +254,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
             if candidate != name
                 && let Some(id) = class.as_ref()
                 && let Some(entry) = pack.names.item_classes.get(id)
-                && crate::item_menu::POE2_EQUIPMENT_CLASSES
-                    .iter()
-                    .any(|(en, _)| entry.en.eq_ignore_ascii_case(en))
+                && crate::item_menu::poe2_equipment_class(&entry.en).is_some()
                 && pack.base_in_class(candidate, id).is_some()
             {
                 Some(candidate)

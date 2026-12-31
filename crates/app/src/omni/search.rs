@@ -43,31 +43,38 @@ pub(super) const RUNE_TARGETS: [(&str, &str); 2] = [
 ];
 const POE1_TARGETS: [(&str, &str); 2] = [(PASSIVE_TREE_ID, "패시브 트리"), (BETRAYAL_ID, "배신")];
 
+impl CalibrationTarget {
+    fn builtins(game: Game) -> &'static [(&'static str, &'static str)] {
+        match game {
+            Game::Poe1 => &POE1_TARGETS,
+            Game::Poe2 => &RUNE_TARGETS,
+        }
+    }
+
+    pub(crate) fn is_builtin(id: &str) -> bool {
+        Game::ALL
+            .into_iter()
+            .flat_map(Self::builtins)
+            .any(|&(target, _)| target == id)
+    }
+
+    pub(crate) fn for_game(
+        search: &SearchStrings,
+        game: Game,
+    ) -> impl Iterator<Item = (&str, &str)> {
+        search
+            .detect_lists()
+            .map(|list| (list.id.as_str(), list.name.as_str()))
+            .chain(Self::builtins(game).iter().copied())
+    }
+}
+
 pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<CalibrationTarget> {
-    search
-        .detect_lists()
-        .map(|list| CalibrationTarget {
-            id: list.id.clone(),
-            name: list.name.clone(),
+    CalibrationTarget::for_game(search, game)
+        .map(|(id, name)| CalibrationTarget {
+            id: id.into(),
+            name: name.into(),
         })
-        .chain(
-            RUNE_TARGETS
-                .into_iter()
-                .filter(|_| game == Game::Poe2)
-                .map(|(id, name)| CalibrationTarget {
-                    id: id.into(),
-                    name: name.into(),
-                }),
-        )
-        .chain(
-            POE1_TARGETS
-                .into_iter()
-                .filter(|_| game == Game::Poe1)
-                .map(|(id, name)| CalibrationTarget {
-                    id: id.into(),
-                    name: name.into(),
-                }),
-        )
         .collect()
 }
 
@@ -422,6 +429,12 @@ name = 'Flasks'
             detection_lists(Game::Poe2, &search, OmniModifiers::default()).collect::<Vec<_>>(),
             [("vendor", "Vendor"), ("flasks", "Flasks")],
         );
+        for game in Game::ALL {
+            let lists = CalibrationTarget::for_game(&search, game)
+                .filter(|(id, _)| !CalibrationTarget::is_builtin(id))
+                .collect::<Vec<_>>();
+            assert_eq!(lists, [("vendor", "Vendor"), ("flasks", "Flasks")]);
+        }
     }
 
     #[test]

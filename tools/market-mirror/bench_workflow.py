@@ -7,6 +7,8 @@ import os
 import sys
 import time
 
+CHECK_SCRIPT = "check_snapshots.py"
+
 
 def measure():
     # Start from a small -S parent. Linux can include the parent's resident
@@ -63,23 +65,6 @@ def collect():
         raise AssertionError(f"skipped {len(pending)} requests")
 
 
-CHECK = """import json
-import os
-from pathlib import Path
-from shutil import copyfile
-from build_mirror import FETCH_TYPES, check_groups, check_size
-
-for game in FETCH_TYPES:
-    path = Path("dist") / f"{game}.json"
-    previous = Path("prev") / path.name
-    if not path.exists() and previous.exists():
-        copyfile(previous, path)
-    if os.environ["GAME"] in ("all", game) or path.exists():
-        check_size(game, path.stat().st_size)
-        check_groups(game, json.loads(path.read_bytes())["leagues"])
-"""
-
-
 def run_step(root, module, seed, command, stdin=None):
     import subprocess
 
@@ -101,13 +86,15 @@ def run_step(root, module, seed, command, stdin=None):
 
 
 def run_workflow(root, module, seed, reference, failures):
+    from pathlib import Path
+
     target = root / "dist"
     command = ["bench_workflow.py", "--collect", "--game", "all", "--previous", "prev", "--out-dir", "dist"]
     build = run_step(root, module, seed, command)
     messages = build["messages"]
     if len(messages) != failures or any(b"missing reply" not in msg for msg in messages):
         raise AssertionError("unexpected request failures")
-    check = run_step(root, module, seed, ["-"], root / "check.py")
+    check = run_step(root, module, seed, ["-"], Path(__file__).with_name(CHECK_SCRIPT))
     files = {path.name: path.read_bytes() for path in target.iterdir()}
     if files != reference or check["messages"]:
         raise AssertionError("workflow output changed")
@@ -143,7 +130,6 @@ def benchmark(previous, modules, raw, samples_per_side=40):
                 name = f"{game}.json"
                 (root / "prev" / name).write_bytes((previous / name).read_bytes())
             (root / "bench_workflow.py").write_bytes(script)
-            (root / "check.py").write_text(CHECK, encoding="utf-8")
             offline = mode == "offline"
             responses = {url: None if body is None else body.decode() for url, body in replies.items()}
             scenario = json.dumps([responses, now, offline], ensure_ascii=False)

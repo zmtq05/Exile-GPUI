@@ -2273,6 +2273,35 @@ fn appending_chat_group_preserves_existing_entry_verbatim() {
 }
 
 #[test]
+fn chat_commands_round_trip_with_the_same_normalization_as_validation() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let base = Settings::default();
+    let mut pending = base.clone();
+    pending.chat_macros.groups[0].commands[0] = " /exit ".into();
+    assert!(
+        pending
+            .validate_edits_for_game(&base, base.game, None, resolve)
+            .is_empty()
+    );
+    let saved = save_settings(&file, &base, &pending, resolve).unwrap();
+    assert_eq!(saved.chat_macros.groups[0].commands[0], "/exit");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains(" /exit "));
+    assert_eq!(Settings::parse(&file, &text).unwrap(), saved);
+
+    let mut invalid = saved.clone();
+    invalid.chat_macros.groups[0].commands[0] = "/exit\n".into();
+    assert!(
+        !invalid
+            .validate_edits_for_game(&saved, saved.game, None, resolve)
+            .is_empty()
+    );
+    assert!(save_settings(&file, &saved, &invalid, resolve).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+}
+
+#[test]
 fn chat_macro_settings_round_trip_preserves_comments() {
     let dir = TestDir::new();
     let file = dir.file();

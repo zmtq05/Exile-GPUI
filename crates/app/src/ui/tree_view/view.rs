@@ -4,6 +4,7 @@ use exile_core::{
     input::ActionPhase,
     state::{TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN},
     tree::{
+        ASCENDANCY_COUNT, ascendancy_index,
         data::TreeData,
         sets::{ascendancy_views, diff},
         stage::StagePair,
@@ -23,10 +24,10 @@ const HEADER_PADDING: f32 = 8.;
 const STAGE_CUE_WIDTH: f32 = 40.;
 const OVERVIEW_PADDING: f32 = 6.;
 
-impl TreeScreen {
-    fn ascendancy_index(n: u8) -> Option<usize> {
-        (1..=4).contains(&n).then(|| usize::from(n - 1))
-    }
+type AscendancyDiagrams = [Option<Rc<Diagram>>; ASCENDANCY_COUNT];
+
+fn ascendancy_diagram(views: &AscendancyDiagrams, n: u8) -> Option<&Rc<Diagram>> {
+    views[ascendancy_index(n)?].as_ref()
 }
 
 fn league_label(version: &str) -> impl fmt::Display + '_ {
@@ -61,7 +62,7 @@ pub(super) struct TreeView {
     data: Arc<TreeData>,
     cur: usize,
     pub(super) stage: StageDiagram,
-    ascendancy: [Option<Rc<Diagram>>; 4],
+    ascendancy: AscendancyDiagrams,
     pub(super) held: Vec<TreeScreen>,
     pub(super) opacity: u8,
     pub(super) tree_scale: u8,
@@ -107,7 +108,7 @@ impl TreeView {
         {
             self.ascendancy = Self::ascendancy(session, pair.cur, &data, changed);
             self.held.retain(|screen| match *screen {
-                TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)].is_some(),
+                TreeScreen::Ascendancy(n) => ascendancy_diagram(&self.ascendancy, n).is_some(),
                 TreeScreen::Main | TreeScreen::Overview => true,
             });
             self.data = data;
@@ -155,7 +156,7 @@ impl TreeView {
         cur: usize,
         data: &TreeData,
         changed: Option<&BTreeSet<u32>>,
-    ) -> [Option<Rc<Diagram>>; 4] {
+    ) -> AscendancyDiagrams {
         let specs = &session.active_pob().expect("검사한 PoB").specs;
         let version = &specs[cur].tree_version;
         let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
@@ -167,7 +168,7 @@ impl TreeView {
         match phase {
             ActionPhase::Press => {
                 if let TreeScreen::Ascendancy(n) = screen
-                    && TreeScreen::ascendancy_index(n).is_none_or(|i| self.ascendancy[i].is_none())
+                    && ascendancy_diagram(&self.ascendancy, n).is_none()
                 {
                     return false;
                 }
@@ -195,9 +196,9 @@ impl Render for TreeView {
         let screen = self.screen();
         let diagram = Rc::clone(match screen {
             TreeScreen::Main | TreeScreen::Overview => &self.stage.main,
-            TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)]
-                .as_ref()
-                .expect("선택한 전직 화면"),
+            TreeScreen::Ascendancy(n) => {
+                ascendancy_diagram(&self.ascendancy, n).expect("선택한 전직 화면")
+            }
         });
         let overview = screen == TreeScreen::Overview;
         // The overview panel has a fixed size, so the diagram is fitted inside it.
@@ -259,12 +260,12 @@ impl TreeHeaderView {
     ) -> impl Iterator<Item = HeaderLabel> {
         use HeaderPart::{Next, Previous, Text};
 
+        const ASCENDANCY_LABELS: [&str; ASCENDANCY_COUNT] =
+            ["전직 1", "전직 2", "전직 3", "전직 4"];
         let mode = match tree.screen() {
             TreeScreen::Main => None,
             TreeScreen::Overview => Some("전체"),
-            TreeScreen::Ascendancy(n) => {
-                Some(["전직 1", "전직 2", "전직 3", "전직 4"][usize::from(n - 1)])
-            }
+            TreeScreen::Ascendancy(n) => ascendancy_index(n).map(|i| ASCENDANCY_LABELS[i]),
         };
         let context = layout != HeaderLayout::Compact;
         let cues = layout == HeaderLayout::Full;

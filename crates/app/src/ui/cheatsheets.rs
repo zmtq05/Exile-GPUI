@@ -33,7 +33,7 @@ use super::{
     drag_handle::primary_press,
     guide_hint::{DecodedPicture, load_picture},
     keep_all::keep_all,
-    rank_digit::RankDigit,
+    rank_digit::RankHover,
     theme::{self, Theme},
     widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, OverlayMessage},
 };
@@ -273,8 +273,7 @@ pub struct CheatSheetView {
     scroll: ScrollHandle,
     tabs_scroll: ScrollHandle,
     ranks: Option<RewardRanks>,
-    cell_hover: Option<RankCell>,
-    ranked: Option<RankDigit<RankCell>>,
+    rank: RankHover<RankCell>,
     preset_revision: u64,
     reset_hold: HoldConfirm<()>,
     drag_enabled: bool,
@@ -301,14 +300,8 @@ impl CheatSheetView {
         },
     };
 
-    fn rank_digit_id(&self) -> Option<u64> {
-        self.ranked.as_ref().map(|digit| digit.id)
-    }
-
     fn resolve_rank_digit(&self, id: u64, preset: &str, revision: u64) -> Option<RankCell> {
-        self.ranked
-            .as_ref()?
-            .resolve(id, self.rank_target(), preset, revision)
+        self.rank.resolve(id, self.rank_target(), preset, revision)
     }
 
     pub fn with_presets(mut self, presets: Vec<crate::presets::PresetChip>, revision: u64) -> Self {
@@ -326,7 +319,7 @@ impl CheatSheetView {
         self.preset_revision = revision;
         if switched {
             // GPUI는 바뀐 호버만 알리므로, 커서가 그대로인 칸은 남겨 다음 숫자를 받는다.
-            self.ranked = None;
+            self.rank.release();
             self.reset_hold.clear();
         }
         switched
@@ -361,8 +354,7 @@ impl CheatSheetView {
             scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             ranks: None,
-            cell_hover: None,
-            ranked: None,
+            rank: RankHover::new(),
             preset_revision: 0,
             reset_hold: HoldConfirm::default(),
             drag_enabled: false,
@@ -395,7 +387,7 @@ impl CheatSheetView {
 
     /// The reward under the cursor that the 1~4 keys would rank, if the sheet still shows it.
     pub fn rank_target(&self) -> Option<RankCell> {
-        self.cell_hover.filter(|&cell| self.shows_rank_cell(cell))
+        self.rank.hovered.filter(|&cell| self.shows_rank_cell(cell))
     }
 
     fn shows_rank_cell(&self, cell: RankCell) -> bool {
@@ -513,42 +505,12 @@ impl CheatSheetView {
     }
 
     fn drop_hidden_hover(&mut self, cx: &mut Context<Self>) {
-        if self
-            .cell_hover
-            .is_some_and(|cell| !self.shows_rank_cell(cell))
-        {
-            self.cell_hover = None;
-            if self.ranked.take().is_some() {
+        if self.rank.hovered.is_some() && self.rank_target().is_none() {
+            self.rank.hovered = None;
+            if self.rank.release() {
                 cx.emit(CheatSheetEvent::Hover(None));
             }
         }
-    }
-
-    fn hover_cell(&mut self, cell: RankCell, hovered: bool, cx: &mut Context<Self>) {
-        if hovered {
-            self.cell_hover = Some(cell);
-        } else if self.cell_hover == Some(cell) {
-            self.cell_hover = None;
-        } else {
-            return;
-        }
-        cx.notify();
-    }
-
-    fn sync_ranked(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let ranked = self
-            .cell_hover
-            .filter(|_| self.active_tab == ActiveTab::Builtin(SheetTab::Betrayal))
-            .filter(|_| window.is_window_hovered());
-        if self.ranked.as_ref().map(|digit| digit.target) != ranked {
-            self.arm_rank_digit(ranked);
-            cx.emit(CheatSheetEvent::Hover(self.rank_digit_id()));
-        }
-    }
-
-    fn arm_rank_digit(&mut self, ranked: Option<RankCell>) {
-        self.ranked =
-            ranked.and_then(|cell| RankDigit::new(cell, &self.presets, self.preset_revision));
     }
 
     fn replace_user_sheets(&mut self, sheets: Vec<UserSheetEntry>) {
@@ -1041,7 +1003,9 @@ fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'
             })
             .id(("cheatsheet-rank-cell", target.row * 8 + col))
             .on_hover(target.cx.listener(move |view, hovered: &bool, _, cx| {
-                view.hover_cell(rank_cell, *hovered, cx);
+                if view.rank.hover(rank_cell, *hovered) {
+                    cx.notify();
+                }
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -1144,7 +1108,13 @@ impl Render for CheatSheetView {
         // Leaving the window refreshes it, so this also releases the rank keys then. A filter
         // or tab change can hide the hovered reward without a hover-out event.
         self.drop_hidden_hover(cx);
-        self.sync_ranked(window, cx);
+        if self.rank.sync(
+            window.is_window_hovered(),
+            &self.presets,
+            self.preset_revision,
+        ) {
+            cx.emit(CheatSheetEvent::Hover(self.rank.id()));
+        }
         self.sync_digits(window, cx);
         self.sync_typing(window, cx);
         if self.reset_hold.is_animating(cx.background_executor().now()) {
@@ -1323,7 +1293,7 @@ impl Render for CheatSheetView {
         let (rows, search_label) = self.visible_rows(tab);
         let customized = betrayal && self.ranks.is_some();
         let revision = self.preset_revision;
-        let hovered = self.cell_hover;
+        let hovered = self.rank.hovered;
         let cx_ref: &Context<Self> = cx;
         let summary = sheet.summary;
         let info_button = div()
@@ -1751,7 +1721,7 @@ impl CheatSheetWindow {
         self.rank_hover = id.filter(|&id| {
             self.window
                 .handle()
-                .read_with(&*cx, |view, _| view.rank_digit_id() == Some(id))
+                .read_with(&*cx, |view, _| view.rank.id() == Some(id))
                 .unwrap_or(false)
         });
     }
@@ -1929,12 +1899,16 @@ fn each_betrayal_reward_arms_its_own_digit_id() {
     );
     let mut last = None;
     for cell in [RankCell { row: 2, col: 2 }, RankCell { row: 0, col: 0 }] {
-        view.cell_hover = Some(cell);
-        view.arm_rank_digit(Some(cell));
-        let id = view.rank_digit_id().unwrap();
-        assert_ne!(last, Some(id));
+        view.rank.hover(cell, true);
+        if let Some((previous, _)) = last {
+            assert!(!view.rank.hover(previous, false));
+        }
+        assert!(view.rank.sync(true, &view.presets, view.preset_revision));
+        let id = view.rank.id().unwrap();
+        assert_ne!(last.map(|(_, id)| id), Some(id));
+        assert!(!view.rank.sync(true, &view.presets, view.preset_revision));
         assert_eq!(view.resolve_rank_digit(id, "a", 0), Some(cell));
-        last = Some(id);
+        last = Some((cell, id));
     }
     assert_eq!(RankCell { row: 999, col: 0 }.key(), None);
 }
@@ -1949,18 +1923,17 @@ fn delayed_rank_digit_cannot_follow_a_betrayal_preset_switch() {
     let mut view =
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_presets(vec![chip("a")], 0);
     let cell = RankCell { row: 0, col: 0 };
-    view.cell_hover = Some(cell);
-    view.arm_rank_digit(Some(cell));
-    let digit = view.rank_digit_id().unwrap();
+    view.rank.hover(cell, true);
+    view.rank.sync(true, &view.presets, view.preset_revision);
+    let digit = view.rank.id().unwrap();
     assert_eq!(view.resolve_rank_digit(digit, "a", 0), Some(cell));
     assert_eq!(view.resolve_rank_digit(digit, "a", 2), None);
     assert_eq!(view.resolve_rank_digit(digit, "b", 0), None);
     assert!(view.set_betrayal_presets(vec![chip("b")], 1));
-    view.cell_hover = Some(cell);
-    view.arm_rank_digit(Some(cell));
+    view.rank.sync(true, &view.presets, view.preset_revision);
     assert_eq!(view.resolve_rank_digit(digit, "b", 1), None);
     assert_eq!(
-        view.resolve_rank_digit(view.rank_digit_id().unwrap(), "b", 1),
+        view.resolve_rank_digit(view.rank.id().unwrap(), "b", 1),
         Some(cell)
     );
 }
@@ -1975,11 +1948,11 @@ fn switching_betrayal_presets_releases_queued_digit_target() {
     let mut view =
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_presets(vec![chip("a")], 0);
     let cell = RankCell { row: 0, col: 0 };
-    view.cell_hover = Some(cell);
-    view.arm_rank_digit(Some(cell));
-    let queued = view.rank_digit_id().unwrap();
+    view.rank.hover(cell, true);
+    view.rank.sync(true, &view.presets, view.preset_revision);
+    let queued = view.rank.id().unwrap();
     assert!(view.set_betrayal_presets(vec![chip("b")], 1));
-    assert_eq!(view.ranked, None);
+    assert_eq!(view.rank.id(), None);
     assert_eq!(view.resolve_rank_digit(queued, "b", 1), None);
     assert_eq!(view.rank_target(), Some(cell));
 }

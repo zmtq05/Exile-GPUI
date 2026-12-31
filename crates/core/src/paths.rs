@@ -34,6 +34,14 @@ pub fn datapack_dir_name(game: Game) -> &'static str {
     }
 }
 
+pub fn previous_datapack_dir_name(game: Game) -> String {
+    format!("{}.prev", datapack_dir_name(game))
+}
+
+pub fn staged_datapack_dir_name(game: Game) -> String {
+    format!("{}.staged", datapack_dir_name(game))
+}
+
 pub fn bundled_datapack_dir(exe_dir: &Path, game: Game) -> Option<PathBuf> {
     let dir = exe_dir.join(datapack_dir_name(game));
     dir.is_dir().then_some(dir)

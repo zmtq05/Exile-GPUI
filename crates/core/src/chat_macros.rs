@@ -187,10 +187,15 @@ impl ChatMacros {
 
 fn chat_groups<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ChatGroup>, D::Error> {
     let groups = Vec::<ChatGroup>::deserialize(d)?;
-    if groups.len() > MAX_CHAT_GROUPS {
-        return Err(de::Error::custom("채팅 명령 묶음은 최대 9개입니다"));
-    }
+    check_group_count(&groups).map_err(de::Error::custom)?;
     Ok(groups)
+}
+
+pub(crate) fn check_group_count(groups: &[ChatGroup]) -> Result<(), &'static str> {
+    if groups.len() > MAX_CHAT_GROUPS {
+        return Err("채팅 명령 묶음은 최대 9개입니다");
+    }
+    Ok(())
 }
 
 fn group_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -211,19 +216,19 @@ pub fn check_group_name(name: &str) -> Result<(), &'static str> {
 
 fn group_commands<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     let mut commands = Vec::<String>::deserialize(d)?;
-    normalize_commands(&mut commands).map_err(de::Error::custom)?;
-    Ok(commands)
-}
-
-pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static str> {
-    if commands.len() > MAX_CHAT_COMMANDS {
-        return Err("그룹당 명령은 최대 9개입니다");
-    }
-    for command in commands {
-        let normalized = normalize_command(command)?;
+    check_command_count(&commands).map_err(de::Error::custom)?;
+    for command in &mut commands {
+        let normalized = normalize_command(command).map_err(de::Error::custom)?;
         if normalized != command {
             *command = normalized.to_owned();
         }
+    }
+    Ok(commands)
+}
+
+pub(crate) fn check_command_count(commands: &[String]) -> Result<(), &'static str> {
+    if commands.len() > MAX_CHAT_COMMANDS {
+        return Err("그룹당 명령은 최대 9개입니다");
     }
     Ok(())
 }
