@@ -5,7 +5,7 @@ description: "TLC for overlay.rs, HWND creation and adoption, deferred and trans
 
 # Overlay pipeline
 
-Source baseline `9cef00be2d15`. See the [source audit and counterexamples](../../../tools/formal-traces/overlay-pipeline/AUDIT.md). Recheck the source-to-model mapping before advancing it.
+Source baseline `9cef00be2d15`. Recheck the source-to-model mapping before advancing it.
 
 맵 기록 창은 최초 배치 영역의 위쪽을 유지하고 내용에 맞춰 높이만 줄인다. 위치 계산은 Rust 테스트에서 확인한다. 중복 실행 시 설정 열기와 화면별 크기 변경은 숨긴 창을 인수한 뒤 측정하고 배치를 미뤘다가 처음 표시하는 순서나 트레이 갱신 재시도를 바꾸지 않는다.
 
@@ -72,7 +72,7 @@ try {
 - **ConfirmedMeansVisible.** The model records confirmation and visibility from the same native show result. In the full config, a retained hidden window may retry on one eligible tick. `NextTick` resets both attempts and measurement.
 - **LiveForegroundBeforeShow.** Fixed panels use cached foreground for desired visibility, measure placement, then sample live foreground immediately before the native show. If focus was lost, the show callback returns false and leaves the panel eligible to retry. See `panels.rs` (`sync_panels`) and `windows.rs` (`show_panel`, `confirm_panel_placement`).
 - **VerifiedPlacementBeforeShow.** A final mismatch or unreadable rectangle defers first show. In scratch, allowing `Gem` through `CanShow` without a match reproduces the six-transition violation after `FlushRetry`.
-- **`RetryFailedMove`와 `SkipVerifiedMove`**. 별도 사본에서 실측 실패 후 A를 기억시키면 `RetryFailedMove`가, 성공한 위치도 버리면 `SkipVerifiedMove`가 위반된다. 두 실행 모두 TLC 종료 코드 12를 확인했다. 전체 설정에서 서로 다른 상태 4,522개, 흐름 설정에서 220개를 탐색했다.
+- **`RetryFailedMove`와 `SkipVerifiedMove`**. 별도 사본에서 실측 실패 후 A를 기억시키면 `RetryFailedMove`가, 성공한 위치도 버리면 `SkipVerifiedMove`가 위반된다. 두 실행 모두 TLC 종료 코드 12를 확인했다.
 - **`OneShotOwnsOnlyShownWindow`.** In scratch, keeping the window after a failed adoption, a skipped show, or a failed show violates it. Letting `OneShot` through `CanShow` without a match violates `VerifiedPlacementBeforeShow`, and `SkipLiveCheck = {"OneShot"}` violates `LiveForegroundBeforeShow`.
 
 Both TLC configurations passed with `SkipLiveCheck = {}`. In a scratch config, set `SkipLiveCheck = {"Fixed"}` to reproduce the six-transition `LiveForegroundBeforeShow` counterexample in either configuration. In-game focus changes and native show failures [미검증].

@@ -26,7 +26,7 @@ description: "TLC for startup, restart tokens, single-instance locks, app/datapa
 
 ## Coverage Record
 
-- **Coverage baseline:** `2150aa53`. [경로별 소스 대조와 반례](../../../tools/formal-traces/startup-datapack/AUDIT.md)를 확인한다.
+- **Coverage baseline:** `2150aa53`.
 - 중복 실행 시 기존 창에 보내는 알림과 글꼴 등록은 모델 범위 밖이다. 인스턴스 잠금과 재시작 인계, 실행 파일과 팩 교체 및 복구, 시작 창의 취소와 재시도 순서는 같다.
 - **Covered files:**
   - `crates/app/src/restart.rs` (`RestartRequest`, `RESTART_ENV`, `take_from_env`, `may_check_single_instance`, `restart_token`, `spawn_updated`, `spawn_without_settings`)
@@ -49,7 +49,7 @@ Advance the coverage baseline after confirming that the model describes the cove
 
 ## How to Run
 
-`bash tools/formal-traces/run.sh --negative startup-datapack`은 [합성 ZIP과 임시 폴더에서 관측한 결과](../../../tools/formal-traces/startup-datapack/README.md)를 재생한다.
+`bash tools/formal-traces/run.sh --negative startup-datapack`은 합성 ZIP과 임시 폴더에서 관측한 결과([Rust 시험](../../../crates/core/tests/formal_traces/startup_datapack.rs))를 재생한다.
 
 Read every TLC result and render the state diagram with the pstack `/statechart` skill on `.agents/skills/startup-datapack/spec/StartupDatapack.tla` using the companion view `.agents/skills/startup-datapack/spec/view.mjs`, writing output to a fresh scratch directory outside the repository.
 
@@ -91,6 +91,15 @@ try {
 
 ## Bounds and Exclusions
 
+### 트레이스가 가정하는 것
+
+- 앱 교체에는 실행할 수 없는 짧은 문자열 파일을 쓴다. 새 프로세스의 시작 결과, 실행 파일의 버전 응답 성공, 작업자의 재시도 선택은 시험이 정한 입력이다.
+- 네트워크, 인스턴스 잠금, 작업자 일정과 폴더 이동의 중간 단계는 모델로만 진행한다. Windows 파일 잠금과 동시 변경은 재현하지 않는다.
+- 취소 시점은 셋으로 나눈다. 압축을 풀기 전, 검증 직후 표시를 쓰는 동안, 표시를 쓴 뒤다. 어느 경우든 취소 처리 뒤 `apply_staged`가 적용할 대상을 찾지 못해야 한다.
+
+### 모델의 범위
+
+
 - 일반 시작과 설정·게임 전환 재시작, 부모 대기, 단일 실행 잠금, 진행 창의 취소와 교체 경쟁, 시도별 다운로드 횟수, 실패 뒤 재시도·종료를 검사한다. 사용 중인 팩의 없음·정상·손상·경로 차단과 백업의 없음·정상·손상·경로 차단을 조합한다. `BlockedBackupPreserved`는 현재 경로나 백업 경로가 교체 대상이 아니면 백업이 보존되는지 검사한다. 설정을 읽지 못하거나 가이드·백업이 관리 경로에 있으면 갱신과 복구를 보류한다. 이 경우와 읽을 수 있는 정션은 `live = "blocked"`에서 시작에 성공할 수 있다. 다시 시도하면 예약 팩부터 확인한다.
 - 예약 팩의 검증에 성공하면 설치와 같은 교체·원복 전이를 쓴다. `StagedSwapKeepsBackup`은 예약 팩 교체가 성공을 반환한 상태에서 백업이 남는지 확인한다. `FinishStaged`에서 `StagedBackupUntilReload`가 같은 백업을 다시 확인한다. `ExistingBackupSurvivesDisplacement`는 현재 팩을 별도 임시 폴더로 옮길 때 기존 백업이 그대로 남는지 검사한다. `LiveRestoredOnFailedSwap`은 원복 실패 시 원본을 옮긴 바로 그 위치를 검사한다. 기존 백업이 있는 경우 원본은 별도 임시 폴더에 남아야 한다. `NoDownloadOnBlockedPath`는 시작 시 현재 팩이나 백업 경로가 막혔을 때의 다운로드와 교체를 금지한다.
 - `should_promote_live_to_previous`가 현재 팩만 읽을 수 있다고 판단하면 손상된 백업부터 임시 폴더로 옮긴다. `ParkDamagedBackup` 이후 백업 자리가 비므로 `had_prev`가 거짓이 되고 정상 팩을 `.prev`에 보관한다. `HealthyLiveBecomesBackup`이 이 순서와 정상 팩의 위치를 확인한다. `DiskSwapOwnsCommit`은 예약 적용과 백업 복구에서도 취소보다 커밋이 먼저 확정됐는지 검사한다.
@@ -108,7 +117,7 @@ try {
 
 ## Mutation checks
 
-상태 29,656개를 생성하고 서로 다른 16,606개를 검사했다. 별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
+별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
 
 | 변경 | 위반한 규칙 |
 | --- | --- |
