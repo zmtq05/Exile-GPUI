@@ -157,10 +157,7 @@ impl GemCutView {
             .iter()
             .take(sets.len())
             .position(|&checked| checked)
-            .or_else(|| {
-                let id = pob.active_skill_set?;
-                pob.skill_sets.iter().position(|set| set.id == id)
-            });
+            .or_else(|| pob.active_skill_set_index());
         let selected = current
             .or(fallback)
             .filter(|&index| !sets[index].groups.is_empty())

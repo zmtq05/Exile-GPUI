@@ -547,13 +547,18 @@ fn fixed_build_has_nine_sets_and_nine_specs() {
 
 #[test]
 fn skill_set_ids_keep_document_order() {
-    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
+    let mut pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
     assert_eq!(
         pob.skill_sets.iter().map(|set| set.id).collect::<Vec<_>>(),
         [6, 7, 8, 4, 5, 1, 3, 2, 9],
     );
     assert_eq!(pob.active_skill_set, Some(1));
+    assert_eq!(pob.active_skill_set_index(), Some(5));
     assert_eq!(pob.skill_sets[5].title.as_str(), "Early Game");
+    for id in [None, Some(99)] {
+        pob.active_skill_set = id;
+        assert_eq!(pob.active_skill_set_index(), None);
+    }
 }
 
 const ENCODED_BUILDS: [&str; 5] = [

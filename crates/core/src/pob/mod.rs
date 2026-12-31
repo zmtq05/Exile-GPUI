@@ -17,6 +17,14 @@ use crate::game::Game;
 use crate::guide::Bandit;
 use crate::ids::{AscendancyId, ClassId, GemId};
 
+const ACT_WORDS: [&str; 3] = ["acts", "act", "액트"];
+const LEVEL_WORDS: [&str; 7] = ["levels", "level", "lvls", "lvl", "lv", "레벨", "렙"];
+
+fn split_leading_digits(text: &str) -> Option<(&str, &str)> {
+    let end = text.bytes().take_while(u8::is_ascii_digit).count();
+    (end > 0).then(|| text.split_at(end))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pob {
     pub game: Game,
@@ -73,12 +81,32 @@ pub struct SkillSet {
     pub groups: Vec<SkillGroup>,
 }
 
+impl SkillSet {
+    fn index_by_id(sets: &[Self], id: u32) -> Option<usize> {
+        sets.iter().position(|set| set.id == id)
+    }
+
+    pub(crate) fn enabled_groups(&self) -> impl Iterator<Item = &SkillGroup> {
+        self.groups.iter().filter(|group| group.enabled)
+    }
+
+    pub(crate) fn enabled_gems(&self) -> impl Iterator<Item = &PobGem> {
+        self.enabled_groups().flat_map(SkillGroup::enabled_gems)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillGroup {
     pub enabled: bool,
     pub label: String,
     pub slot: Option<String>,
     pub gems: Vec<PobGem>,
+}
+
+impl SkillGroup {
+    pub(crate) fn enabled_gems(&self) -> impl Iterator<Item = &PobGem> {
+        self.gems.iter().filter(|gem| gem.enabled)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +148,10 @@ pub struct PobWarning {
 }
 
 impl Pob {
+    pub fn active_skill_set_index(&self) -> Option<usize> {
+        SkillSet::index_by_id(&self.skill_sets, self.active_skill_set?)
+    }
+
     /// The gem behind PoB's main skill, when PoB picked the group's first active skill.
     ///
     /// `mainActiveSkill` counts granted effects, not gems, and one gem can grant several (a Vaal
@@ -134,15 +166,7 @@ impl Pob {
         if active_skill != 1 {
             return None;
         }
-        for gem in self
-            .skill_sets
-            .get(set)?
-            .groups
-            .get(group)?
-            .gems
-            .iter()
-            .filter(|gem| gem.enabled)
-        {
+        for gem in self.skill_sets.get(set)?.groups.get(group)?.enabled_gems() {
             let id = gem.gem.as_ref()?;
             if !pack.gems.get(id)?.support {
                 return Some(id);

@@ -77,12 +77,11 @@ pub fn for_set<'a>(
     let mut groups = Vec::new();
     let mut all_targets = Vec::new();
     let mut has_candidates_of_kind = false;
-    for group in set.groups.iter().filter(|group| group.enabled) {
-        let mut enabled = group.gems.iter().filter(|entry| entry.enabled);
+    for group in set.enabled_groups() {
         let start = all_targets.len();
         let mut gems = Vec::new();
         let mut has_target = false;
-        for entry in enabled.clone() {
+        for entry in group.enabled_gems() {
             let id = entry.gem.as_ref();
             let gem = id.and_then(|id| pack.gems.get(id));
             let matching = id.zip(gem).filter(|(_, gem)| kind_matches(gem, kind));
@@ -113,7 +112,8 @@ pub fn for_set<'a>(
         }
         let patterns = korean_gem_regex(all_targets[start..].iter().copied())?;
         let label = if kind == GemKind::Support && group.label.trim().is_empty() {
-            enabled
+            group
+                .enabled_gems()
                 .find_map(|entry| {
                     let gem = pack.gems.get(entry.gem.as_ref()?)?;
                     (kind_matches(gem, GemKind::Skill) || kind_matches(gem, GemKind::Spirit))
@@ -176,10 +176,7 @@ pub fn attribute_summary<'a>(
     let mut summary = AttributeSummary::default();
     let gems = sets
         .into_iter()
-        .flat_map(|set| &set.groups)
-        .filter(|group| group.enabled)
-        .flat_map(|group| &group.gems)
-        .filter(|gem| gem.enabled)
+        .flat_map(SkillSet::enabled_gems)
         .filter_map(|gem| Some((pack.gems.get(gem.gem.as_ref()?)?, gem.level)));
     for (gem, target_level) in gems {
         let demand = match gem.color {

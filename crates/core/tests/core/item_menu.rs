@@ -1418,7 +1418,13 @@ fn poe2_augment_unknown_family_keeps_the_class_page() {
 
 #[test]
 fn poe2_armour_with_shared_name_uses_copied_defences() {
-    for (props, suffix) in [("회피: 384", "dex"), ("방어도: 384", "str"), ("", "str")] {
+    for (props, suffix) in [
+        ("회피: 384", "dex"),
+        ("방어도: 384", "str"),
+        ("방어도: 100\n회피: 80\n에너지 보호막: 40", "str_dex_int"),
+        ("막기 확률: 20%", "str"),
+        ("", "str"),
+    ] {
         let menu = poe2_menu("갑옷", "일반", "룬숙련 탐욕스러운 사슬옷", props);
         link(
             &menu,

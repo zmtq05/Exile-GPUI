@@ -38,9 +38,11 @@ impl fmt::Display for TreeVersionError {
             }
             Self::UnsupportedVariant(version) => write!(f, "지원하지 않는 트리 종류: {version}"),
             Self::Missing { version, available } => {
-                f.write_str("트리 버전 ")?;
-                write_league(f, version)?;
-                f.write_str("이 데이터 팩에 없음(있는 버전: ")?;
+                write!(
+                    f,
+                    "트리 버전 {}이 데이터 팩에 없음(있는 버전: ",
+                    league_label(version)
+                )?;
                 if available.is_empty() {
                     f.write_str("없음")?;
                 }
@@ -48,7 +50,7 @@ impl fmt::Display for TreeVersionError {
                     if i != 0 {
                         f.write_str(", ")?;
                     }
-                    write_league(f, version)?;
+                    write!(f, "{}", league_label(version))?;
                 }
                 f.write_str(")")
             }
@@ -58,11 +60,11 @@ impl fmt::Display for TreeVersionError {
 
 impl std::error::Error for TreeVersionError {}
 
-fn write_league(f: &mut fmt::Formatter<'_>, version: &str) -> fmt::Result {
-    match version.split_once('_') {
+pub fn league_label(version: &str) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| match version.split_once('_') {
         Some((major, minor)) => write!(f, "{major}.{minor}"),
         None => f.write_str(version),
-    }
+    })
 }
 
 type OrderedDigits<'a> = (usize, &'a str);

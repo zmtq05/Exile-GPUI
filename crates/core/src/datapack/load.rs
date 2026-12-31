@@ -164,7 +164,6 @@ type ClassBases = HashMap<char, Vec<IndexedBase>>;
 pub(crate) struct Indexes {
     base_by_ko: BTreeMap<String, KoBase>,
     /// 소문자로 바꾼 영어 이름 → 한국어 이름. 같은 이름이 여럿이면 ID가 앞선 것이다.
-    /// 창고 시세만 쓰므로 처음 찾을 때 만든다.
     ko_by_en: OnceLock<HashMap<String, String>>,
     pub(crate) rune_names: OnceLock<Arc<crate::rune_ninja::PriceNames>>,
     bases_by_class: HashMap<ItemClassId, ClassBases>,

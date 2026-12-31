@@ -8,14 +8,14 @@ const SPECIAL: [&str; 4] = [
     "Essence of Horror",
     "Essence of Delirium",
 ];
-const TIERS: [&str; 7] = [
-    "Whispering",
-    "Muttering",
-    "Weeping",
-    "Wailing",
-    "Screaming",
-    "Shrieking",
-    "Deafening",
+pub(crate) const TIERS: [&str; 7] = [
+    "whispering",
+    "muttering",
+    "weeping",
+    "wailing",
+    "screaming",
+    "shrieking",
+    "deafening",
 ];
 
 /// PoE2 1.0 에센스·합금이 붙이는 속성. poe2db.tw/kr/Essence(1.0.0 기준)를 옮겼다.
@@ -223,9 +223,7 @@ pub fn poe1_table(item: &ItemText, pack: &DataPack) -> Option<EssenceTable> {
 
 fn poe1_tier_family(lower: &str) -> Option<(usize, &str)> {
     let (tier, family) = lower.split_once(" essence of ")?;
-    let index = TIERS
-        .iter()
-        .position(|label| label.eq_ignore_ascii_case(tier))?;
+    let index = TIERS.iter().position(|&label| label == tier)?;
     Some((index, family))
 }
 
@@ -300,12 +298,7 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
     if matches!(family, "misery" | "envy" | "dread" | "scorn") {
         notes.push("몬스터 타락 시 특수 에센스로 변환 가능".into());
         for english in SPECIAL {
-            let name = pack
-                .items
-                .bases
-                .values()
-                .find(|base| base.en.eq_ignore_ascii_case(english) && !base.ko.is_empty())
-                .map_or(english, |base| base.ko.as_str());
+            let name = pack.base_ko_by_en(english).unwrap_or(english);
             notes.push(name.into());
         }
     } else {

@@ -1,8 +1,9 @@
-use super::decode::decode;
+use super::{
+    ACT_WORDS, LEVEL_WORDS, decode::decode, milestones::latest_started, split_leading_digits,
+};
 
 pub const MAX_NOTE_CHARS: usize = 64 * 1024;
 const MAX_HEADING_CHARS: usize = 40;
-pub(super) const LEVEL_WORDS: [&str; 7] = ["levels", "level", "lvls", "lvl", "lv", "레벨", "렙"];
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NoteSpan {
@@ -41,44 +42,26 @@ pub struct PobNotes {
     pub sections: Vec<NoteSection>,
 }
 
-impl SectionKey {
-    fn act(self) -> Option<u32> {
-        match self {
-            Self::Act(act) => Some(u32::from(act)),
-            Self::Level(_) => None,
-        }
-    }
-
-    fn level(self) -> Option<u32> {
-        match self {
-            Self::Level(level) => Some(level),
-            Self::Act(_) => None,
-        }
-    }
-}
-
 impl PobNotes {
     pub fn current_section(&self, act: u8, level: Option<u32>) -> Option<usize> {
-        let highest_reached = |start: fn(SectionKey) -> Option<u32>, reached: u32| {
-            self.sections
-                .iter()
-                .enumerate()
-                .filter_map(|(index, section)| {
-                    let threshold = start(section.key?)?;
-                    (threshold <= reached).then_some((threshold, index))
-                })
-                .max()
-                .map(|(_, index)| index)
-        };
         let has_act_headings = self
             .sections
             .iter()
-            .any(|section| section.key.and_then(SectionKey::act).is_some());
-        if has_act_headings {
-            highest_reached(SectionKey::act, u32::from(act))
+            .any(|section| matches!(section.key, Some(SectionKey::Act(_))));
+        let reached = if has_act_headings {
+            u32::from(act)
         } else {
-            highest_reached(SectionKey::level, level?)
-        }
+            level?
+        };
+        let starts = self.sections.iter().enumerate().map(|(index, section)| {
+            let start = match section.key {
+                Some(SectionKey::Act(act)) => Some(u32::from(act)),
+                Some(SectionKey::Level(level)) if !has_act_headings => Some(level),
+                _ => None,
+            };
+            (index, start)
+        });
+        latest_started(starts, reached)
     }
 
     /// The heading text of a section that starts exactly at `level`.
@@ -278,13 +261,13 @@ fn heading_key(line: &str) -> Option<SectionKey> {
         let rest = lower
             .strip_prefix(prefix)?
             .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '.' | ':'));
-        let count = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if count == 0 || !heading_end(rest[count..].trim_start()) {
+        let (digits, rest) = split_leading_digits(rest)?;
+        if !heading_end(rest.trim_start()) {
             return None;
         }
-        rest[..count].parse().ok()
+        digits.parse().ok()
     };
-    for prefix in ["acts", "act", "액트"] {
+    for prefix in ACT_WORDS {
         if let Some(act) = number_after(prefix) {
             return u8::try_from(act).ok().map(SectionKey::Act);
         }
@@ -294,19 +277,11 @@ fn heading_key(line: &str) -> Option<SectionKey> {
             return Some(SectionKey::Level(level));
         }
     }
-    let count = lower.bytes().take_while(u8::is_ascii_digit).count();
-    if count == 0 {
-        return None;
-    }
-    let digits = &lower[..count];
-    let mut rest = lower[count..].trim_start();
+    let (digits, rest) = split_leading_digits(&lower)?;
+    let mut rest = rest.trim_start();
     if let Some(end) = rest.strip_prefix(['~', '-', '–', '—']) {
-        let end = end.trim_start();
-        let count = end.bytes().take_while(u8::is_ascii_digit).count();
-        if count == 0 {
-            return None;
-        }
-        rest = end[count..].trim_start();
+        let (_, after) = split_leading_digits(end.trim_start())?;
+        rest = after.trim_start();
     }
     if let Some(after) = rest.strip_prefix('막')
         && (after.starts_with(char::is_whitespace) || heading_end(after))
@@ -410,6 +385,14 @@ mod tests {
     }
 
     #[test]
+    fn act_ties_use_the_last_heading_even_without_a_level() {
+        let notes = parse_notes("Act 3\nAct 3: gear\nAct 2\n레벨 3\nAct 5").unwrap();
+        assert_eq!(notes.current_section(4, None), Some(1));
+        assert_eq!(notes.current_section(4, Some(3)), Some(1));
+        assert_eq!(notes.current_section(1, Some(3)), None);
+    }
+
+    #[test]
     fn nonbreaking_space_in_act_heading_preserves_navigation() {
         let notes = parse_notes("Act 1\nAct\u{a0}2\nAct 3").unwrap();
         let current = notes.current_section(2, None).unwrap();
@@ -470,6 +453,17 @@ mod tests {
         let notes = parse_notes("레벨 1\n[== Act 3 ==]\n장비 교체").unwrap();
         assert_eq!(notes.current_section(2, Some(30)), None);
         assert_eq!(notes.current_section(3, Some(30)), Some(1));
+    }
+
+    #[test]
+    fn only_the_start_of_a_note_range_must_fit_its_key() {
+        assert_eq!(
+            heading_key("12-4294967296레벨"),
+            Some(SectionKey::Level(12))
+        );
+        assert_eq!(heading_key("4294967296-50레벨"), None);
+        assert_eq!(heading_key("256막"), None);
+        assert_eq!(heading_key("１２레벨"), None);
     }
 
     #[test]

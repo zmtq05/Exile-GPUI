@@ -60,16 +60,15 @@ pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet
     for (set_index, set) in pob.skill_sets.iter().enumerate() {
         let mut seen = HashSet::new();
         let mut groups = Vec::new();
-        for group in set.groups.iter().filter(|group| group.enabled) {
-            let enabled = group.gems.iter().filter(|entry| entry.enabled);
-            if !enabled
-                .clone()
+        for group in set.enabled_groups() {
+            if !group
+                .enabled_gems()
                 .any(|entry| entry.gem.as_ref().is_some_and(&matches))
             {
                 continue;
             }
-            let ids = enabled
-                .clone()
+            let ids = group
+                .enabled_gems()
                 .map(|entry| {
                     let id = entry.gem.as_ref();
                     let name = entry.name_spec.as_str();
@@ -87,7 +86,8 @@ pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet
             }
             groups.push(LinkGroup {
                 label: group.label.clone(),
-                gems: enabled
+                gems: group
+                    .enabled_gems()
                     .map(|entry| LinkGem {
                         gem: entry.gem.clone(),
                         name_spec: entry.name_spec.clone(),

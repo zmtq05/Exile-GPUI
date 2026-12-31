@@ -333,6 +333,10 @@ fn vendor_carry_only_if_sold_in_current_act() {
         1
     );
     assert_eq!(build.vendor_targets(3), [GemId::from("Future")]);
+    let lilly = build.lilly_targets(&pack);
+    assert!(lilly.contains(&GemId::from("Reward")));
+    assert!(!lilly.contains(&GemId::from("Acquired")));
+    assert!(!lilly.contains(&GemId::from("Skip")));
 }
 
 #[test]

@@ -100,6 +100,17 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
 }
 
 #[test]
+fn ascii_mod_punctuation_matches_in_english_and_mixed_lines() {
+    for prefix in ["", "설명 "] {
+        let clip = format!("{prefix}MONSTERS\u{b}reflect (+18.5%) of Phys'ical-Damage");
+        let report = parse_map(&map(), &clip, &MapInfoSettings::default()).unwrap();
+        assert_eq!(report.mods.len(), 1);
+        assert_eq!(report.mods[0].id, "reflect_phys");
+        assert_eq!(report.mods[0].raw_line, clip);
+    }
+}
+
+#[test]
 fn recognizes_overlapping_map_mods_on_the_same_line() {
     let both = "Area contains two Unique Bosses are Possessed";
     let clip = format!("{both}\nUnique Bosses are Possessed\nUnrecognized bonus");
