@@ -1752,6 +1752,28 @@ fn editing_a_run_note_rewrites_its_pending_row_or_queues_a_file_edit() {
 }
 
 #[test]
+fn run_notes_distinguish_areas_with_the_same_start_time() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    for id in [MAP, "MapOther"] {
+        log(&mut tracker, &names, now, area(id, Some(1)));
+        assert!(tracker.finish_active(now, true, INPUT));
+    }
+    assert!(tracker.edit_run_note(STAMP, MAP, "첫 판"));
+    let changes = tracker.take_run_changes();
+    assert_eq!(changes.finished[0].note, "첫 판");
+    assert!(changes.finished[1].note.is_empty());
+    let csv: String = changes.finished.iter().map(map_run_row).collect();
+    assert!(tracker.edit_run_note(STAMP, "MapOther", "둘째 판"));
+    let mut edits = tracker.take_run_changes().notes;
+    let edited = apply_map_run_notes(csv.as_bytes(), &mut edits).unwrap();
+    let runs = parse_all_map_runs_csv(std::str::from_utf8(&edited).unwrap());
+    assert_eq!(runs[0].note, "둘째 판");
+    assert_eq!(runs[1].note, "첫 판");
+}
+
+#[test]
 fn run_note_edits_keep_long_joined_notes_and_refuse_ambiguous_runs() {
     let names = Names::default();
     let mut tracker = MapTracker::new();

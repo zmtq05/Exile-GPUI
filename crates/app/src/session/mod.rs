@@ -13,7 +13,7 @@ use exile_core::{
     ids::AreaId,
     pob::{Pob, PobError, notes::PobNotes},
     progress::Progress,
-    settings::Settings,
+    settings::{Hotkey, Settings},
     state::{PobRaw, SLOT_NUMBERS, SlotState, initial_skill_selection, initial_tree_selection},
     timer::{CampaignClock, CampaignCsv},
 };
@@ -309,7 +309,7 @@ pub struct Session {
     guide_page_generation: u64,
     area_generation: u64,
     lookahead: usize,
-    omni_label: String,
+    omni: Hotkey,
     guide_key_labels: (String, String),
     patch: PatchState,
     /// League version from the game's start line, stamped on the slot whose character levels.
@@ -448,7 +448,7 @@ impl Session {
             guide_page_generation: 0,
             area_generation: 0,
             lookahead: settings.progress.lookahead_steps as usize,
-            omni_label: settings.hotkeys.omni.label(),
+            omni: settings.hotkeys.omni,
             guide_key_labels: (
                 settings.hotkeys.guide_prev.label(),
                 settings.hotkeys.guide_next.label(),
@@ -579,12 +579,10 @@ impl Session {
             settings.hotkeys.guide_prev.label(),
             settings.hotkeys.guide_next.label(),
         );
-        let omni_label = settings.hotkeys.omni.label();
+        let omni = settings.hotkeys.omni;
         let lookahead = settings.progress.lookahead_steps as usize;
-        if (&self.omni_label, &self.guide_key_labels, self.lookahead)
-            != (&omni_label, &labels, lookahead)
-        {
-            self.omni_label = omni_label;
+        if (self.omni, &self.guide_key_labels, self.lookahead) != (omni, &labels, lookahead) {
+            self.omni = omni;
             self.guide_key_labels = labels;
             self.lookahead = lookahead;
             self.advance_view();

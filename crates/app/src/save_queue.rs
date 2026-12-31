@@ -118,10 +118,7 @@ impl CsvBatch {
         if !newer.maps.notes.is_empty() {
             let pending = parse_all_map_runs_csv(&self.rows);
             for run in pending.iter().chain(&self.maps.finished) {
-                let key = MapRunKey {
-                    started_at: run.started_at.clone(),
-                    area_id: run.area_id.clone(),
-                };
+                let key = run.key();
                 if newer.maps.notes.contains_key(&key) {
                     self.pending_edits.insert(key);
                 }
@@ -138,10 +135,7 @@ impl CsvBatch {
         // 이미 쓴 판의 수정은 같은 키를 가진 다음 판으로 옮기지 않는다.
         if !self.pending_edits.is_empty() {
             for run in parse_all_map_runs_csv(&self.rows[..len]) {
-                self.pending_edits.remove(&MapRunKey {
-                    started_at: run.started_at,
-                    area_id: run.area_id,
-                });
+                self.pending_edits.remove(&run.into_key());
             }
         }
         self.rows.drain(..len);

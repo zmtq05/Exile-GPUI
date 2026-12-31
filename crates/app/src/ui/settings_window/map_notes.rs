@@ -397,7 +397,7 @@ impl Render for MapNotes {
 
 /// 트래커가 기록을 찾는 열쇠인 (시작 시각, 지역 ID)가 같다.
 fn same_run(a: &MapRunRecord, b: &MapRunRecord) -> bool {
-    a.started_at == b.started_at && a.area_id == b.area_id
+    a.matches_key(&b.started_at, &b.area_id)
 }
 
 fn ambiguous_run(runs: &[MapRunRecord], run: &MapRunRecord) -> bool {

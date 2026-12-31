@@ -17,7 +17,7 @@ use exile_core::{
     ids::{AreaId, GemId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
-    map_tracker::{AreaKind, classify_area, hides_act_guide},
+    map_tracker::{AreaKind, classify_area, hides_act_guide, is_town},
     patch::{PatchMatch, PatchVersion, compare},
     progress::{Progress, ProgressChange, ProgressNotice, StepPos},
     xp::{XpStatus, calculate_xp},
@@ -255,12 +255,7 @@ impl Session {
         self.guide_peek &= hides.is_none();
         let observed = GuideArea {
             hides_guide: hides.unwrap_or_else(|| self.area_hides_guide()),
-            in_town: self
-                .pack
-                .names
-                .areas
-                .get(area)
-                .is_some_and(|area| area.is_town),
+            in_town: is_town(self.game(), area, &self.pack.names),
         };
         self.guide_area = Some(observed);
         observed
@@ -334,8 +329,8 @@ impl Session {
         exile_core::search_strings::EntryContext {
             current_town: self
                 .last_area_for_omni()
+                .filter(|id| is_town(self.game(), id, &self.pack.names))
                 .and_then(|id| areas.get(id))
-                .filter(|area| area.is_town)
                 .map(|area| area.ko.as_str()),
             level: if self.awaiting_slot_selection() {
                 self.selection_level
@@ -849,11 +844,11 @@ impl Session {
                         text: "젬 구매".into(),
                     },
                 ];
-                for part in hotkey::hold_hint(&self.omni_label, "길게", hotkey::HoldKind::Long) {
+                let binding = self.omni.label();
+                for part in hotkey::hold_hint(&binding, "길게", hotkey::HoldKind::Long) {
                     let (kind, label) = match part {
-                        hotkey::HintPart::Keys(key) | hotkey::HintPart::Hold { key, .. } => {
-                            (SpanKind::Key, key)
-                        }
+                        hotkey::HintPart::Keys(key) => (SpanKind::Key, key),
+                        hotkey::HintPart::Hold { key, .. } => (SpanKind::HoldKey(self.omni), key),
                         hotkey::HintPart::Text(text) => (SpanKind::Muted, text.trim()),
                     };
                     if !label.is_empty() {
@@ -1000,8 +995,7 @@ impl Session {
 
     pub(crate) fn in_town(&self) -> bool {
         self.last_area_for_omni()
-            .and_then(|area| self.pack.names.areas.get(area))
-            .is_some_and(|area| area.is_town)
+            .is_some_and(|area| is_town(self.game(), area, &self.pack.names))
     }
 
     pub(super) fn guide_location_detail(&self) -> Option<String> {

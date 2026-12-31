@@ -707,7 +707,7 @@ fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
         [
             (SpanKind::Icon(Icon::Buy), ""),
             (SpanKind::Buy, "젬 구매"),
-            (SpanKind::Key, "`"),
+            (SpanKind::HoldKey(settings.hotkeys.omni), "`"),
             (SpanKind::Muted, "길게")
         ]
     );
@@ -735,7 +735,7 @@ fn purchase_marker_explains_when_to_release_multiple_modifiers() {
             (SpanKind::Muted, "누른 뒤"),
             (SpanKind::Key, "Ctrl+Shift"),
             (SpanKind::Muted, "만 바로 떼고"),
-            (SpanKind::Key, "NumAdd"),
+            (SpanKind::HoldKey(settings.hotkeys.omni), "NumAdd"),
             (SpanKind::Muted, "길게"),
         ]
     );
