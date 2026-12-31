@@ -15,7 +15,7 @@ use gpui::{AsyncApp, WindowId};
 
 use super::{
     Coordinator, LOG_TARGET, LogCutoff, MapTracking, load_map_history,
-    overlays::overlay_open_failed,
+    overlays::{MapOverlayEvent, overlay_open_failed},
 };
 use crate::{
     app::{
@@ -253,15 +253,6 @@ impl LogCutoff {
         });
         session.sample_campaign_timer(self.closed_at, false, self.input_age);
     }
-}
-
-fn tracker_event_allowed(
-    epoch_matches: bool,
-    window_matches: bool,
-    event: &MapTrackerEvent,
-    foreground: impl FnOnce() -> bool,
-) -> bool {
-    epoch_matches && window_matches && (*event == MapTrackerEvent::Close || foreground())
 }
 
 fn apply_tracker_action(
@@ -601,13 +592,12 @@ impl Coordinator {
         event: MapTrackerEvent,
     ) {
         if !self.settings.map_tracker.enabled
-            || !tracker_event_allowed(
+            || !MapOverlayEvent::Tracker(&event).allowed(
                 self.foreground_epoch.accepts(generation),
                 self.overlays
                     .map_tracker
                     .as_ref()
                     .is_some_and(|popup| popup.id() == window_id),
-                &event,
                 || self.attached.as_ref().is_some_and(Attached::in_foreground),
             )
         {
@@ -1253,15 +1243,16 @@ mod tests {
             MapTrackerEvent::RestoreNotes(Vec::new()),
             MapTrackerEvent::EditNotes,
         ] {
-            assert!(!tracker_event_allowed(true, true, &event, || false));
-            assert!(tracker_event_allowed(true, true, &event, || true));
-            assert!(!tracker_event_allowed(true, false, &event, || true));
-            assert!(!tracker_event_allowed(false, true, &event, || true));
+            let input = MapOverlayEvent::Tracker(&event);
+            assert!(!input.allowed(true, true, || false));
+            assert!(input.allowed(true, true, || true));
+            assert!(!input.allowed(true, false, || true));
+            assert!(!input.allowed(false, true, || true));
         }
-        let close = MapTrackerEvent::Close;
-        assert!(tracker_event_allowed(true, true, &close, || false));
-        assert!(!tracker_event_allowed(true, false, &close, || false));
-        assert!(!tracker_event_allowed(false, true, &close, || false));
+        let close = MapOverlayEvent::Tracker(&MapTrackerEvent::Close);
+        assert!(close.allowed(true, true, || false));
+        assert!(!close.allowed(true, false, || false));
+        assert!(!close.allowed(false, true, || false));
     }
 
     fn map_tracking() -> MapTracking {
