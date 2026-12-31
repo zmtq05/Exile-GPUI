@@ -409,6 +409,9 @@ fn stash_font_reset_clears_invalid_input_and_hides_the_band() {
     assert!(opened.shows("settings-font_size-value:0"));
     assert!(!opened.shows(error));
     assert!(!opened.shows("settings-apply-band"));
+    opened.click("settings-font_size-plus");
+    assert!(opened.shows("settings-font_size-value:8"));
+    assert!(opened.shows("settings-font_size-minus-disabled"));
 }
 
 #[test]

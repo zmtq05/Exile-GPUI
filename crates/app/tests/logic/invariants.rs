@@ -842,7 +842,6 @@ const GAME_TERMS: [&str; 2] = [
     "혼돈: Petrification Statues / Escalating Damage Taken",
 ];
 
-/// 기능 이름을 정하는 두 곳. `map_info.rs`의 `메모`는 게임이 아이템 글에 적는 말이다.
 const NAME_SOURCES: [&str; 2] = ["crates/core/src/names.rs", "crates/app/src/copy.rs"];
 
 /// 지금 쓰는 기능 이름. 이름 상수에서 읽으므로 이름을 더하거나 바꿔도 따로 적지 않는다.
@@ -950,7 +949,6 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         }
         if (app || core)
             && !NAME_SOURCES.iter().any(|source| path == Path::new(source))
-            && !(value == "메모" && path == Path::new("crates/core/src/map_info.rs"))
             && FEATURE_NAMES.contains(value.as_ref())
         {
             hits.push(format!(
@@ -1314,7 +1312,7 @@ fn current_name_scanner() {
             assert!(ui_hits(path, &src).is_empty(), "{path} {name}");
         }
     }
-    assert!(ui_hits("crates/core/src/map_info.rs", "\"메모\"").is_empty());
+    assert_eq!(ui_hits("crates/core/src/map_info.rs", "\"메모\"").len(), 1);
 }
 
 #[test]

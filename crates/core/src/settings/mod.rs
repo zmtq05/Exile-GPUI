@@ -172,6 +172,8 @@ pub const PICTURE_SCALE_STEP: u32 = 10;
 pub const LOOKAHEAD_STEPS_RANGE: RangeInclusive<u32> = 0..=20;
 pub const MAP_ROLL_THRESHOLD_RANGE: RangeInclusive<u32> = 0..=999;
 pub const TOLERANCE_RANGE: RangeInclusive<u32> = 0..=255;
+pub const RUNE_NINJA_FONT_SIZE_RANGE: RangeInclusive<u32> = 10..=48;
+pub const STASH_NINJA_FONT_SIZE_RANGE: RangeInclusive<u32> = 8..=48;
 /// 맵 이벤트 알림이 떠 있는 시간(초).
 pub const MAP_EVENT_NOTICE_SECS_RANGE: RangeInclusive<u32> = 3..=10;
 
@@ -842,42 +844,10 @@ impl Settings {
     /// 게임 종류와 데이터 팩·가이드 폴더는 시작할 때 읽은 데이터 전체를 바꾼다.
     /// 나머지는 저장한 뒤 바로 반영한다.
     pub fn needs_restart(&self, next: &Settings) -> bool {
-        let Settings {
-            prices: _,
-            rune_ninja: _,
-            stash_ninja: _,
-            game,
-            paths,
-            hotkeys: _,
-            guide: _,
-            chat_macros: _,
-            map_info: _,
-            map_tracker: _,
-            map_events: _,
-            cheatsheets: _,
-            anoints: _,
-            search_strings: _,
-            qol: _,
-            hold_view: _,
-            timing: _,
-            progress: _,
-            capture: _,
-            debug: _,
-            ui: _,
-            app: _,
-            vendor_alert: _,
-            vendor_alert_max_level: _,
-        } = self;
-        let Paths {
-            game_dir: _,
-            log_file: _,
-            datapack_dir,
-            guide_dir,
-            game_exe_names: _,
-        } = paths;
-        *game != next.game
-            || *datapack_dir != next.paths.datapack_dir
-            || *guide_dir != next.paths.guide_dir
+        self.game != next.game
+            || SettingKey::RESTART_KEYS
+                .into_iter()
+                .any(|key| !key.same(self, next))
     }
 
     /// 저장한 설정을 재시작 없이 반영한 값. 재시작이 필요한 값은 지금 값을 지킨다.

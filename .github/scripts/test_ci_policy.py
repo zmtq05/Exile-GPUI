@@ -208,12 +208,20 @@ class CiPolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             script = "tools/release/package.ps1"
-            for name in (script, "crates/app/Cargo.toml", "crates/core/src/datapack/meta.rs",
+            for name in (script, "tools/release/app-version.ps1", "crates/app/Cargo.toml", "crates/core/src/datapack/meta.rs",
                          "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md",
                          "crates/app/assets/fonts/LICENSE.txt"):
                 (work / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / name, work / name)
-            version = tomllib.loads((work / "crates/app/Cargo.toml").read_text("utf8"))["package"]["version"]
+            manifest = work / "crates/app/Cargo.toml"
+            version = tomllib.loads(manifest.read_text("utf8"))["package"]["version"]
+            manifest.write_text(f'[dependencies.other]\nversion = "9.9.9"\n[package]\n  version = "{version}"\n', "utf8")
+            workflow = (WORKFLOWS / "release.yml").read_text("utf8")
+            resolve = workflow.split("      - name: Resolve version\n")[1].split("      - run:")[0]
+            command = textwrap.dedent(resolve.split("run: |\n")[1])
+            env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_OUTPUT="output")
+            subprocess.run(["pwsh", "-NoProfile", "-Command", command], cwd=work, env=env, check=True)
+            self.assertEqual((work / "output").read_text("utf8").strip(), f"version={version}")
             build = work / "target/release"
             build.mkdir(parents=True)
             (build / "exile-gpui.exe").write_bytes(b"app")
@@ -319,6 +327,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_python_tests_follow_their_inputs(self):
         for path, suite in [
+            (b"tools/release/app-version.ps1", "test_ci_policy"),
             (b"tools/release/package.ps1", "test_ci_policy"),
             (b"tools/verify-pr.ps1", "test_ci_policy"),
             (b"crates/platform/src/clipboard/mod.rs", "test_ci_policy"),

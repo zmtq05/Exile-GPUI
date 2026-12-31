@@ -63,6 +63,7 @@ Observe(e) ==
                  [] e.op = "ReviewBroken" -> ReviewBroken(e.arg)
                  [] OTHER -> RecheckBatch
             /\ e.after = <<Diagnostics(b'), BatchDisk(b')>>
+      [] e.op = "FixPending" -> FixPending(e.arg) /\ e.after = BatchDisk(b')
       [] e.op = "ResetAct" ->
             /\ ResetAct(e.arg[1], e.arg[2])
             /\ e.after = <<e.arg[1] \in b'.backups, BatchDisk(b')>>

@@ -24,8 +24,8 @@ use exile_platform::{
 };
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, Rgba,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId,
-    div, img, point, prelude::*, px,
+    ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId, div, img, point,
+    prelude::*, px,
 };
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 
@@ -250,8 +250,6 @@ pub enum CheatSheetEvent {
     TextKeys(Option<u64>),
 }
 
-const WHEEL_LINE_PX: f32 = 40.;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
     Builtin(SheetTab),
@@ -287,7 +285,7 @@ pub struct CheatSheetView {
     paste_error: Option<String>,
     sheet_list_id: u64,
     claimed_digits: Option<(u8, u64)>,
-    wheel_lines: f32,
+    tabs_wheel: widgets::WheelSteps<()>,
 }
 
 impl CheatSheetView {
@@ -375,7 +373,7 @@ impl CheatSheetView {
             paste_error: None,
             sheet_list_id: 0,
             claimed_digits: None,
-            wheel_lines: 0.,
+            tabs_wheel: Default::default(),
         }
     }
 
@@ -626,30 +624,15 @@ impl CheatSheetView {
     }
 
     fn on_tabs_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        // 한 칸은 보통 여러 줄로 오므로 한 줄 이상 모이면 한 탭만 넘기고 나머지는 버린다.
-        self.wheel_lines += match event.delta {
-            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => steps.y,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
-        };
-        let steps: isize = if self.wheel_lines >= 1. {
-            -1
-        } else if self.wheel_lines <= -1. {
-            1
-        } else {
-            0
-        };
-        if steps != 0 {
-            self.wheel_lines = 0.;
-        }
-        if steps == 0 {
+        let Some(up) = self.tabs_wheel.step((), event.delta) else {
             return;
-        }
+        };
         let order: Vec<_> = self.tab_order().collect();
         let Some(current) = order.iter().position(|&tab| tab == self.active_tab) else {
             return;
         };
         let next = current
-            .saturating_add_signed(steps)
+            .saturating_add_signed(if up { -1 } else { 1 })
             .min(order.len().saturating_sub(1));
         if next != current {
             self.select(order[next], cx);
@@ -947,39 +930,11 @@ struct SheetTooltip(SharedString);
 
 impl Render for SheetTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
-        let text = keep_all(&self.0);
-        let mut style = window.text_style();
-        style.font_family = theme.font_family.clone();
-        let text_width = window
-            .text_system()
-            .shape_line(
-                text.clone(),
-                theme.px(theme::TEXT_SUB, scale),
-                &[style.to_run(text.len())],
-                None,
-            )
-            .width;
-        let max_width = theme.px(320., scale);
-        let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
-        widgets::panel(theme, scale)
-            .font(theme.font())
-            .text_size(theme.px(theme::TEXT_SUB, scale))
-            .text_color(theme.colors.text)
-            .debug_selector({
-                let full = self.0.clone();
-                move || format!("cheatsheet-tooltip:{full}")
-            })
-            .map(|panel| {
-                if wraps {
-                    panel.w(max_width)
-                } else {
-                    panel.whitespace_nowrap()
-                }
-            })
-            .child(text)
+        widgets::text_tooltip(&self.0, theme::TEXT_SUB, 320., theme, window).debug_selector({
+            let full = self.0.clone();
+            move || format!("cheatsheet-tooltip:{full}")
+        })
     }
 }
 

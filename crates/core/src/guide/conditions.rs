@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::game::Game;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Bandit {
@@ -70,5 +72,16 @@ pub fn all_combinations() -> [Conditions; 32] {
         league_start: (i / 2) % 2 == 0,
         library: i % 2 == 1,
         optionals: i >= 16,
+    })
+}
+
+pub(crate) fn combinations_for(
+    all: &[Conditions],
+    game: Game,
+    uses_optionals: bool,
+) -> impl Iterator<Item = &Conditions> + Clone {
+    all.iter().filter(move |c| {
+        (uses_optionals || !c.optionals)
+            && (game == Game::Poe1 || (c.bandit == Bandit::None && !c.library))
     })
 }

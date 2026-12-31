@@ -535,6 +535,7 @@ pub fn build_with_options(
     pack: &DataPack,
     essence_tooltip: bool,
 ) -> ItemMenu {
+    let clip = &*crate::item_text::without_stash_notes(clip);
     let stats = item_info::parse(clip, pack);
     ItemMenu {
         stats: stats

@@ -97,24 +97,9 @@ pub fn read_guide_files(paths: &[PathBuf]) -> Result<Guide, Vec<Diagnostic>> {
     let mut files = Vec::new();
     let mut diagnostics = Vec::new();
     for path in paths {
-        match fs::read_to_string(path) {
-            Ok(text) => match parse_file(path, &text) {
-                Ok(file) => files.push(file),
-                Err(d) => diagnostics.extend(d),
-            },
-            Err(error) => diagnostics.push(Diagnostic {
-                file: path.clone(),
-                line: 1,
-                column: 1,
-                severity: Severity::Error,
-                kind: if error.kind() == io::ErrorKind::InvalidData {
-                    DiagnosticKind::Parse
-                } else {
-                    DiagnosticKind::ReadBlocked
-                },
-                message: "가이드 파일을 읽을 수 없습니다".to_owned(),
-                suggestions: Vec::new(),
-            }),
+        match read_guide_file(path, |_| {}) {
+            Ok(file) => files.push(file),
+            Err(errors) => diagnostics.extend(errors),
         }
     }
     if diagnostics.is_empty() {
@@ -122,6 +107,27 @@ pub fn read_guide_files(paths: &[PathBuf]) -> Result<Guide, Vec<Diagnostic>> {
     } else {
         Err(diagnostics)
     }
+}
+
+pub(super) fn read_guide_file(
+    path: &Path,
+    on_read: impl FnOnce(&[u8]),
+) -> Result<GuideFile, Vec<Diagnostic>> {
+    let failed = |kind| {
+        vec![Diagnostic {
+            file: path.to_owned(),
+            line: 1,
+            column: 1,
+            severity: Severity::Error,
+            kind,
+            message: "가이드 파일을 읽을 수 없습니다".to_owned(),
+            suggestions: Vec::new(),
+        }]
+    };
+    let bytes = fs::read(path).map_err(|_| failed(DiagnosticKind::ReadBlocked))?;
+    on_read(&bytes);
+    let text = str::from_utf8(&bytes).map_err(|_| failed(DiagnosticKind::Parse))?;
+    parse_file(path, text)
 }
 
 #[derive(Debug, Clone, Copy)]

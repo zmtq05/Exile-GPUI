@@ -662,6 +662,36 @@ fn unidentified_flag() {
 }
 
 #[test]
+fn stash_notes_do_not_change_item_fields_or_map_status() {
+    use exile_core::map_info::{MapInfoSettings, parse_map};
+
+    let pack = pack();
+    let settings = MapInfoSettings::default();
+    let header = "아이템 종류: 지도\n아이템 희귀도: 희귀\n견본 지도\n--------";
+    let baseline = parse(header, &pack).unwrap();
+    let report = parse_map(&baseline, header, &settings).unwrap();
+    for note in ["메모:", "nOtE:"] {
+        let clip = format!(
+            "{header}\n  \n  {note} ~price 1 chaos\n미확인\n타락\n홈: R-G\n아이템 레벨: 99\n보상: 가짜\n요구사항: 레벨 50\n{{ 고유 속성 부여 }}"
+        );
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item, baseline);
+            assert_eq!(parse_map(&item, &clip, &settings).unwrap(), report);
+        });
+        let clip = format!(
+            "{clip}\n--------\n아이템 레벨: 83\n{note} 고유 속성 부여\n미확인\n홈: B\n보상: 희생의 조각"
+        );
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.unidentified, Some(true));
+            assert_eq!(item.item_level, Some(83));
+            assert_eq!(item.sockets, 1);
+            assert_eq!(item.map_reward.as_deref(), Some("희생의 조각"));
+            assert!(!item.unique_modifier);
+        });
+    }
+}
+
+#[test]
 fn map_reward_strips_foil() {
     let pack = pack();
     for reward in ["반짝이 희생의 조각", "희생의 조각"] {
@@ -962,6 +992,7 @@ fn uncut_rank_prefers_explicit_labels_then_title_and_skips_requirements() {
     for (name, lines, expected) in [
         ("합성 원석 (3레벨)", "레벨: 2", Some(3)),
         ("합성 원석 (3레벨)", "젬 레벨: 9", Some(9)),
+        ("합성 원석 (3레벨)", "Note: sale\nGem Level: 9", Some(3)),
         ("합성 원석 (3레벨)", "티어: 2", Some(2)),
         ("합성 원석 (0레벨)", "", None),
         (

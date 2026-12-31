@@ -78,33 +78,42 @@ pub fn for_set<'a>(
     let mut all_targets = Vec::new();
     let mut has_candidates_of_kind = false;
     for group in set.groups.iter().filter(|group| group.enabled) {
-        let enabled = group.gems.iter().filter(|entry| entry.enabled);
-        let mut targets = enabled
-            .clone()
-            .filter_map(|entry| entry.gem.as_ref())
-            .filter(|id| {
-                let Some(gem) = pack.gems.get(id) else {
-                    return false;
-                };
-                let matches = kind_matches(gem, kind);
-                has_candidates_of_kind |= matches;
-                matches
-                    && (!only_eligible
-                        || (reaches_level(id, gem) && !acquired.contains(&gem_key(id, pack))))
-            })
-            .peekable();
-        if targets.peek().is_none() {
+        let mut enabled = group.gems.iter().filter(|entry| entry.enabled);
+        let start = all_targets.len();
+        let mut gems = Vec::new();
+        let mut has_target = false;
+        for entry in enabled.clone() {
+            let id = entry.gem.as_ref();
+            let gem = id.and_then(|id| pack.gems.get(id));
+            let matching = id.zip(gem).filter(|(_, gem)| kind_matches(gem, kind));
+            has_candidates_of_kind |= matching.is_some();
+            let cuttable = matching.is_some_and(|(id, gem)| reaches_level(id, gem));
+            let acquired = id.is_some_and(|id| acquired.contains(&gem_key(id, pack)));
+            if only_eligible && (!cuttable || acquired) {
+                continue;
+            }
+            if let Some((id, _)) = matching {
+                has_target = true;
+                if let Some(name) = pack.names.gems.get(id)
+                    && !name.ko.is_empty()
+                {
+                    all_targets.push((id, name.ko.as_str()));
+                }
+            }
+            gems.push(CutGem {
+                id,
+                acquired,
+                cuttable,
+                name: display_name(entry, pack),
+                color: gem.map_or(GemColor::White, |gem| gem.color),
+            });
+        }
+        if !has_target {
             continue;
         }
-        let start = all_targets.len();
-        all_targets.extend(targets.filter_map(|id| {
-            let name = pack.names.gems.get(id)?.ko.as_str();
-            (!name.is_empty()).then_some((id, name))
-        }));
         let patterns = korean_gem_regex(all_targets[start..].iter().copied())?;
         let label = if kind == GemKind::Support && group.label.trim().is_empty() {
             enabled
-                .clone()
                 .find_map(|entry| {
                     let gem = pack.gems.get(entry.gem.as_ref()?)?;
                     (kind_matches(gem, GemKind::Skill) || kind_matches(gem, GemKind::Spirit))
@@ -114,43 +123,6 @@ pub fn for_set<'a>(
                 .unwrap_or("보조 젬")
         } else {
             &group.label
-        };
-        let metadata = |entry: &'a PobGem| entry.gem.as_ref().and_then(|id| pack.gems.get(id));
-        let cuttable = |entry: &PobGem, gem: &GemEntry| {
-            kind_matches(gem, kind) && entry.gem.as_ref().is_some_and(|id| reaches_level(id, gem))
-        };
-        let is_acquired = |entry: &PobGem| {
-            entry
-                .gem
-                .as_ref()
-                .is_some_and(|id| acquired.contains(&gem_key(id, pack)))
-        };
-        let make_row = |entry: &'a PobGem, gem: Option<&GemEntry>, acquired, cuttable| CutGem {
-            id: entry.gem.as_ref(),
-            acquired,
-            cuttable,
-            name: display_name(entry, pack),
-            color: gem.map_or(GemColor::White, |gem| gem.color),
-        };
-        let gems = if only_eligible {
-            enabled
-                .filter_map(|entry| {
-                    let gem = metadata(entry).filter(|gem| cuttable(entry, gem))?;
-                    (!is_acquired(entry)).then(|| make_row(entry, Some(gem), false, true))
-                })
-                .collect()
-        } else {
-            enabled
-                .map(|entry| {
-                    let gem = metadata(entry);
-                    make_row(
-                        entry,
-                        gem,
-                        is_acquired(entry),
-                        gem.is_some_and(|g| cuttable(entry, g)),
-                    )
-                })
-                .collect()
         };
         groups.push(CutGroup {
             label,

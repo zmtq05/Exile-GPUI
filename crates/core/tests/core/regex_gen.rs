@@ -557,12 +557,15 @@ fn gem_cut_keeps_matching_groups_without_a_korean_search_name() {
     let set = SkillSet {
         id: 1,
         title: "견본".into(),
-        groups: vec![cut_group("번역 없음", &[&gem])],
+        groups: vec![cut_group("번역 없음", &[&gem, &gem])],
     };
-    let cut = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], None, false).unwrap();
-    assert_eq!(cut.groups[0].gems[0].name, "sample-gem");
-    assert!(cut.groups[0].patterns.is_empty());
-    assert!(cut.all_patterns.is_empty());
+    for only_eligible in [false, true] {
+        let cut = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], None, only_eligible).unwrap();
+        assert_eq!(cut.groups[0].gems.len(), 2);
+        assert_eq!(cut.groups[0].gems[0].name, "sample-gem");
+        assert!(cut.groups[0].patterns.is_empty());
+        assert!(cut.all_patterns.is_empty());
+    }
 }
 
 #[test]

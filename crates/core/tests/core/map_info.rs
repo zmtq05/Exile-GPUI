@@ -633,6 +633,14 @@ Travel to a Map by using this in a personal Map Device.";
     assert_eq!(report.mods[0].id, "ground_effects");
     assert_eq!(report.unknown_mods, ["Unknown area modifier"]);
     assert!(report.corrupted);
+    let with_notes = clip.replace(
+        "Corrupted",
+        "메모: 판매\n미확인\n--------\nCorrupted\nNote: sale",
+    );
+    assert_eq!(
+        parse_map(&item, &with_notes, &MapInfoSettings::default()).unwrap(),
+        report
+    );
 }
 
 #[test]

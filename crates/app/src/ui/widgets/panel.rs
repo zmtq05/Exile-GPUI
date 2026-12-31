@@ -19,6 +19,42 @@ pub fn panel(theme: &Theme, scale: f32) -> Div {
     padded(panel_frame(theme, scale), theme, scale)
 }
 
+fn tooltip_wrap_width(
+    text_width: Pixels,
+    max_width: f32,
+    theme: &Theme,
+    scale: f32,
+) -> Option<Pixels> {
+    let width = theme.px(max_width, scale);
+    (text_width > width - theme.px(PADDING * 2., scale)).then_some(width)
+}
+
+pub(crate) fn text_tooltip(
+    text: &str,
+    font_size: f32,
+    max_width: f32,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let scale = window.scale_factor();
+    let text = keep_all(text);
+    let font_size = theme.px(font_size, scale);
+    let mut style = window.text_style();
+    style.font_family = theme.font_family.clone();
+    let text_width = window
+        .text_system()
+        .shape_line(text.clone(), font_size, &[style.to_run(text.len())], None)
+        .width;
+    let panel = panel(theme, scale)
+        .font(theme.font())
+        .text_size(font_size)
+        .child(text);
+    match tooltip_wrap_width(text_width, max_width, theme, scale) {
+        Some(width) => panel.w(width),
+        None => panel.whitespace_nowrap(),
+    }
+}
+
 pub(crate) fn padded(content: Div, theme: &Theme, scale: f32) -> Div {
     content
         .px(theme.px(PADDING, scale))
@@ -580,6 +616,19 @@ mod tests {
     use gpui::{Context, Modifiers, TestAppContext, Window};
 
     use super::*;
+
+    #[test]
+    fn tooltip_wraps_only_when_text_exceeds_the_padded_width() {
+        let theme = Theme::new(FONT_FAMILY.into(), &Default::default());
+        for (max_width, scale) in [(280., 1.), (320., 1.5)] {
+            let width = theme.px(max_width, scale);
+            let limit = width - theme.px(PADDING * 2., scale);
+            let wrap = |text_width| tooltip_wrap_width(text_width, max_width, &theme, scale);
+            assert_eq!(wrap(limit - gpui::px(0.5)), None);
+            assert_eq!(wrap(limit), None);
+            assert_eq!(wrap(limit + gpui::px(0.5)), Some(width));
+        }
+    }
 
     struct CloseHarness;
 

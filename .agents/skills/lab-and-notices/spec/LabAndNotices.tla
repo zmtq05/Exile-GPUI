@@ -403,9 +403,13 @@ ReviewBroken(fixed) ==
 DismissBroken ==
     /\ b.phase = "choice" /\ Batch([b EXCEPT !.phase = "dismissed"])
 
+FixPending(i) ==
+    /\ b.phase = "reset" /\ b.kind = "both" /\ i \in b.pending \ b.fixed
+    /\ Batch([b EXCEPT !.fixed = @ \cup {i}])
+
 ResetAct(i, conflict) ==
     /\ b.phase = "reset" /\ i \in b.pending /\ \A j \in b.pending : i <= j
-    /\ IF conflict
+    /\ IF conflict \/ i \in b.fixed
        THEN Batch([b EXCEPT !.phase = "choice", !.pending = {}])
        ELSE Batch([b EXCEPT !.phase = IF b.pending = {i} THEN "recheck" ELSE "reset",
                    !.pending = @ \ {i}, !.files = @ \ {i}, !.metadata = @ \ {i},
@@ -420,6 +424,7 @@ BatchStep ==
     /\ b.phase # "off"
     /\ \/ \E kind \in {"both", "latent", "conflict"} : InspectBroken(kind)
        \/ \E fixed \in 0..2 : ReviewBroken(fixed)
+       \/ \E i \in 1..2 : FixPending(i)
        \/ DismissBroken \/ BatchWork
 
 BatchKeepsOtherActs ==
