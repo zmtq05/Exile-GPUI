@@ -9,7 +9,7 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use tempfile::{NamedTempFile, TempPath};
 
-use super::Versioned;
+use super::{SLOT_COUNT, Versioned};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {
@@ -28,7 +28,7 @@ pub struct Loaded<T> {
 pub enum StoreError {
     #[error("상태 파일 입출력 실패: {0}")]
     Io(String),
-    #[error("슬롯 번호는 1~9여야 합니다: {0}")]
+    #[error("슬롯 번호는 1~{SLOT_COUNT}여야 합니다: {0}")]
     SlotOutOfRange(u8),
     #[error("읽기 전용 상태 파일: {0}")]
     NotWritable(PathBuf),

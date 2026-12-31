@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{STATE_FORMAT, Versioned};
+use super::{SLOT_COUNT, SLOT_NUMBERS, STATE_FORMAT, Versioned};
 use crate::{cheatsheets::SheetTab, game::Game, geometry::PhysicalRect, map_tracker::MapNote};
 
 pub const TREE_OPACITY_MIN: u8 = 20;
@@ -91,10 +91,12 @@ fn deserialize_active_slot<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<u8, D::Error> {
     let slot = u8::deserialize(deserializer)?;
-    if (1..=9).contains(&slot) {
+    if SLOT_NUMBERS.contains(&slot) {
         Ok(slot)
     } else {
-        Err(serde::de::Error::custom("활성 슬롯은 1~9여야 합니다"))
+        Err(serde::de::Error::custom(format_args!(
+            "활성 슬롯은 1~{SLOT_COUNT}여야 합니다"
+        )))
     }
 }
 

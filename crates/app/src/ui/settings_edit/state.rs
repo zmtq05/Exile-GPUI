@@ -112,13 +112,7 @@ impl EditInput {
                         view.edits.probe_path(key, true, cx);
                     }
                 }
-                if view
-                    .edits
-                    .pending
-                    .errors()
-                    .iter()
-                    .any(|error| !error.warning && error.key == Some(key))
-                {
+                if view.edits.pending.has_error_for(key) {
                     view.settings
                         .update(cx, |store, cx| store.withdraw_typing(key, cx));
                     view.edits
@@ -456,26 +450,41 @@ impl SettingsEdits {
         true
     }
 
-    /// 룬 시세를 끌 때 잠기는 글자 크기·색상 입력을 마지막 유효값으로 되돌리고, 추가 전 교정 규칙을 비운다.
-    pub(super) fn reset_rune_display(&mut self, cx: &mut Context<SettingsWindow>) {
-        self.field_mut(RuneNinjaAutocorrect)
-            .reset(String::new(), cx);
-        self.reset_number(RuneNinjaFontSize, cx);
-        self.reset_texts(
-            &[
-                RuneNinjaColorHigh,
-                RuneNinjaColorStack,
-                RuneNinjaColorUnknown,
-            ],
-            cx,
-        );
+    fn reset_invalid_numbers(&mut self, switch: SettingKey, cx: &mut Context<SettingsWindow>) {
+        for field in OTHER_NUMBERS {
+            let key = field.key;
+            if SettingsWindow::section_switch(super::key_section(key), self.pending.game())
+                == Some(switch)
+                && self.pending.has_error_for(key)
+            {
+                let value = key.number(self.pending.pending());
+                self.set(key, PendingValue::Number(value));
+                self.field_mut(key).reset(value.to_string(), cx);
+            }
+        }
     }
 
-    /// 창고 시세를 끌 때 잠기는 글자 크기·색상 입력을 마지막 유효값으로 되돌린다.
-    pub(super) fn reset_stash_display(&mut self, cx: &mut Context<SettingsWindow>) {
-        self.reset_number(StashNinjaFontSize, cx);
-        self.reset_texts(&[StashNinjaTextColor, StashNinjaBackgroundColor], cx);
-        self.reset_stash_bookmark_colors(cx);
+    pub(super) fn reset_disabled_inputs(
+        &mut self,
+        switch: SettingKey,
+        cx: &mut Context<SettingsWindow>,
+    ) {
+        self.reset_invalid_numbers(switch, cx);
+        if switch == RuneNinjaEnabled {
+            self.field_mut(RuneNinjaAutocorrect)
+                .reset(String::new(), cx);
+            self.reset_texts(
+                &[
+                    RuneNinjaColorHigh,
+                    RuneNinjaColorStack,
+                    RuneNinjaColorUnknown,
+                ],
+                cx,
+            );
+        } else if switch == StashNinjaEnabled {
+            self.reset_texts(&[StashNinjaTextColor, StashNinjaBackgroundColor], cx);
+            self.reset_stash_bookmark_colors(cx);
+        }
     }
 
     /// 북마크를 켠 탭이 없어져 감춰지는 북마크 색 입력을 마지막 유효값으로 되돌린다.
@@ -487,12 +496,6 @@ impl SettingsEdits {
             ],
             cx,
         );
-    }
-
-    pub(super) fn reset_number(&mut self, key: SettingKey, cx: &mut Context<SettingsWindow>) {
-        let value = key.number(self.pending.pending());
-        self.set(key, PendingValue::Number(value));
-        self.field_mut(key).reset(value.to_string(), cx);
     }
 
     fn reset_texts(&mut self, keys: &[SettingKey], cx: &mut Context<SettingsWindow>) {

@@ -317,9 +317,10 @@ if negative == "true":
             print(f"Negative control: {case} / {event['op']} at event {step}")
 PY
         replay() {
-            local module=$1
+            local module=$1 meta
+            meta=$(mktemp -d ./tlc-meta.XXXXXXXX) || return 1
             java -Xmx512m -XX:+UseParallelGC -Djava.io.tmpdir="$PWD" -cp "$jar" \
-                tlc2.TLC -workers 1 -fp 0 -config "$module.cfg" "$module.tla" 2>&1 | tr -d '\r' >tlc.log
+                tlc2.TLC -workers 1 -fp 0 -metadir "$meta" -config "$module.cfg" "$module.tla" 2>&1 | tr -d '\r' >tlc.log
         }
         checked=$name
         if "$negative"; then checked=TraceControls; fi

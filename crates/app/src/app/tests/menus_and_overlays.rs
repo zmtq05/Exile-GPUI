@@ -345,6 +345,7 @@ fn item_menu_stays_hidden_until_mouse_hook_prepares_then_arms_before_show() {
         sync_item_menu_placement(
             &mut placed,
             rect,
+            || panic!("숨은 창의 위치를 조회하지 않는다"),
             || prepared.get(),
             || {
                 calls.borrow_mut().push("place");
@@ -379,6 +380,7 @@ fn item_menu_not_armed_or_shown_unless_placed_at_requested_rect() {
             sync_item_menu_placement(
                 &mut placed,
                 rect,
+                || panic!("숨은 창의 위치를 조회하지 않는다"),
                 || Some(true),
                 || actual,
                 || panic!("요청과 다른 사각형을 게시하지 않는다"),
@@ -407,6 +409,7 @@ fn changed_visible_item_menu_rect_requests_close_instead_of_moving() {
             sync_item_menu_placement(
                 &mut placed,
                 changed,
+                || Some(changed),
                 || panic!("보인 창을 다시 준비하지 않는다"),
                 || panic!("보인 창을 옮기지 않는다"),
                 || panic!("다른 사각형을 게시하지 않는다"),
@@ -416,6 +419,39 @@ fn changed_visible_item_menu_rect_requests_close_instead_of_moving() {
         );
     }
     assert_eq!(placed, Some(rect));
+}
+
+#[test]
+fn visible_menus_close_when_native_bounds_drift_or_cannot_be_read() {
+    let rect = PhysicalRect {
+        x: -200,
+        y: 50,
+        width: 30,
+        height: 20,
+    };
+    for (measured, expected) in [
+        (Some(rect), ItemMenuPlacement::Unchanged),
+        (
+            Some(PhysicalRect { x: -199, ..rect }),
+            ItemMenuPlacement::Close,
+        ),
+        (None, ItemMenuPlacement::Close),
+    ] {
+        let mut placed = Some(rect);
+        assert_eq!(
+            sync_item_menu_placement(
+                &mut placed,
+                rect,
+                || measured,
+                || panic!("보인 창을 다시 준비하지 않는다"),
+                || panic!("보인 창을 옮기지 않는다"),
+                || panic!("보인 창의 영역을 다시 등록하지 않는다"),
+                || panic!("보인 창을 다시 표시하지 않는다"),
+            ),
+            expected
+        );
+        assert_eq!(placed, Some(rect));
+    }
 }
 
 #[test]

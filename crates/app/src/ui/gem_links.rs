@@ -22,6 +22,7 @@ use super::{
     theme::{self, Theme},
     widgets,
 };
+use crate::copy::display;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, item_tooltip_rect, open_hidden_overlay_with,
 };
@@ -218,11 +219,7 @@ impl GemLinksView {
             .into_iter()
             .map(|set| SetView {
                 set_index: set.set_index,
-                title: if set.set_title.trim().is_empty() {
-                    format!("스킬 세트 {}", set.set_index + 1).into()
-                } else {
-                    truncate(&set.set_title).into()
-                },
+                title: truncate(&display::skill_set_title(&set.set_title, set.set_index)).into(),
                 groups: set
                     .groups
                     .into_iter()
