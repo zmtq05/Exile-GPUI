@@ -121,18 +121,18 @@ jobs:
         with:
           # 세 작업과 Release가 같은 캐시를 읽는다. clippy와 테스트 의존성을 모두 빌드한 작업만 저장한다.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'checks' }}
-      - if: matrix.suite == 'checks'
+      - if: matrix.suite == 'unit'
         run: cargo fmt --check
       - if: matrix.suite == 'checks'
         run: cargo clippy --workspace --all-targets -- -D warnings
       # cargo test에 대상을 지정하면 기본 검사에서 빠지는 예제 빌드와 문서 테스트도 실행한다.
       - if: matrix.suite == 'checks'
         run: cargo build --workspace --examples --profile test
-      - if: matrix.suite == 'checks'
-        run: cargo test --workspace --doc
       # 예제 빌드에 쓰인 라이브러리를 바이너리 테스트에서도 재사용한다.
       # 앱 통합 테스트는 한곳에서 실행해 앱 실행 파일을 한 번만 링크한다.
       - run: python .github/scripts/windows_tests.py ${{ matrix.suite }}
+      - if: matrix.suite == 'app'
+        run: cargo test --workspace --doc
 
   # 배포용 exe·PDB는 main 푸시에서만 만든다. PR에서는 건너뛴다.
   windows-release:

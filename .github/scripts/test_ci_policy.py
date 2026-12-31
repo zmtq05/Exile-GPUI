@@ -401,13 +401,13 @@ class CiPolicyTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", windows)
         self.assertIn("      - run: python .github/scripts/windows_tests.py ${{ matrix.suite }}", windows.splitlines())
         self.assertEqual(classify([b".github/scripts/windows_tests.py"]), classify(None))
-        for command in (
-            "cargo fmt --check",
-            "cargo clippy --workspace --all-targets -- -D warnings",
-            "cargo build --workspace --examples --profile test",
-            "cargo test --workspace --doc",
+        for suite, command in (
+            ("unit", "cargo fmt --check"),
+            ("checks", "cargo clippy --workspace --all-targets -- -D warnings"),
+            ("checks", "cargo build --workspace --examples --profile test"),
+            ("app", "cargo test --workspace --doc"),
         ):
-            self.assertIn(f"if: matrix.suite == 'checks'\n        run: {command}\n", windows)
+            self.assertIn(f"if: matrix.suite == '{suite}'\n        run: {command}\n", windows)
 
     def test_windows_groups_cover_each_test_name_once_in_any_metadata_order(self):
         def package(name, *targets):
