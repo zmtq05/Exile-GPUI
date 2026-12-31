@@ -7,14 +7,14 @@ use std::{
 };
 
 use exile_core::{
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect},
     lab::{self, Availability, Compass, Tracker},
     settings::OverlayKind,
     state::store::utc_civil_secs,
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, IntoElement, MouseButton, ObjectFit, Render, RenderImage, Rgba,
+    AsyncApp, Context, FontWeight, IntoElement, MouseButton, ObjectFit, Render, RenderImage, Rgba,
     SharedString, Window, WindowId, div, img, prelude::*, px, relative,
 };
 
@@ -24,12 +24,23 @@ use crate::overlay::{
 };
 use crate::ui::widgets;
 
+const CURSOR_GAP: i32 = 12;
+const CARD_PADDING_Y: f32 = 10.;
+const EMPTY_WIDTH: f32 = 340.;
+const EMPTY_HEIGHT: f32 = 114.;
 const ICON_SIZE: u32 = 32;
 /// Poelab 버튼 안 브라우저 아이콘의 크기(물리 픽셀).
 const LINK_ICON: f32 = 18.;
 const PLACE_HOLD: Duration = Duration::from_millis(250);
 /// 누르는 동안 방 아래에 차오르는 막대의 높이(물리 픽셀).
 const HOLD_BAR: f32 = 3.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabMode {
+    Empty,
+    Layout,
+    Pending,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
@@ -58,6 +69,16 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    fn mode(&self) -> LabMode {
+        if self.pending_token.is_some() {
+            LabMode::Pending
+        } else if self.image.is_some() {
+            LabMode::Layout
+        } else {
+            LabMode::Empty
+        }
+    }
+
     pub(crate) fn pending(image: Arc<RenderImage>, token: u64) -> Self {
         Self {
             pending_token: Some(token),
@@ -152,6 +173,7 @@ impl Render for PoelabHint {
 struct LabView {
     snapshot: Snapshot,
     physical_width: u32,
+    physical_height: u32,
     hovered: Option<usize>,
     pressed: Option<(usize, Instant)>,
     on_action: Rc<dyn Fn(WindowId, Action)>,
@@ -167,6 +189,85 @@ impl Render for LabView {
             .overflow_hidden()
             .text_size(theme.px(theme::FONT_SIZE, dpi))
             .text_color(theme.colors.text);
+        if self.snapshot.mode() == LabMode::Empty {
+            let mut font_size = theme.font_size;
+            while font_size > 1
+                && (theme::whole_px(EMPTY_WIDTH, font_size) > self.physical_width
+                    || theme::whole_px(EMPTY_HEIGHT, font_size) > self.physical_height)
+            {
+                font_size -= 1;
+            }
+            let theme = &Theme {
+                font_size,
+                ..theme.clone()
+            };
+            return widgets::panel(theme, dpi)
+                .debug_selector(|| "lab-empty-card".into())
+                .size_full()
+                .overflow_hidden()
+                .px(theme.px(12., dpi))
+                .py(theme.px(CARD_PADDING_Y, dpi))
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(6., dpi))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .size(theme.px(18., dpi))
+                                .rounded(theme.radius(theme::Radius::Control, dpi))
+                                .bg(theme::LAB_MISSING)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(theme.colors.text)
+                                .debug_selector(|| "lab-status-missing".into())
+                                .child(widgets::icon(widgets::Icon::Close, theme.px(12., dpi))),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme.px(theme::TEXT_HEAD, dpi))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.colors.text)
+                                .child("미궁 배치도 없음"),
+                        ),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "lab-empty-guide".into())
+                        .text_size(theme.px(theme::TEXT_SUB, dpi))
+                        .line_height(theme.px(17., dpi))
+                        .text_color(theme.colors.muted_text)
+                        .child(crate::ui::keep_all::keep_all(
+                            "Poelab에서 배치 그림과 추적 자료를 복사하면 가져옵니다.",
+                        )),
+                )
+                .child(
+                    widgets::button("Poelab 열기", widgets::ButtonKind::Primary, theme, dpi)
+                        .w_full()
+                        .flex_row_reverse()
+                        .gap(theme.px(5., dpi))
+                        .child(
+                            widgets::icon(widgets::Icon::Browser, theme.px(14., dpi))
+                                .debug_selector(|| "lab-poelab-icon".into()),
+                        )
+                        .debug_selector(|| "lab-poelab".into())
+                        .pressable(
+                            "lab-poelab",
+                            true,
+                            cx.listener(|view, _, window, _| {
+                                (view.on_action)(
+                                    window.window_handle().window_id(),
+                                    Action::OpenPoelab,
+                                );
+                            }),
+                        )
+                        .role(gpui::Role::Button)
+                        .aria_label(self.snapshot.poelab_label()),
+                );
+        }
         if let Some(token) = self.snapshot.pending_token {
             const WARNING: &str = "그림만 저장하면 기존 위치 추적 자료가 삭제됩니다.";
             let span = WARNING.chars().count() as f32 * theme::TEXT_SUB;
@@ -432,7 +533,6 @@ impl Render for LabView {
                     )
                     .cursor_pointer()
                     .hover(|button| button.border_color(theme.colors.text))
-                    // 그림이 없으면 창이 단추 크기뿐이라 툴팁이 단추를 덮는다.
                     .pressable(
                         "lab-poelab",
                         true,
@@ -445,18 +545,25 @@ impl Render for LabView {
                     )
                     .role(gpui::Role::Button)
                     .aria_label(self.snapshot.poelab_label())
-                    .when(self.snapshot.image.is_some(), |button| {
+                    .tooltip({
                         let lab = cx.entity();
-                        button.tooltip(move |_, cx| cx.new(|_| PoelabHint(lab.clone())).into())
+                        move |_, cx| cx.new(|_| PoelabHint(lab.clone())).into()
                     }),
             )
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct LabTarget {
+    pub(crate) client: PhysicalRect,
+    pub(crate) read_cursor: fn() -> Option<PhysicalPoint>,
+}
+
 pub(crate) struct LabWindow {
     window: OverlayWindow<LabView>,
     placed: PhysicalRect,
-    has_image: bool,
+    mode: LabMode,
+    cursor: Option<PhysicalPoint>,
     stamp: (u64, u64),
 }
 
@@ -470,11 +577,14 @@ impl LabWindow {
                 width: 1280,
                 height: 720,
             },
-            false,
+            None,
+            LabMode::Empty,
+            theme::FONT_SIZE as u8,
         );
         let view = LabView {
             snapshot: Snapshot::new(None, None, None, None, 0),
             physical_width: placed.width,
+            physical_height: placed.height,
             hovered: None,
             pressed: None,
             on_action: Rc::new(|_, _| {}),
@@ -482,8 +592,17 @@ impl LabWindow {
         Self {
             window: OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::Lab), view),
             placed,
-            has_image: false,
+            mode: LabMode::Empty,
+            cursor: None,
             stamp: (0, 0),
+        }
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn with_test_hwnd(self, hwnd: exile_platform::Hwnd) -> Self {
+        Self {
+            window: self.window.with_test_hwnd(hwnd),
+            ..self
         }
     }
 
@@ -493,15 +612,21 @@ impl LabWindow {
 
     pub(crate) async fn open(
         cx: &mut AsyncApp,
-        client: PhysicalRect,
+        target: LabTarget,
         dpi: f32,
         stamp: (u64, u64),
         snapshot: Snapshot,
         foreground: impl FnOnce() -> bool,
         on_action: impl Fn(WindowId, Action) + 'static,
     ) -> anyhow::Result<Option<Self>> {
-        let has_image = snapshot.image.is_some();
-        let rect = lab_rect(client, has_image);
+        let mode = snapshot.mode();
+        let font_size = cx.update(|cx| cx.global::<Theme>().font_sizes().of(OverlayKind::Lab));
+        let cursor = if mode == LabMode::Empty {
+            (target.read_cursor)()
+        } else {
+            None
+        };
+        let rect = lab_rect(target.client, cursor, mode, font_size);
         let window = open_hidden_overlay(
             cx,
             WindowTheme::Overlay(OverlayKind::Lab),
@@ -510,6 +635,7 @@ impl LabWindow {
             move |_, _| LabView {
                 snapshot,
                 physical_width: rect.width,
+                physical_height: rect.height,
                 hovered: None,
                 pressed: None,
                 on_action: Rc::new(on_action),
@@ -519,7 +645,8 @@ impl LabWindow {
         let lab = Self {
             window,
             placed: rect,
-            has_image,
+            mode,
+            cursor,
             stamp,
         };
         let hwnd = lab.window.hwnd();
@@ -546,26 +673,32 @@ impl LabWindow {
     pub(crate) fn sync(
         &mut self,
         cx: &mut AsyncApp,
-        client: PhysicalRect,
+        target: LabTarget,
         stamp: (u64, u64),
         snapshot: impl FnOnce() -> Snapshot,
     ) -> bool {
         let changed = self.stamp != stamp;
         let snapshot = changed.then(snapshot);
-        let has_image = snapshot
-            .as_ref()
-            .map_or(self.has_image, |snapshot| snapshot.image.is_some());
-        let rect = lab_rect(client, has_image);
+        let mode = snapshot.as_ref().map_or(self.mode, Snapshot::mode);
+        let font_size = cx.update(|cx| cx.global::<Theme>().font_sizes().of(OverlayKind::Lab));
+        let cursor = match mode {
+            LabMode::Empty if self.mode == LabMode::Empty => self.cursor,
+            LabMode::Empty => (target.read_cursor)(),
+            LabMode::Layout | LabMode::Pending => None,
+        };
+        let rect = lab_rect(target.client, cursor, mode, font_size);
         let moved = self.placed != rect;
         if moved && place_overlay_and_measure(self.window.hwnd(), rect) != Some(rect) {
             return false;
         }
         self.placed = rect;
-        self.has_image = has_image;
+        self.mode = mode;
+        self.cursor = cursor;
         self.stamp = stamp;
         if moved || changed {
             let _ = self.window.handle().update(cx, |view, window, cx| {
                 view.physical_width = rect.width;
+                view.physical_height = rect.height;
                 if let Some(snapshot) = snapshot {
                     if let Some(old) = &view.snapshot.image
                         && !snapshot
@@ -603,17 +736,60 @@ impl LabWindow {
     }
 }
 
-fn lab_rect(client: PhysicalRect, has_image: bool) -> PhysicalRect {
-    let (width, height) = if has_image {
-        lab::layout_size(client.width)
-    } else {
-        (ICON_SIZE, ICON_SIZE)
-    };
-    PhysicalRect {
-        x: client.x + (client.width as i32 - width as i32) / 2,
-        y: client.y + client.height as i32 - height as i32,
-        width,
-        height,
+fn lab_rect(
+    client: PhysicalRect,
+    cursor: Option<PhysicalPoint>,
+    mode: LabMode,
+    font_size: u8,
+) -> PhysicalRect {
+    match mode {
+        LabMode::Layout | LabMode::Pending => {
+            let (width, height) = lab::layout_size(client.width);
+            PhysicalRect {
+                x: client.x + (client.width as i32 - width as i32) / 2,
+                y: client.y + client.height as i32 - height as i32,
+                width,
+                height,
+            }
+        }
+        LabMode::Empty => {
+            let width = theme::whole_px(EMPTY_WIDTH, font_size).min(client.width.max(1));
+            let height = theme::whole_px(EMPTY_HEIGHT, font_size).min(client.height.max(1));
+            let client_right = client.x + client.width as i32;
+            let client_bottom = client.y + client.height as i32;
+            let max_x = (client_right - width as i32).max(client.x);
+            let max_y = (client_bottom - height as i32).max(client.y);
+            if let Some(cursor) = cursor {
+                let right = cursor.x + CURSOR_GAP;
+                let x = if right <= max_x {
+                    right
+                } else {
+                    cursor.x - CURSOR_GAP - width as i32
+                };
+                let button_center =
+                    theme::whole_px(CARD_PADDING_Y + theme::BUTTON_HEIGHT / 2., font_size) as i32;
+                let bottom = if cursor.y + button_center <= client_bottom {
+                    cursor.y + button_center
+                } else {
+                    cursor.y - CURSOR_GAP
+                };
+                return PhysicalRect {
+                    x: x.clamp(client.x, max_x),
+                    y: (bottom - height as i32).clamp(client.y, max_y),
+                    width,
+                    height,
+                };
+            }
+            let x = (client.x + (client.width as i32 - width as i32) / 2).clamp(client.x, max_x);
+            let bottom_margin = (client.height / 25).max(theme::whole_px(16., font_size));
+            let y = (client_bottom - bottom_margin as i32 - height as i32).clamp(client.y, max_y);
+            PhysicalRect {
+                x,
+                y,
+                width,
+                height,
+            }
+        }
     }
 }
 
@@ -628,6 +804,9 @@ pub fn gallery(
     width: u32,
 ) -> impl Render + use<> {
     let image = Arc::new(RenderImage::new([image::Frame::new(image)]));
+    let physical_height = (f64::from(width) * f64::from(lab::LAYOUT_HEIGHT)
+        / f64::from(lab::LAYOUT_WIDTH))
+    .round() as u32;
     LabView {
         snapshot: Snapshot::new(
             Some(image),
@@ -637,10 +816,28 @@ pub fn gallery(
             0,
         ),
         physical_width: width,
+        physical_height,
         hovered: Some(hovered),
         pressed: None,
         on_action: Rc::new(|_, _| {}),
     }
+}
+
+#[cfg(debug_assertions)]
+pub fn gallery_empty(font_size: u8) -> ((u32, u32), impl Render + use<>) {
+    let size = (
+        theme::whole_px(EMPTY_WIDTH, font_size),
+        theme::whole_px(EMPTY_HEIGHT, font_size),
+    );
+    let view = LabView {
+        snapshot: Snapshot::new(None, None, None, None, 0),
+        physical_width: size.0,
+        physical_height: size.1,
+        hovered: None,
+        pressed: None,
+        on_action: Rc::new(|_, _| {}),
+    };
+    (size, view)
 }
 
 #[cfg(test)]
@@ -669,19 +866,23 @@ mod tests {
 
     type Placed = Rc<RefCell<Vec<Action>>>;
 
+    fn test_image() -> Arc<RenderImage> {
+        Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]))
+    }
+
     #[gpui::test]
     fn pending_image_buttons_apply_to_the_previewed_import(app: &mut TestAppContext) {
         theme::install_test_theme(app, theme::FONT_FAMILY, 48);
-        let image = Arc::new(RenderImage::new([image::Frame::new(
-            image::RgbaImage::new(1, 1),
-        )]));
-        let snapshot = Snapshot::pending(image, 37);
+        let snapshot = Snapshot::pending(test_image(), 37);
         assert!(snapshot.markers.is_empty());
         let actions = Placed::default();
         let received = Rc::clone(&actions);
         let (_, mut cx) = app.add_window_view(|_, _| LabView {
             snapshot,
             physical_width: 470,
+            physical_height: 222,
             hovered: None,
             pressed: None,
             on_action: Rc::new(move |_, action| received.borrow_mut().push(action)),
@@ -723,6 +924,7 @@ mod tests {
         let (_, cx) = app.add_window_view(|_, _| LabView {
             snapshot,
             physical_width: 470,
+            physical_height: 222,
             hovered: None,
             pressed: None,
             on_action: Rc::new(move |_, action| actions.borrow_mut().push(action)),
@@ -775,12 +977,14 @@ mod tests {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let (view, ref mut cx) = app.add_window_view(|_, _| LabView {
-            snapshot: Snapshot::new(None, None, None, None, 0),
-            physical_width: ICON_SIZE,
+            snapshot: Snapshot::new(Some(test_image()), None, None, None, 0),
+            physical_width: 470,
+            physical_height: 222,
             hovered: None,
             pressed: None,
             on_action: Rc::new(|_, _| {}),
         });
+        cx.simulate_resize(gpui::size(px(470.), px(222.)));
         for (availability, status) in [
             (Availability::Missing, "lab-status-missing"),
             (Availability::ImageOnly, "lab-status-image"),
@@ -894,6 +1098,7 @@ mod tests {
         let (view, mut cx) = app.add_window_view(|_, _| LabView {
             snapshot: snapshot(&tracker, Some("Candidate")),
             physical_width: 470,
+            physical_height: 222,
             hovered: None,
             pressed: None,
             on_action: Rc::new(move |_, action| actions.borrow_mut().push(action)),
@@ -956,10 +1161,15 @@ mod tests {
             width: 1280,
             height: 720,
         };
-        let placed = lab_rect(client, true);
+        let target = LabTarget {
+            client,
+            read_cursor: || None,
+        };
+        let placed = lab_rect(client, None, LabMode::Layout, 14);
         let view = LabView {
             snapshot: tracking(),
             physical_width: placed.width,
+            physical_height: placed.height,
             hovered: Some(0),
             pressed: None,
             on_action: Rc::new(|_, _| {}),
@@ -971,12 +1181,13 @@ mod tests {
                 view,
             ),
             placed,
-            has_image: true,
+            mode: LabMode::Layout,
+            cursor: None,
             stamp: (0, 0),
         };
         let view = lab.window.handle().root(&mut app).unwrap();
 
-        assert!(lab.sync(&mut app.to_async(), client, (1, 0), tracking));
+        assert!(lab.sync(&mut app.to_async(), target, (1, 0), tracking));
         assert_eq!(app.read(|cx| view.read(cx).hovered), Some(0));
         let mut other = compass.clone();
         other.rooms[0].x = 300.;
@@ -989,11 +1200,11 @@ mod tests {
                 0,
             )
         };
-        assert!(lab.sync(&mut app.to_async(), client, (2, 0), moved));
+        assert!(lab.sync(&mut app.to_async(), target, (2, 0), moved));
         assert_eq!(app.read(|cx| view.read(cx).hovered), None);
         app.update(|cx| view.update(cx, |view, _| view.hovered = Some(0)));
         let untracked = || Snapshot::new(Some(Arc::clone(&image)), None, None, None, 0);
-        assert!(lab.sync(&mut app.to_async(), client, (3, 0), untracked));
+        assert!(lab.sync(&mut app.to_async(), target, (3, 0), untracked));
         assert_eq!(app.read(|cx| view.read(cx).hovered), None);
     }
 
@@ -1004,12 +1215,15 @@ mod tests {
         let actions = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&actions);
         let (_, mut cx) = app.add_window_view(|_, _| LabView {
-            snapshot: Snapshot::new(None, None, None, None, 0),
-            physical_width: ICON_SIZE,
+            snapshot: Snapshot::new(Some(test_image()), None, None, None, 0),
+            physical_width: 470,
+            physical_height: 222,
             hovered: None,
             pressed: None,
             on_action: Rc::new(move |_, action| received.borrow_mut().push(action)),
         });
+        cx.simulate_resize(gpui::size(px(470.), px(222.)));
+        cx.run_until_parked_with_frame();
         let center = cx.debug_bounds("lab-poelab").unwrap().center();
         let modifiers = Modifiers::default();
         cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
@@ -1025,5 +1239,202 @@ mod tests {
 
         cx.simulate_click(center, modifiers);
         assert!(matches!(actions.borrow().as_slice(), [Action::OpenPoelab]));
+    }
+
+    #[gpui::test]
+    fn empty_card_fits_and_opens_poelab_across_font_sizes(app: &mut TestAppContext) {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 720,
+        };
+        for (font_size, viewport) in [
+            (14, client),
+            (20, client),
+            (48, client),
+            (
+                48,
+                PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 400,
+                    height: 160,
+                },
+            ),
+        ] {
+            theme::install_test_theme(app, theme::FONT_FAMILY, font_size);
+            let rect = lab_rect(viewport, None, LabMode::Empty, font_size);
+            let actions = Placed::default();
+            let received = Rc::clone(&actions);
+            let (_, mut cx) = app.add_window_view(|_, _| LabView {
+                snapshot: Snapshot::new(None, None, None, None, 0),
+                physical_width: rect.width,
+                physical_height: rect.height,
+                hovered: None,
+                pressed: None,
+                on_action: Rc::new(move |_, action| received.borrow_mut().push(action)),
+            });
+            let size = gpui::size(px(rect.width as f32), px(rect.height as f32));
+            cx.simulate_resize(size);
+            cx.run_until_parked_with_frame();
+
+            let card = cx.debug_bounds("lab-empty-card").expect("empty card");
+            let status = cx.debug_bounds("lab-status-missing").expect("status");
+            let guide = cx.debug_bounds("lab-empty-guide").expect("guide");
+            let button = cx.debug_bounds("lab-poelab").expect("button");
+            let icon = cx.debug_bounds("lab-poelab-icon").expect("icon");
+            for (name, bounds) in [
+                ("status", status),
+                ("guide", guide),
+                ("button", button),
+                ("icon", icon),
+            ] {
+                assert!(
+                    bounds.size.width > px(0.)
+                        && bounds.size.height > px(0.)
+                        && bounds.left() >= card.left()
+                        && bounds.top() >= card.top()
+                        && bounds.right() <= card.right()
+                        && bounds.bottom() <= card.bottom(),
+                    "font={font_size} rect={rect:?} {name}={bounds:?} card={card:?}"
+                );
+            }
+            assert!(
+                status.bottom() <= guide.top() && guide.bottom() <= button.top(),
+                "font={font_size} status={status:?} guide={guide:?} button={button:?}"
+            );
+            cx.simulate_click(button.center(), Modifiers::default());
+            assert!(matches!(actions.borrow().as_slice(), [Action::OpenPoelab]));
+        }
+    }
+
+    #[test]
+    fn empty_card_without_a_cursor_clears_the_xp_bar_and_clamps_to_client() {
+        let client = PhysicalRect {
+            x: 100,
+            y: 50,
+            width: 1920,
+            height: 1080,
+        };
+        let rect = lab_rect(client, None, LabMode::Empty, 14);
+        assert_eq!(rect.width, theme::whole_px(EMPTY_WIDTH, 14));
+        assert_eq!(rect.height, theme::whole_px(EMPTY_HEIGHT, 14));
+        let bottom_margin = (client.height / 25).max(theme::whole_px(16., 14));
+        assert_eq!(
+            rect.y + rect.height as i32,
+            client.y + client.height as i32 - bottom_margin as i32
+        );
+        assert_eq!(
+            rect.x,
+            client.x + (client.width as i32 - rect.width as i32) / 2
+        );
+
+        let tiny = PhysicalRect {
+            x: 40,
+            y: 20,
+            width: 200,
+            height: 80,
+        };
+        let clamped = lab_rect(tiny, None, LabMode::Empty, 14);
+        assert_eq!(clamped, tiny);
+
+        let layout = lab_rect(client, None, LabMode::Layout, 14);
+        let pending = lab_rect(client, None, LabMode::Pending, 14);
+        let (lw, lh) = lab::layout_size(client.width);
+        assert_eq!(layout.width, lw);
+        assert_eq!(layout.height, lh);
+        assert_eq!(
+            layout.y + layout.height as i32,
+            client.y + client.height as i32
+        );
+        assert_eq!(pending, layout);
+    }
+
+    #[test]
+    fn empty_card_flips_at_client_edges_and_clamps_on_small_screens() {
+        let client = PhysicalRect {
+            x: -100,
+            y: 50,
+            width: 1280,
+            height: 720,
+        };
+        let card =
+            |client, x, y| lab_rect(client, Some(PhysicalPoint { x, y }), LabMode::Empty, 14);
+        let middle = card(client, 400, 400);
+        assert_eq!(middle.x, 412);
+        assert_eq!(middle.y + middle.height as i32, 423);
+        let right = card(client, 1179, 400);
+        assert_eq!(right.x + right.width as i32, 1167);
+        let bottom = card(client, 400, 769);
+        assert_eq!(bottom.y + bottom.height as i32, 757);
+        let top_left = card(client, -100, 50);
+        assert_eq!((top_left.x, top_left.y), (-88, 50));
+        let tiny = PhysicalRect {
+            width: 200,
+            height: 80,
+            ..client
+        };
+        assert_eq!(card(tiny, 90, 125), tiny);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn empty_lab_keeps_its_anchor_until_an_image_arrives() {
+        use crate::overlay::TestHwnd;
+
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 720,
+        };
+        let native = TestHwnd::hidden();
+        window::adopt(
+            native.hwnd(),
+            WindowMode::Interactive,
+            Some(SurfaceKind::Layout),
+        )
+        .unwrap();
+        let target = LabTarget {
+            client,
+            read_cursor: || Some(PhysicalPoint { x: 400, y: 300 }),
+        };
+        let mut lab = LabWindow::test_open(&mut app).with_test_hwnd(native.hwnd());
+        window::place_now(native.hwnd(), lab.placed).unwrap();
+        window::try_show(native.hwnd()).unwrap();
+        let mut cx = app.to_async();
+        assert!(lab.sync(&mut cx, target, (1, 0), || Snapshot::pending(
+            test_image(),
+            9
+        )));
+        let layout = lab_rect(client, None, LabMode::Layout, 14);
+        assert_eq!(lab.placed, layout);
+        assert!(lab.sync(&mut cx, target, (2, 0), || Snapshot::new(
+            None, None, None, None, 0
+        )));
+        let initial = lab.placed;
+        assert_eq!(initial.x, 412);
+        let moved = LabTarget {
+            read_cursor: || Some(PhysicalPoint { x: 900, y: 500 }),
+            ..target
+        };
+        assert!(lab.sync(&mut cx, moved, (2, 0), || unreachable!()));
+        assert_eq!(lab.placed, initial);
+        assert!(lab.sync(&mut cx, moved, (3, 0), || Snapshot::new(
+            None, None, None, None, 0
+        )));
+        assert_eq!(lab.placed, initial);
+        assert!(lab.sync(&mut cx, moved, (4, 0), || Snapshot::new(
+            Some(test_image()),
+            None,
+            None,
+            None,
+            0
+        )));
+        assert_eq!(lab.placed, layout);
+        lab.close(&mut cx);
     }
 }

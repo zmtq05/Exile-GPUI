@@ -8,7 +8,7 @@ app = ["paste", "app/slots", "ui/text_input"]
 [lab-and-notices]
 configs = ["LabAndNotices.cfg"]
 app = [
-    "app/lab_import", "app/coordinator/prices", "app/coordinator/lab", "ui/lab", "ui/toast",
+    "app/lab_import", "app/coordinator/prices", "app/coordinator/lab", "ui/lab", "ui/lab_import_banner", "ui/toast",
     "app/coordinator/mod", "app/coordinator/menu/mod", "ui/settings_window/persistence",
     "app/coordinator/menu/search", "app/pumps", "watch", "omni/search", "app/coordinator/attachment",
     "app/coordinator/settings_apply", "app/coordinator/tray", "session/guide",
@@ -33,7 +33,7 @@ app = [
     "overlay", "app/coordinator/mod", "app/coordinator/panels", "app/coordinator/lifecycle",
     "app/coordinator/overlays", "app/coordinator/tray", "app/coordinator/qol", "app/windows", "tray",
     "ui/anoints", "ui/cheatsheets", "ui/map_tracker", "ui/notepad", "ui/toast", "ui/essence_table",
-    "ui/gem_cut", "ui/gem_links", "ui/guide_hint", "ui/lab", "ui/rune_ninja", "ui/stash_ninja",
+    "ui/gem_cut", "ui/gem_links", "ui/guide_hint", "ui/lab", "ui/lab_import_banner", "ui/rune_ninja", "ui/stash_ninja",
 ]
 
 [slot-persistence]

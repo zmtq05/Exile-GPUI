@@ -81,10 +81,9 @@ ReadCompass ==
     /\ L([lab EXCEPT !.phase = "compass staged", !.valid = TRUE,
                       !.lastSequence = lab.lastSequence + 1])
 
-\* One failed compass followed by a possible fresh valid copy.
 FailCompass ==
     /\ Polling /\ lab.hasImage /\ lab.lastSequence = 1
-    /\ \E reason \in {"download", "invalid"}:
+    /\ \E reason \in {"link", "invalid"}:
         LET n == [lab EXCEPT !.failure = reason, !.lastSequence = 2]
         IN L(n) \/ L(Pending(n))
 

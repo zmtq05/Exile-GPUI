@@ -19,7 +19,6 @@ fn preview(c: &mut Coordinator, app: &TestAppContext) -> (u64, async_channel::Re
         pid: 1,
         launch_sequence: 10,
         files: c.lab.files.clone(),
-        client: http_client::FakeHttpClient::with_404_response(),
         tx,
     };
     let executor = app.background_executor().clone();
@@ -28,6 +27,10 @@ fn preview(c: &mut Coordinator, app: &TestAppContext) -> (u64, async_channel::Re
     });
     c.lab.import = Some((token, task));
     app.run_until_parked();
+    assert!(matches!(updates.try_recv(), Ok(MenuInput::LabImport {
+        token: received, update: ImportUpdate::ImageCopied
+    }) if received == token));
+    c.lab_import_update(token, ImportUpdate::ImageCopied);
     let MenuInput::LabImport {
         token: received,
         update,

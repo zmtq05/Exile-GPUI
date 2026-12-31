@@ -12,7 +12,7 @@ use exile_core::{
     map_info::MapReport,
     settings::Settings,
 };
-use exile_platform::{hook::HookHandle, window};
+use exile_platform::{hook::HookHandle, mouse_pos::cursor_physical, window};
 use gpui::{AsyncApp, Task, WindowId};
 
 use crate::session::{NoticeLevel, Session, UiNotice};
@@ -35,7 +35,7 @@ use crate::ui::{
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
     guide_hint::{GuideHintWindow, HintTarget, LayoutRequest, LoadedHints},
-    lab::LabWindow,
+    lab::{LabTarget, LabWindow},
     map_info::MapInfoWindow,
     map_tracker::MapTrackerWindow,
     tree_view::TreeOverlay,
@@ -106,6 +106,7 @@ pub(super) struct TransientOverlays {
     pub(super) anoints: Option<crate::ui::anoints::AnointsWindow>,
     pub(super) map_tracker: Option<MapTrackerWindow>,
     pub(super) menu_widget: Option<OpenMenuWidget>,
+    pub(super) lab_import_banner: Option<crate::ui::lab_import_banner::LabImportBannerWindow>,
     pub(super) guide_hint: GuideHint,
     pub(super) hold_view: Option<HoldView>,
     pub(super) tree: TreeOverlay,
@@ -126,6 +127,7 @@ impl TransientOverlays {
             map_tracker,
             menu_widget,
             guide_hint,
+            lab_import_banner: _,
             // 트리 도식은 전용 모드가 휠을 처리한다.
             tree: _,
             gem_links_seen: _,
@@ -178,6 +180,7 @@ impl TransientOverlays {
             anoints: None,
             map_tracker: None,
             menu_widget: None,
+            lab_import_banner: None,
             guide_hint: GuideHint::default(),
             hold_view: None,
             tree,
@@ -251,7 +254,14 @@ impl TransientOverlays {
         tab
     }
 
+    pub(super) fn close_lab_import_banner(&mut self, cx: &mut AsyncApp) {
+        if let Some(banner) = self.lab_import_banner.take() {
+            banner.close(cx);
+        }
+    }
+
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        self.close_lab_import_banner(cx);
         if let Some(alarm) = self.alarm.take() {
             alarm.close(cx);
         }
@@ -661,6 +671,10 @@ impl Coordinator {
                 guide,
             }
         };
+        let lab_target = || LabTarget {
+            client: current.rect,
+            read_cursor: cursor_physical,
+        };
         // 숨은 가이드를 이번에 다시 띄웠으면 자리를 잡은 다음 차례에 그림을 붙인다.
         if !layout
             && self.shown.guide
@@ -679,7 +693,7 @@ impl Coordinator {
                     let tx = self.menu_tx.clone();
                     match LabWindow::open(
                         cx,
-                        current.rect,
+                        lab_target(),
                         current.scale,
                         self.lab.stamp(),
                         self.lab.snapshot(),
@@ -706,7 +720,7 @@ impl Coordinator {
                 }
                 HintStage::Lab(mut window) => {
                     if lab_area
-                        && window.sync(cx, current.rect, self.lab.stamp(), || self.lab.snapshot())
+                        && window.sync(cx, lab_target(), self.lab.stamp(), || self.lab.snapshot())
                     {
                         HintStage::Lab(window)
                     } else {
