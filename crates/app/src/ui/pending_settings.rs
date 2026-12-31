@@ -133,43 +133,44 @@ impl PendingSettings {
 
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {
         use exile_core::settings::{
-            MAP_EVENT_NOTICE_SECS_RANGE, MAP_ROLL_THRESHOLD_RANGE as LIMITS, SettingKey::*,
+            LOOKAHEAD_STEPS_RANGE, MAP_EVENT_NOTICE_SECS_RANGE, MAP_ROLL_THRESHOLD_RANGE,
+            SettingKey::*,
         };
-        if let Ok(value) = text.trim().parse() {
-            if key == RuneNinjaFontSize && !(10..=48).contains(&value) {
-                self.set_invalid_text(key, "10~48 사이여야 합니다".into());
-                return;
-            }
-            if key == StashNinjaFontSize && value != 0 && !(8..=48).contains(&value) {
-                self.set_invalid_text(key, "0 또는 8~48 사이여야 합니다".into());
-                return;
-            }
-            if key == MapEventNoticeSecs && !MAP_EVENT_NOTICE_SECS_RANGE.contains(&value) {
-                self.set_invalid_text(
-                    key,
-                    format!(
-                        "{}~{} 사이여야 합니다",
-                        MAP_EVENT_NOTICE_SECS_RANGE.start(),
-                        MAP_EVENT_NOTICE_SECS_RANGE.end()
-                    ),
-                );
-                return;
-            }
-            if matches!(
-                key,
-                MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
-            ) && !LIMITS.contains(&value)
-            {
-                self.set_invalid_text(
-                    key,
-                    format!("{}~{} 사이여야 합니다", LIMITS.start(), LIMITS.end()),
-                );
-                return;
-            }
-            self.set(key, PendingValue::Number(value));
-        } else {
+        let Ok(value) = text.trim().parse() else {
             self.set_invalid_text(key, "숫자를 입력하세요".into());
+            return;
+        };
+        let range = if key == LookaheadSteps {
+            Some(LOOKAHEAD_STEPS_RANGE)
+        } else if key == MapEventNoticeSecs {
+            Some(MAP_EVENT_NOTICE_SECS_RANGE)
+        } else if matches!(
+            key,
+            MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
+        ) {
+            Some(MAP_ROLL_THRESHOLD_RANGE)
+        } else if key == RuneNinjaFontSize {
+            Some(10..=48)
+        } else if key == StashNinjaFontSize && value != 0 {
+            Some(8..=48)
+        } else {
+            None
+        };
+        if let Some(range) = range
+            && !range.contains(&value)
+        {
+            let prefix = if key == StashNinjaFontSize {
+                "0 또는 "
+            } else {
+                ""
+            };
+            self.set_invalid_text(
+                key,
+                format!("{prefix}{}~{} 사이여야 합니다", range.start(), range.end()),
+            );
+            return;
         }
+        self.set(key, PendingValue::Number(value));
     }
 
     pub fn edit_string_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
@@ -343,6 +344,12 @@ impl PendingSettings {
 
     pub fn has_errors(&self) -> bool {
         self.errors.iter().any(|error| !error.warning)
+    }
+
+    pub(super) fn has_error_for(&self, key: SettingKey) -> bool {
+        self.errors
+            .iter()
+            .any(|error| !error.warning && error.key == Some(key))
     }
 
     pub fn has_invalid_text(&self) -> bool {
