@@ -306,14 +306,30 @@ impl Coordinator {
                 .cheatsheet
                 .as_ref()
                 .is_some_and(CheatSheetWindow::dragging);
-        let current = self
-            .attached
-            .as_ref()
-            .filter(|current| shown && current.in_foreground());
-        let (cursor, buttons) = current
-            .map(|a| Drag::input(a.hook.as_deref()))
-            .unwrap_or_default();
-        self.poll_movers_at(cx, current.map(|a| a.rect), cursor, buttons)
+        if let Some(current) = self.attached.as_ref().filter(|_| shown) {
+            if current.in_foreground() {
+                let (cursor, buttons) = Drag::input(current.hook.as_deref());
+                return self.poll_movers_at(cx, Some(current.rect), cursor, buttons);
+            }
+            if let Some((client, buttons)) = self.drag_snapshot() {
+                return self.finish_movers_at(cx, client, buttons);
+            }
+        }
+        self.poll_movers_at(cx, None, None, PrimaryButtons::default())
+    }
+
+    fn finish_movers_at(
+        &mut self,
+        cx: &mut AsyncApp,
+        client: PhysicalRect,
+        mut buttons: PrimaryButtons,
+    ) -> bool {
+        buttons.held = None;
+        let mut moved = self.poll_movers_at(cx, Some(client), None, buttons);
+        while self.guide_mover.dragging() || self.notepad_mover.dragging() {
+            moved |= self.poll_movers_at(cx, Some(client), None, buttons);
+        }
+        moved
     }
 
     fn poll_movers_at(
@@ -1394,6 +1410,56 @@ fn cheatsheet_restores_a_release_between_polls_after_reopening() {
         restored.x + 75
     );
     c.close_cheatsheet(&mut cx);
+}
+
+#[cfg(windows)]
+#[test]
+fn losing_focus_keeps_completed_moves_but_cancels_the_held_press() {
+    use super::user_window_tests::coordinator;
+    use exile_platform::hook::PrimaryPress;
+
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let client = PhysicalRect {
+        x: -1200,
+        y: 30,
+        width: 1200,
+        height: 800,
+    };
+    let rect = PhysicalRect {
+        x: -1100,
+        y: 80,
+        width: 320,
+        height: 200,
+    };
+    c.guide_mover = WindowMover::always_clickable(Rc::default());
+    c.windows.guide_placement = Some(rect);
+    c.shown.guide = true;
+    let mut buttons = PrimaryButtons::default();
+    for time in 1..=3 {
+        let press = PrimaryPress {
+            point: rect.center(),
+            time,
+        };
+        c.guide_mover.start(press, Some(rect));
+        buttons.held = Some(press);
+        if time < 3 {
+            buttons.release(PhysicalPoint {
+                x: press.point.x + 20,
+                ..press.point
+            });
+        }
+    }
+    assert!(c.finish_movers_at(&mut app.to_async(), client, buttons));
+    assert!(!c.guide_mover.dragging());
+    let saved = saved_in_client(&c.app_state.saved.value, GUIDE_IN_CLIENT, client).unwrap();
+    assert_eq!(
+        saved,
+        PhysicalRect {
+            x: rect.x + 40,
+            ..rect
+        }
+    );
 }
 
 #[cfg(windows)]

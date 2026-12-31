@@ -304,18 +304,29 @@ impl HookStats {
             *buttons = PrimaryButtons::default();
         }
         match event {
-            PrimaryEvent::Down(press) => buttons.held = Some(press),
+            PrimaryEvent::Down(press) => {
+                for release in &mut buttons.releases {
+                    if release.is_some_and(|(start, _)| start == press) {
+                        *release = None;
+                    }
+                }
+                buttons.held = Some(press);
+            }
             PrimaryEvent::Up(point) => buttons.release(point),
-            PrimaryEvent::Cancel => *buttons = PrimaryButtons::default(),
+            PrimaryEvent::Cancel => buttons.held = None,
         }
     }
 
     pub fn primary_buttons(&self) -> PrimaryButtons {
         let buttons = self.primary.lock().expect("primary buttons");
-        if self.primary_lost.load(Ordering::Acquire) || !self.mouse_hook_installed() {
+        if self.primary_lost.load(Ordering::Acquire) {
             return PrimaryButtons::default();
         }
-        *buttons
+        let mut snapshot = *buttons;
+        if !self.mouse_hook_installed() {
+            snapshot.held = None;
+        }
+        snapshot
     }
 
     pub fn mouse_hook_installed(&self) -> bool {
@@ -1536,6 +1547,28 @@ impl Dispatcher {
 mod tests {
     use super::*;
     use exile_core::{input::build_tables, settings::Settings};
+
+    #[test]
+    fn identical_press_after_reinstall_does_not_inherit_a_release() {
+        let stats = HookStats::default();
+        let press = PrimaryPress {
+            time: 4,
+            point: PhysicalPoint { x: -40, y: 60 },
+        };
+        stats.mouse_state.store(1, Ordering::Release);
+        stats.primary_button(PrimaryEvent::Down(press));
+        stats.primary_button(PrimaryEvent::Up(press.point));
+        stats.primary_button(PrimaryEvent::Cancel);
+        stats.mouse_state.store(0, Ordering::Release);
+        assert_eq!(stats.primary_buttons().released(press), Some(press.point));
+        stats.mouse_state.store(1, Ordering::Release);
+        stats.primary_button(PrimaryEvent::Down(press));
+        let buttons = stats.primary_buttons();
+        assert_eq!(buttons.held, Some(press));
+        assert_eq!(buttons.released(press), None);
+        stats.primary_button(PrimaryEvent::Cancel);
+        assert_eq!(stats.primary_buttons().released(press), None);
+    }
 
     #[test]
     fn missed_primary_release_invalidates_the_press_without_blocking_the_hook() {
