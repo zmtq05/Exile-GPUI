@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "264712d514089f7289404f57fe430d76",
-  "pr_number": 453,
-  "head_sha": "3197b7a2c587fddec5fe8745ff8b8d0070bacf26",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3197b7a`\n\n이전 수정은 유지됐습니다. 새 지적은 없습니다.",
-  "comments": []
+  "request_id": "5f3db0a890752a87c193b0b53efe413a",
+  "pr_number": 456,
+  "head_sha": "3d1ad15f4f9f3a80fc2e54bb0e795575ad8a5e59",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3d1ad15`\n\n이전 ESC 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/panels.rs",
+      "line": 89,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 드래그 직후 다른 창으로 전환하면 위치가 저장되지 않습니다**\n\n치트시트를 드래그해 버튼을 놓고 다음 위치 확인 전에 Alt+Tab으로 전환하면, 입력 훅 해제 과정에서 이미 기록된 버튼 해제 좌표가 지워집니다. 완료된 드래그도 취소된 것으로 처리되므로 치트시트를 다시 열면 이전 위치나 중앙에 표시됩니다."
+    }
+  ]
 }
