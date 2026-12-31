@@ -1,11 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use exile_core::datapack::{Orbits, TreeChangeEntry, TreeChanges, TreeIndex, TreeIndexEntry};
-use exile_core::http_identity::user_agent;
 use exile_core::item_info::strip_markup;
 use exile_core::patch::PatchVersion;
 use exile_core::tree::data::TreeData;
@@ -321,12 +319,7 @@ fn run_with(
     tree_leagues: u32,
     legacy_leagues: u32,
 ) -> anyhow::Result<TreeReport> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .user_agent(user_agent(env!("CARGO_PKG_VERSION"))?)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into();
+    let agent = crate::download_agent()?;
     let _lock = staging::Lock::acquire(staging)?;
     let available = if tree_leagues > 0 {
         fetch_tags(&agent, tags_url, tags_token)?
@@ -443,6 +436,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc;
+    use std::time::Duration;
 
     const TREE: &str = "{\n  \"nodes\": {\"10\": {}}, \"groups\": {},\n  \"constants\": {\"orbitRadii\": [0], \"skillsPerOrbit\": [1]}\n}\n";
     static NEXT: AtomicU64 = AtomicU64::new(0);
