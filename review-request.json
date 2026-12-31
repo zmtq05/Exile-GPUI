@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0c6cf8fe35bc6d9a37c703a6c528403d",
-  "pr_number": 459,
-  "head_sha": "6ae7074a5ba95c2af70b9c886f6dfd08543ee529",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `6ae7074`\n\n새 지적은 없습니다.",
+  "request_id": "24ce8f058aa265e1479c6d62abb69cb6",
+  "pr_number": 457,
+  "head_sha": "2b7b76373a16346b8c3e56d271cc04d57fb04457",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2b7b763`\n\n이전 P2 지적 1건이 남아 있습니다. `setup`의 테스트 폰트 스크립트와 .NET 빌드는 여전히 호스트 root 권한으로 실행됩니다. 나머지 3건은 해결됐고 새 지적은 없습니다. 최신 `main`과 충돌해 병합본 CI는 확인되지 않았습니다.",
   "comments": []
 }
