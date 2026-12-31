@@ -97,7 +97,7 @@ Java 21에서 `bash tools/formal-traces/run.sh --negative verify-settings-persis
 
 ### 변이 검사
 
-`Draft::save`는 제출한 변경이 있어야 목록 충돌을 만들며, 일반 쓰기 오류는 초안 차이를 만들지 않는다. 모델이 이 둘을 허용하면 `NoSubmissionAfterQuit`가 잘못 실패한다.
+`Draft::save`는 제출한 변경이 있을 때만 목록 충돌을 만들며, 일반 쓰기 오류는 새 초안 차이를 만들지 않는다. 모델도 이 두 제약을 지켜야 한다. 제출 없이 충돌이 생기거나 쓰기 오류가 초안 차이를 만들게 하면 코드에 없는 경로로 `NoSubmissionAfterQuit`가 위반된다.
 
 임시 복사본에서 해당 규칙만 남기고 한 번에 한 조건을 바꿨다. 기본은 전체 설정이며 주 흐름은 별도 표시했다. 종료 코드 12는 불변식, 13은 전이 속성 위반이다.
 
