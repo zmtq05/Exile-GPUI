@@ -473,26 +473,15 @@ impl Coordinator {
     async fn sync_lab_import_banner(&mut self, cx: &mut AsyncApp, foreground: bool) {
         use crate::ui::lab_import_banner::LabImportBannerWindow;
 
-        if foreground
-            || (self.lab.guide().is_some()
-                && self
-                    .attached
-                    .as_ref()
-                    .is_some_and(|game| game.in_foreground()))
-        {
+        let Some((current, stage)) = self.attached.as_ref().zip(self.lab.guide()) else {
+            self.overlays.close_lab_import_banner(cx);
+            return;
+        };
+        if foreground || current.in_foreground() {
             self.lab.clear_saved_guide();
             self.overlays.close_lab_import_banner(cx);
             return;
         }
-        let Some((current, stage)) = self
-            .attached
-            .as_ref()
-            .zip(self.lab.guide())
-            .filter(|_| self.lab.enabled)
-        else {
-            self.overlays.close_lab_import_banner(cx);
-            return;
-        };
         #[cfg(windows)]
         let active = exile_platform::diag::foreground_window();
         #[cfg(not(windows))]

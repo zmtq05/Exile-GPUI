@@ -759,7 +759,7 @@ fn lab_rect(
             let client_bottom = client.y + client.height as i32;
             let max_x = (client_right - width as i32).max(client.x);
             let max_y = (client_bottom - height as i32).max(client.y);
-            if let Some(cursor) = cursor {
+            let (x, bottom) = if let Some(cursor) = cursor {
                 let right = cursor.x + CURSOR_GAP;
                 let x = if right <= max_x {
                     right
@@ -773,19 +773,17 @@ fn lab_rect(
                 } else {
                     cursor.y - CURSOR_GAP
                 };
-                return PhysicalRect {
-                    x: x.clamp(client.x, max_x),
-                    y: (bottom - height as i32).clamp(client.y, max_y),
-                    width,
-                    height,
-                };
-            }
-            let x = (client.x + (client.width as i32 - width as i32) / 2).clamp(client.x, max_x);
-            let bottom_margin = (client.height / 25).max(theme::whole_px(16., font_size));
-            let y = (client_bottom - bottom_margin as i32 - height as i32).clamp(client.y, max_y);
+                (x, bottom)
+            } else {
+                let margin = (client.height / 25).max(theme::whole_px(16., font_size));
+                (
+                    client.x + (client.width as i32 - width as i32) / 2,
+                    client_bottom - margin as i32,
+                )
+            };
             PhysicalRect {
-                x,
-                y,
+                x: x.clamp(client.x, max_x),
+                y: (bottom - height as i32).clamp(client.y, max_y),
                 width,
                 height,
             }

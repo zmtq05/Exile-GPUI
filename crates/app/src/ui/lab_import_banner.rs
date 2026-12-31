@@ -72,15 +72,13 @@ impl LabImportGuide {
     fn steps(self) -> [StepState; 2] {
         use StepState::*;
         match self {
-            Self::AwaitImage => [Active("1"), Waiting("2")],
-            Self::AwaitCompass(CompassStep::Copy | CompassStep::CopyOpenedTab) => {
-                [Done, Active("2")]
-            }
+            Self::AwaitImage => [Active, Waiting],
+            Self::AwaitCompass(CompassStep::Copy | CompassStep::CopyOpenedTab) => [Done, Active],
             Self::AwaitCompass(CompassStep::OpenFailed | CompassStep::Invalid) => [Done, Failed],
             Self::Saved { with_compass: true } => [Done, Done],
             Self::Saved {
                 with_compass: false,
-            } => [Done, Waiting("2")],
+            } => [Done, Waiting],
         }
     }
 }
@@ -100,8 +98,8 @@ fn split_emphasis(marked: &str) -> (String, Vec<Range<usize>>) {
 
 #[derive(Clone, Copy)]
 enum StepState {
-    Waiting(&'static str),
-    Active(&'static str),
+    Waiting,
+    Active,
     Done,
     Failed,
 }
@@ -137,16 +135,16 @@ impl Render for Banner {
         }
         let dpi = window.scale_factor();
         let colors = theme.colors;
-        let step = |state: StepState, label: &'static str| {
+        let step = |state: StepState, number: &'static str, label: &'static str| {
             let (ink, fill, text) = match state {
-                StepState::Waiting(_) => (colors.muted_text, colors.fill_strong, colors.muted_text),
-                StepState::Active(_) => (colors.on_accent, colors.accent, colors.text),
+                StepState::Waiting => (colors.muted_text, colors.fill_strong, colors.muted_text),
+                StepState::Active => (colors.on_accent, colors.accent, colors.text),
                 StepState::Done => (colors.positive_text, colors.fill_strong, colors.muted_text),
                 StepState::Failed => (colors.danger_text, colors.danger_bg, colors.danger_text),
             };
             let icon = |icon| widgets::icon(icon, theme.px(12., dpi)).into_any_element();
             let mark = match state {
-                StepState::Waiting(number) | StepState::Active(number) => number.into_any_element(),
+                StepState::Waiting | StepState::Active => number.into_any_element(),
                 StepState::Done => icon(Icon::Check),
                 StepState::Failed => icon(Icon::Alert),
             };
@@ -196,7 +194,9 @@ impl Render for Banner {
                     .items_center()
                     .gap(theme.px(8., dpi))
                     .flex_shrink_0()
-                    .child(step(image, "배치 그림").debug_selector(|| "lab-import-image".into()))
+                    .child(
+                        step(image, "1", "배치 그림").debug_selector(|| "lab-import-image".into()),
+                    )
                     .child(
                         div()
                             .w(theme.px(16., dpi))
@@ -204,7 +204,8 @@ impl Render for Banner {
                             .bg(colors.line_strong),
                     )
                     .child(
-                        step(compass, "추적 자료").debug_selector(|| "lab-import-compass".into()),
+                        step(compass, "2", "추적 자료")
+                            .debug_selector(|| "lab-import-compass".into()),
                     )
                     .child(div().flex_1())
                     .child(
