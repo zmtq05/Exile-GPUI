@@ -256,7 +256,7 @@ impl UpdateRestart {
 
 impl Coordinator {
     fn update_restart_blockers(&self, cx: &AsyncApp) -> UpdateRestartBlockers {
-        let can_show_notice = self.alarm_foreground(cx);
+        let can_show_notice = self.foreground_game(cx).is_some();
         let (campaign_timer_running, log_paused, slots_unsettled) =
             self.model.read_with(cx, |model, _| {
                 (

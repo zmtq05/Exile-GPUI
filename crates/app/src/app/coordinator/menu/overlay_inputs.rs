@@ -7,7 +7,7 @@ use exile_core::{
 use exile_platform::hook::HookEvent;
 use gpui::{AsyncApp, WindowId};
 
-use super::super::overlays::{MapInfoOrigin, MapOverlayEvent};
+use super::super::overlays::{MapInfoOrigin, OverlayEvent};
 use super::Coordinator;
 use crate::{
     app::{
@@ -181,21 +181,14 @@ impl Coordinator {
     /// 전경 세대에 묶인 오버레이를 닫는다. 트래커·기름부음·치트시트는 지금 세대에서 열렸고
     /// 게임이 전경이면 남긴다. 나머지는 늘 닫는다.
     pub(super) fn close_foreground_overlays(&mut self, cx: &mut AsyncApp) {
-        self.map_tracker_foreground_lost(cx);
-        if self.overlays.anoints.as_ref().is_some_and(|popup| {
-            popup.generation != self.foreground_epoch.current()
-                || !self.attached.as_ref().is_some_and(Attached::in_foreground)
-        }) {
-            self.close_anoints(cx);
-        }
+        let current = self
+            .attached
+            .as_ref()
+            .filter(|game| game.in_foreground())
+            .map(|_| self.foreground_epoch.current());
+        self.close_stale_overlays(cx, current);
         self.overlays.guide_hint.close(cx);
         self.overlays.close_map_info(cx);
-        if self.overlays.cheatsheet.as_ref().is_some_and(|popup| {
-            popup.generation != self.foreground_epoch.current()
-                || !self.attached.as_ref().is_some_and(Attached::in_foreground)
-        }) {
-            self.close_cheatsheet(cx);
-        }
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(popup) = self.overlays.menu_widget.take() {
             popup.close(cx, hook);
@@ -206,6 +199,33 @@ impl Coordinator {
         }
         if let Some(popup) = self.overlays.gem_cut.take() {
             popup.close(cx, hook);
+        }
+    }
+
+    fn close_stale_overlays(&mut self, cx: &mut AsyncApp, current: Option<u64>) {
+        if self
+            .overlays
+            .map_tracker
+            .as_ref()
+            .is_some_and(|popup| Some(popup.generation()) != current)
+        {
+            self.close_map_tracker(cx);
+        }
+        if self
+            .overlays
+            .anoints
+            .as_ref()
+            .is_some_and(|popup| Some(popup.generation) != current)
+        {
+            self.close_anoints(cx);
+        }
+        if self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .is_some_and(|popup| Some(popup.generation) != current)
+        {
+            self.close_cheatsheet(cx);
         }
     }
 
@@ -259,17 +279,16 @@ impl Coordinator {
         generation: u64,
         event: CheatSheetEvent,
     ) {
-        if !self.foreground_epoch.accepts(generation) {
-            return;
-        }
-        let Some(popup) = self
-            .overlays
-            .cheatsheet
-            .as_mut()
-            .filter(|popup| popup.id() == window_id)
-        else {
+        let Some(popup) = self.overlays.cheatsheet.as_mut() else {
             return;
         };
+        if !OverlayEvent::CheatSheet(&event).allowed(
+            self.foreground_epoch.accepts(generation),
+            popup.id() == window_id,
+            || self.attached.as_ref().is_some_and(Attached::in_foreground),
+        ) {
+            return;
+        }
         match event {
             CheatSheetEvent::DragStart(press) => popup.start_drag(press),
             CheatSheetEvent::SelectPreset(id) => {
@@ -339,7 +358,7 @@ impl Coordinator {
         generation: u64,
         event: MapInfoEvent,
     ) -> Option<MenuEffect> {
-        if !MapOverlayEvent::Info(&event).allowed(
+        if !OverlayEvent::Info(&event).allowed(
             self.foreground_epoch.accepts(generation),
             self.overlays
                 .map_info
@@ -381,8 +400,7 @@ impl Coordinator {
             MapInfoEvent::Close | MapInfoEvent::OpenItemLinks => self.overlays.close_map_info(cx),
         }
         if matches!(event, MapInfoEvent::OpenItemLinks)
-            && self.attached.as_ref().is_some_and(Attached::in_foreground)
-            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+            && self.foreground_game(cx).is_some()
             && let Some((_, links)) = &self.overlays.last_map_info
             && !links.entries.is_empty()
         {
@@ -404,8 +422,7 @@ impl Coordinator {
                     && popup.placed.is_some()
                     && index < popup.choices.len()
             })
-            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
-            && self.attached.as_ref().is_some_and(Attached::in_foreground)
+            && self.foreground_game(cx).is_some()
         {
             self.handle_item_picked(cx, index);
         }
@@ -421,8 +438,7 @@ impl Coordinator {
             popup.id() == window
                 && popup.visible()
                 && self.foreground_epoch.accepts(popup.generation)
-        }) && self.attached.as_ref().is_some_and(Attached::in_foreground)
-            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+        }) && self.foreground_game(cx).is_some()
         {
             submit_search(
                 self.paste_state
@@ -463,4 +479,77 @@ impl Coordinator {
             self.edit_preset(cx, |model| model.set_active_betrayal_rank(key, Some(rank)));
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+fn late_focus_loss_only_keeps_overlays_reopened_in_the_current_generation(
+    app: &mut gpui::TestAppContext,
+) {
+    use crate::ui::{
+        anoints::AnointsWindow, cheatsheets::CheatSheetWindow, map_tracker::MapTrackerWindow,
+    };
+    use exile_platform::Hwnd;
+
+    let mut c = super::super::user_window_tests::coordinator(app);
+    let mut cx = app.to_async();
+    c.overlays.map_tracker = Some(MapTrackerWindow::test_open(app));
+    c.overlays.anoints = Some(AnointsWindow::test_open(app, Hwnd(0)));
+    c.overlays.cheatsheet = Some(CheatSheetWindow::test_open(app, Hwnd(0)));
+    c.close_stale_overlays(&mut cx, Some(0));
+    assert!(c.overlays.map_tracker.is_some());
+    c.overlays.anoints.as_mut().unwrap().generation = 1;
+    c.overlays.cheatsheet.as_mut().unwrap().generation = 1;
+    c.close_stale_overlays(&mut cx, Some(1));
+    assert!(c.overlays.map_tracker.is_none());
+    assert!(c.overlays.anoints.is_some());
+    assert!(c.overlays.cheatsheet.is_some());
+    c.close_foreground_overlays(&mut cx);
+    assert!(c.overlays.anoints.is_none());
+    assert!(c.overlays.cheatsheet.is_none());
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+async fn queued_betrayal_reset_after_focus_loss_keeps_ranks_and_allows_close(
+    app: &mut gpui::TestAppContext,
+) {
+    use super::super::user_window_tests::drain;
+    use crate::{
+        app::{MenuInput, OverlayInput},
+        ui::cheatsheets::CheatSheetWindow,
+    };
+    use exile_platform::Hwnd;
+
+    let mut c = super::coordinator_with_dead_window(app);
+    let revision = c.presets.model.update(app, |model, _| {
+        model
+            .set_active_betrayal_rank("cell".into(), Some(RewardRank::First))
+            .unwrap();
+        model.betrayal_revision()
+    });
+    let popup = CheatSheetWindow::test_open(app, Hwnd(0));
+    let window = popup.id();
+    c.overlays.cheatsheet = Some(popup);
+    for event in [
+        CheatSheetEvent::ResetRanks { revision },
+        CheatSheetEvent::Close,
+    ] {
+        c.menu_tx
+            .try_send(MenuInput::Overlay(OverlayInput::CheatSheet(
+                window,
+                c.foreground_epoch.current(),
+                event,
+            )))
+            .unwrap();
+    }
+    drain(&mut c, &mut app.to_async()).await;
+    assert!(c.overlays.cheatsheet.is_none());
+    assert_eq!(
+        c.presets.model.read_with(
+            app,
+            |model, _| model.active_betrayal_ranks().unwrap()["cell"]
+        ),
+        RewardRank::First
+    );
 }

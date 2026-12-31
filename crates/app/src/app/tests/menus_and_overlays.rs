@@ -1380,7 +1380,8 @@ fn overlay_positions_survive_restart_and_follow_the_game_window() {
             width: 380,
             height: 270,
         };
-        state.save_window_rect(key, Some(rect), session.active_slot(), &path, Some(&queue));
+        assert!(state.set_window_rect(key, Some(rect)));
+        state.save_placement(session.active_slot(), &path, Some(&queue));
     }
     queue.shutdown();
     while let Ok(done) = results.try_recv() {
@@ -1427,13 +1428,19 @@ fn dragging_or_resetting_the_guide_drops_its_old_screen_position() {
             guide_fade: GuideFadeWatch::default(),
             debug_open: false,
         };
-        state.save_window_rect("notepad_in_client", rect, 1, Path::new("app.json"), None);
+        assert_eq!(
+            state.set_window_rect(NOTEPAD_IN_CLIENT, rect),
+            rect.is_some()
+        );
         assert_eq!(state.saved.value.window_rects["guide"], old);
-        state.save_window_rect("notepad_in_client", None, 1, Path::new("app.json"), None);
-        state.save_window_rect("guide_in_client", rect, 1, Path::new("app.json"), None);
+        assert_eq!(
+            state.set_window_rect(NOTEPAD_IN_CLIENT, None),
+            rect.is_some()
+        );
+        assert!(state.set_window_rect(GUIDE_IN_CLIENT, rect));
         let saved: Vec<_> = state.saved.value.window_rects.into_iter().collect();
         let expected: Vec<_> = rect
-            .map(|rect| ("guide_in_client".to_owned(), rect.into()))
+            .map(|rect| (GUIDE_IN_CLIENT.to_owned(), rect.into()))
             .into_iter()
             .collect();
         assert_eq!(saved, expected);

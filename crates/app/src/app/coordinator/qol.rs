@@ -106,23 +106,11 @@ impl Coordinator {
         });
     }
 
-    pub(super) fn alarm_foreground(&self, cx: &AsyncApp) -> bool {
-        self.attached
-            .as_ref()
-            .is_some_and(|current| current.in_foreground())
-            && self
-                .model
-                .read_with(cx, |model, _| model.debug.game_foreground)
-    }
-
     pub(super) async fn open_alarm(&mut self, cx: &mut AsyncApp) {
-        if !Feature::Alarm.is_on(&self.settings)
-            || self.overlays.alarm.is_some()
-            || !self.alarm_foreground(cx)
-        {
+        if !Feature::Alarm.is_on(&self.settings) || self.overlays.alarm.is_some() {
             return;
         }
-        let Some(current) = &self.attached else {
+        let Some(current) = self.foreground_game(cx) else {
             return;
         };
         let tx = self.menu_tx.clone();
@@ -166,7 +154,7 @@ impl Coordinator {
     }
 
     pub(super) fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
-        let foreground = self.alarm_foreground(cx);
+        let foreground = self.foreground_game(cx).is_some();
         for notice in
             deliver_alarm_notices(&mut self.qol.pending_alarm_notices, Vec::new(), foreground)
         {
@@ -184,7 +172,7 @@ impl Coordinator {
             .qol
             .model
             .update(cx, |model, _| poll_alarms(model, now, enabled, attached));
-        let foreground = self.alarm_foreground(cx);
+        let foreground = self.foreground_game(cx).is_some();
         // Upstream keeps an ended timer blinking on screen even outside the game. Overlays here
         // stay hidden then, so the game's taskbar button blinks until the game is in front again.
         if !foreground

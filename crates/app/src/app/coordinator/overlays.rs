@@ -30,7 +30,7 @@ use super::{
 };
 use crate::ui::{
     acquire_popup::AcquireWindow,
-    cheatsheets::CheatSheetWindow,
+    cheatsheets::{CheatSheetEvent, CheatSheetWindow},
     essence_table::EssenceTableWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
@@ -73,12 +73,13 @@ impl GemLinksSeen {
     }
 }
 
-pub(super) enum MapOverlayEvent<'a> {
+pub(super) enum OverlayEvent<'a> {
     Info(&'a MapInfoEvent),
     Tracker(&'a MapTrackerEvent),
+    CheatSheet(&'a CheatSheetEvent),
 }
 
-impl MapOverlayEvent<'_> {
+impl OverlayEvent<'_> {
     pub(super) fn allowed(
         &self,
         epoch_matches: bool,
@@ -88,6 +89,7 @@ impl MapOverlayEvent<'_> {
         let needs_foreground = match self {
             Self::Info(event) => matches!(event, MapInfoEvent::Copy(_)),
             Self::Tracker(event) => !matches!(event, MapTrackerEvent::Close),
+            Self::CheatSheet(event) => matches!(event, CheatSheetEvent::ResetRanks { .. }),
         };
         epoch_matches && window_matches && (!needs_foreground || foreground())
     }
@@ -862,11 +864,24 @@ mod tests {
     use exile_core::geometry::PhysicalRect;
     use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Scene, SurfaceId, SurfaceKind};
 
-    use super::{MapInfoEvent, MapOverlayEvent};
+    use super::{CheatSheetEvent, MapInfoEvent, OverlayEvent};
+
+    #[test]
+    fn cheatsheet_reset_rechecks_foreground_but_close_keeps_its_target() {
+        let reset = OverlayEvent::CheatSheet(&CheatSheetEvent::ResetRanks { revision: 1 });
+        assert!(reset.allowed(true, true, || true));
+        assert!(!reset.allowed(true, true, || false));
+        assert!(!reset.allowed(false, true, || true));
+        assert!(!reset.allowed(true, false, || true));
+        let close = OverlayEvent::CheatSheet(&CheatSheetEvent::Close);
+        assert!(close.allowed(true, true, || unreachable!()));
+        assert!(!close.allowed(false, true, || true));
+        assert!(!close.allowed(true, false, || true));
+    }
 
     #[test]
     fn map_info_copy_requires_live_foreground_even_before_the_epoch_changes() {
-        let copy = MapOverlayEvent::Info(&MapInfoEvent::Copy(5));
+        let copy = OverlayEvent::Info(&MapInfoEvent::Copy(5));
         assert!(!copy.allowed(true, true, || false));
         assert!(copy.allowed(true, true, || true));
         assert!(!copy.allowed(false, true, || true));
@@ -885,7 +900,7 @@ mod tests {
                 revision: 1,
             },
         ] {
-            let input = MapOverlayEvent::Info(&event);
+            let input = OverlayEvent::Info(&event);
             assert!(input.allowed(true, true, || false));
             assert!(!input.allowed(false, true, || true));
             assert!(!input.allowed(true, false, || true));

@@ -15,7 +15,7 @@ use exile_platform::{
     log_reader::LogReaderHandle,
     window,
 };
-use gpui::{App, AsyncApp, Task};
+use gpui::{App, AsyncApp, Entity, Task};
 
 use super::pumps::HookFeedback;
 use crate::{
@@ -26,6 +26,7 @@ use crate::{
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
     ui::{
+        SessionModel,
         guide_select::{self, GuideSelect},
         map_info::MapInfoWindow,
         notepad::{QUICK_DRAFT_WIDTH, QUICK_NOTE_PADDING, QuickPanel},
@@ -636,9 +637,27 @@ pub(super) struct Attached {
     pub(super) game_keys: GameKeys,
 }
 
+fn window_in_foreground(game: &Game) -> bool {
+    game::foreground_pid() == Some(game.pid) && game::is_alive(game)
+}
+
 impl Attached {
     pub(super) fn in_foreground(&self) -> bool {
-        game::foreground_pid() == Some(self.game.pid) && game::is_alive(&self.game)
+        window_in_foreground(&self.game)
+    }
+
+    pub(super) fn hold_foreground(
+        &self,
+        model: &Entity<SessionModel>,
+    ) -> impl Fn(&App) -> bool + use<> {
+        let model = model.downgrade();
+        let game = self.game.clone();
+        move |cx| {
+            model
+                .read_with(cx, |model, _| model.debug.game_foreground)
+                .unwrap_or(false)
+                && window_in_foreground(&game)
+        }
     }
 
     pub(super) fn tree_target(

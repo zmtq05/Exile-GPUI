@@ -20,7 +20,7 @@ use crate::{
             start_calibration,
         },
     },
-    capture_worker::{CaptureJob, CaptureResult, DetectTarget, current_context},
+    capture_worker::{CaptureJob, CaptureResult, current_context},
     copy::notice,
     omni,
     overlay::request_place,
@@ -146,21 +146,16 @@ impl Coordinator {
         if let Some(cached) = &mut self.calibration.settings_context {
             cached.context = Some(context.clone());
         }
-        let template = self
+        let detect = self
             .templates
             .cache
-            .get_for(&target.id, &context)
+            .detect_target(&target.id, &context)
             .ok_or_else(|| {
                 calibration_notice(
                     format!("{}: 현재 화면 환경에 맞는 보정이 없습니다", target.name),
                     NoticeLevel::Error,
                 )
             })?;
-        let detect = DetectTarget {
-            list_id: target.id.clone(),
-            rect: template.entry.rect.clone().into(),
-            template: Arc::clone(&template.image),
-        };
         self.menu_state.invalidate(&mut self.paste_state);
         let current = self.attached.as_ref().expect("검사한 게임 연결");
         reset_wheel(current.hook.as_deref());
@@ -174,12 +169,12 @@ impl Coordinator {
         });
         current.capture.submit(
             id,
-            CaptureJob::Detect {
-                targets: vec![detect],
+            CaptureJob::detect(
+                vec![detect],
                 client_size,
-                tolerance: self.settings.capture.tolerance.min(255) as u8,
-                save_failed: None,
-            },
+                self.settings.capture.tolerance,
+                None,
+            ),
         );
         Ok(())
     }
@@ -194,7 +189,7 @@ impl Coordinator {
         let foreground = self
             .attached
             .as_ref()
-            .filter(|current| game::foreground_pid() == Some(current.game.pid));
+            .filter(|current| current.in_foreground());
         let (Some(current), Some(captured)) = (foreground, request.context) else {
             if let Some(handoff) = self.calibration.settings_handoff.take()
                 && let Some(settings) = handoff.window(&self.settings_door)
@@ -343,10 +338,7 @@ impl Coordinator {
         if self.calibration.settings_handoff.is_some() && !self.expire_settings_calibration(cx) {
             if let Err(reason) = self.calibration_game() {
                 self.abort_calibration(cx, reason);
-            } else if self.attached.as_ref().is_some_and(Attached::in_foreground)
-                && self
-                    .model
-                    .read_with(cx, |model, _| model.debug.game_foreground)
+            } else if self.foreground_game(cx).is_some()
                 && !self.expire_settings_calibration(cx)
                 && let Some(handoff) = self.calibration.settings_handoff.as_mut()
                 && matches!(handoff.stage, SettingsCalibrationStage::Foreground { .. })
@@ -462,9 +454,11 @@ impl Coordinator {
         if self.calibration.save.is_some() {
             return;
         }
-        let Some(current) = self.attached.as_ref().filter(|current| {
-            game::is_alive(&current.game) && game::foreground_pid() == Some(current.game.pid)
-        }) else {
+        let Some(current) = self
+            .attached
+            .as_ref()
+            .filter(|current| current.in_foreground())
+        else {
             return;
         };
         let valid_target = self.calibration.view.read_with(cx, |view, _| {
@@ -550,11 +544,8 @@ impl Coordinator {
         let Some(current) = self.attached.as_mut() else {
             return;
         };
-        let foreground = game::foreground_pid() == Some(current.game.pid);
         let image = match result {
-            CaptureResult::FullClient(image) if foreground && game::is_alive(&current.game) => {
-                image
-            }
+            CaptureResult::FullClient(image) if current.in_foreground() => image,
             CaptureResult::Error(error) => {
                 self.windows.notices.push(UiNotice::failure(
                     "calibrate",

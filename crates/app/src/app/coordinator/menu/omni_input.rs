@@ -104,16 +104,15 @@ impl Coordinator {
             |id, targets, client_size| {
                 current.capture.submit_with_omni_press(
                     id,
-                    CaptureJob::Detect {
+                    CaptureJob::detect(
                         targets,
                         client_size,
-                        tolerance: self.settings.capture.tolerance.min(255) as u8,
-                        save_failed: self
-                            .settings
+                        self.settings.capture.tolerance,
+                        self.settings
                             .debug
                             .save_failed_captures
                             .then(|| self.dirs.logs.join("failed-captures")),
-                    },
+                    ),
                     (!debug).then_some(input.at),
                 );
             },
@@ -162,8 +161,7 @@ impl Coordinator {
             });
         }
         let was_wheel = self.paste_state.wheel.is_some();
-        let foreground = self.attached.as_ref().is_some_and(|a| a.in_foreground())
-            && self.model.read_with(cx, |m, _| m.debug.game_foreground);
+        let foreground = self.foreground_game(cx).is_some();
         let purchase = self.model.read_with(cx, |model, _| {
             self.paste_state
                 .ready_purchase(&outcome, &model.session, foreground)
@@ -273,19 +271,14 @@ fn acquire_popup_open_notice_excludes_the_native_error() {
 async fn purchase_ignores_a_dead_game_window_even_with_the_foreground_pid(
     app: &mut gpui::TestAppContext,
 ) {
-    use super::super::user_window_tests::{attached, coordinator};
     use crate::app::tests::{reconnect_session, slot_with_gem_to_buy};
 
-    let mut c = coordinator(app);
+    let mut c = super::coordinator_with_dead_window(app);
     let mut cx = app.to_async();
     let id = c.model.update(&mut cx, |model, _| {
         model.session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
-        model.debug.game_foreground = true;
         c.paste_state.purchase(&model.session).unwrap().id
     });
-    let mut current = attached();
-    current.game.pid = exile_platform::game::foreground_pid().unwrap_or_default();
-    c.attached = Some(current);
     c.handle_paste_outcome(&mut cx, PasteOutcome::Done { id, restored: true })
         .await;
     assert!(c.paste_state.pending_id().is_none());
