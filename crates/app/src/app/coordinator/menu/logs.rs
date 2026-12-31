@@ -66,6 +66,19 @@ impl Coordinator {
             }
             TrackingInput::TogglePause { .. } => self.sync_log_pause(cx).await,
             TrackingInput::StartPatch(patch) => self.handle_start_patch(cx, patch.as_deref()),
+            TrackingInput::InitialArea {
+                attachment_id,
+                area,
+            } => {
+                if current == Some(attachment_id) {
+                    self.model.update(cx, |model, cx| {
+                        if !model.session.log_paused() {
+                            model.session.restore_guide_area(&area);
+                            cx.notify();
+                        }
+                    });
+                }
+            }
         }
     }
 
@@ -195,6 +208,40 @@ fn log_status_waits_for_the_queued_event() {
     assert_eq!(state(&cx), (Some(7), LogStatus::Healthy));
     drain_one(&mut c, &mut cx);
     assert_eq!(state(&cx), (Some(7), stale));
+}
+
+#[test]
+fn initial_area_waits_for_earlier_log_status_recovery() {
+    use super::super::user_window_tests::{attached, coordinator};
+    use crate::app::{MenuInput, pumps::log_pump};
+    use exile_platform::log_reader::{LogMessage, LogStatus};
+    use std::io;
+
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let mut cx = app.to_async();
+    c.model.update(&mut cx, |m, _| m.session.attach_log());
+    c.attached = Some(attached());
+    let (logs, rx) = async_channel::unbounded();
+    let (notices, _rx) = async_channel::unbounded();
+    let _pump =
+        app.update(|cx| log_pump(cx, c.model.clone(), 1, 0, rx, notices, c.menu_tx.clone()));
+    logs.try_send(LogMessage::Status(LogStatus::Unreadable {
+        path: "synthetic.log".into(),
+        kind: io::ErrorKind::NotFound,
+        reason: "missing".into(),
+    }))
+    .unwrap();
+    logs.try_send(LogMessage::Status(LogStatus::Healthy))
+        .unwrap();
+    logs.try_send(LogMessage::InitialArea("1_1_town".into()))
+        .unwrap();
+    app.run_until_parked();
+
+    while let Some(MenuInput::Tracking(input)) = c.inbox.next(None, || false) {
+        futures::executor::block_on(c.handle_tracking_input(&mut cx, input));
+    }
+    assert!(c.model.read_with(&cx, |m, _| m.session.town_confirmed()));
 }
 
 #[test]

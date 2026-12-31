@@ -174,7 +174,9 @@ fn apply_tracker_input(
                 && current_id == Some(attachment_id)
                 && tracker.is_some_and(|t| t.sample(observed_at, on, input_age))
         }
-        TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => false,
+        TrackingInput::StartPatch(_)
+        | TrackingInput::LogStatus { .. }
+        | TrackingInput::InitialArea { .. } => false,
     }
 }
 
@@ -201,7 +203,9 @@ impl LogCutoff {
                 TrackingInput::Log { observed_at, .. }
                 | TrackingInput::Foreground { observed_at, .. }
                 | TrackingInput::TogglePause { observed_at, .. } => observed_at <= self.closed_at,
-                TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => true,
+                TrackingInput::StartPatch(_)
+                | TrackingInput::LogStatus { .. }
+                | TrackingInput::InitialArea { .. } => true,
             };
             if in_time {
                 apply_tracker_input(tracker.as_deref_mut(), session, departing, input);
@@ -248,6 +252,14 @@ impl LogCutoff {
                     }
                 }
                 TrackingInput::StartPatch(ref patch) => session.apply_start_patch(patch.as_deref()),
+                TrackingInput::InitialArea {
+                    attachment_id,
+                    ref area,
+                } => {
+                    if departing == Some(attachment_id) && !session.log_paused() {
+                        session.restore_guide_area(area);
+                    }
+                }
             }
             false
         });

@@ -557,6 +557,13 @@ fn hidden_guide_keeps_log_progress() {
                         apply_log_event(&mut m.session, &event, tick_ms(), None);
                     });
                 }
+                MenuInput::Tracking(TrackingInput::InitialArea { area, .. }) => {
+                    model.update(&mut cx, |m, _| {
+                        if !m.session.log_paused() {
+                            m.session.restore_guide_area(&area);
+                        }
+                    });
+                }
                 MenuInput::Hook {
                     event: HookEvent::Action { action, .. },
                     generation,

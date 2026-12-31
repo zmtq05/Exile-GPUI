@@ -569,6 +569,7 @@ impl Inbox {
                 MenuInput::Tracking(
                     TrackingInput::Log { .. }
                         | TrackingInput::LogStatus { .. }
+                        | TrackingInput::InitialArea { .. }
                         | TrackingInput::StartPatch(_)
                 )
             )
@@ -631,6 +632,10 @@ enum TrackingInput {
         input_age: Option<Duration>,
     },
     StartPatch(Option<String>),
+    InitialArea {
+        attachment_id: u64,
+        area: exile_core::ids::AreaId,
+    },
 }
 
 enum RuneInput {

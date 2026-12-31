@@ -76,6 +76,7 @@ fn queue_burst(
             }
             TrackingInput::Foreground { .. }
             | TrackingInput::LogStatus { .. }
+            | TrackingInput::InitialArea { .. }
             | TrackingInput::StartPatch(_) => panic!("예상하지 않은 로그 입력"),
         }
         queue.try_send(event).unwrap();

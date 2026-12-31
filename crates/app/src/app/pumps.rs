@@ -603,10 +603,11 @@ pub(super) fn log_pump(
                                 .try_send(MenuInput::Tracking(TrackingInput::StartPatch(patch)));
                         }
                         LogMessage::InitialArea(area) => {
-                            if !model.session.log_paused() {
-                                model.session.restore_guide_area(&area);
-                                cx.notify();
-                            }
+                            let _ =
+                                menu_tx.try_send(MenuInput::Tracking(TrackingInput::InitialArea {
+                                    attachment_id,
+                                    area,
+                                }));
                         }
                         LogMessage::Oversized(_) => {
                             let _ = notice_tx.try_send(PublishedNotice::capture(UiNotice::new(
