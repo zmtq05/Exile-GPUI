@@ -24,13 +24,13 @@
       <b>이미지 가이드</b><br><code>Tab</code>을 누르는 동안 길 찾는 단서가 뜹니다.
     </td>
     <td align="center" valign="top">
-      <img src="docs/images/map-info.png" width="400" alt="지도의 원소 피해 반사는 치명, 생명력 및 마나 재생 불가는 주의로 표시한 맵 정보 창"><br>
+      <img src="docs/images/map-info.png" width="400" alt="희귀 지도의 회복 속도 감폭은 치명, 몬스터 추가 속성 피해와 명중 시 위축은 주의로 표시한 맵 정보 창"><br>
       <b>맵 정보</b><br>지도 위에서 <code>CapsLock</code>을 눌러 위험한 모드를 확인합니다.
     </td>
   </tr>
 </table>
 
-<div align="center"><sub>앱이 그린 화면입니다. 이 문서의 지도와 맵 기록에는 견본 데이터를 넣었습니다.</sub></div>
+<div align="center"><sub>앱이 그린 화면입니다. 맵 기록의 수치는 예시입니다.</sub></div>
 
 ## 설치
 
