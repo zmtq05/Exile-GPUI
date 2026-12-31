@@ -155,7 +155,9 @@ impl LabState {
     }
 
     pub(super) fn dismiss_import_guide(&mut self) {
-        self.cancel_import();
+        if self.cancel_import() {
+            self.reset_assets();
+        }
     }
 
     fn cancel_import(&mut self) -> bool {
@@ -632,6 +634,21 @@ mod tests {
                 assert_eq!(lab.guide(), None);
             }
         }
+    }
+
+    #[test]
+    fn dismissing_an_active_import_reloads_files_a_running_save_may_replace() {
+        let (mut lab, token) = importing_lab();
+        lab.loaded = true;
+        lab.dismiss_import_guide();
+        lab.import_update(token, ImportUpdate::Saved(LabAssets::default()), false);
+        assert!(!lab.loaded);
+
+        let (mut lab, token) = importing_lab();
+        lab.import_update(token, ImportUpdate::Saved(LabAssets::default()), false);
+        lab.import_update(token, ImportUpdate::Finished, false);
+        lab.dismiss_import_guide();
+        assert!(lab.loaded);
     }
 
     #[test]
