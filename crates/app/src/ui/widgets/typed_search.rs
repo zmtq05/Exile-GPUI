@@ -1,4 +1,5 @@
-use exile_core::input::Mode;
+use exile_core::{input::Mode, typed_text::TypedText};
+use exile_platform::hook::TextKey;
 use gpui::{App, ClickEvent, Div, Window, div, prelude::*};
 
 use super::{
@@ -9,29 +10,84 @@ use super::{
     interaction::Pressable,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchInput {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Capture {
     Unavailable,
+    #[default]
     Ready,
     Typing(u64),
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SearchInput {
+    capture: Capture,
+    pointer_inside: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum SearchChange {
+    Unchanged,
+    Availability,
+    TextKeys(Option<u64>),
+    Edited,
+}
+
 impl SearchInput {
     pub fn id(self) -> Option<u64> {
-        match self {
-            Self::Typing(id) => Some(id),
-            Self::Unavailable | Self::Ready => None,
+        match self.capture {
+            Capture::Typing(id) => Some(id),
+            Capture::Unavailable | Capture::Ready => None,
         }
     }
 
-    pub fn sync(&mut self, mode: Option<Mode>, quick_note: bool) -> bool {
+    pub fn sync(&mut self, mode: Option<Mode>, quick_note: bool) -> SearchChange {
         let enabled = mode == Some(Mode::Default) && !quick_note;
-        *self = match (*self, enabled) {
-            (Self::Unavailable, true) => Self::Ready,
-            (Self::Ready | Self::Typing(_), false) => Self::Unavailable,
-            (Self::Unavailable, false) | (Self::Ready | Self::Typing(_), true) => return false,
+        let typing = self.id().is_some();
+        self.capture = match (self.capture, enabled) {
+            (Capture::Unavailable, true) => Capture::Ready,
+            (Capture::Ready | Capture::Typing(_), false) => Capture::Unavailable,
+            _ => return SearchChange::Unchanged,
         };
-        true
+        if typing {
+            SearchChange::TextKeys(None)
+        } else {
+            SearchChange::Availability
+        }
+    }
+
+    pub fn start(&mut self) -> SearchChange {
+        if self.capture != Capture::Ready {
+            return SearchChange::Unchanged;
+        }
+        let id = super::super::next_digit_id();
+        self.capture = Capture::Typing(id);
+        SearchChange::TextKeys(Some(id))
+    }
+
+    pub fn stop(&mut self) -> SearchChange {
+        if self.id().is_none() {
+            return SearchChange::Unchanged;
+        }
+        self.capture = Capture::Ready;
+        SearchChange::TextKeys(None)
+    }
+
+    pub fn type_key(&mut self, id: u64, key: TextKey, text: &mut TypedText) -> SearchChange {
+        if self.id() != Some(id) {
+            return SearchChange::Unchanged;
+        }
+        match key {
+            TextKey::Char(key) => text.push(key),
+            TextKey::Backspace => text.pop(),
+            TextKey::Enter | TextKey::Escape => return self.stop(),
+            TextKey::Language => return SearchChange::Unchanged,
+        }
+        SearchChange::Edited
+    }
+
+    pub fn pointer_left(&mut self, inside: bool) -> bool {
+        std::mem::replace(&mut self.pointer_inside, inside) && !inside
     }
 }
 
@@ -106,13 +162,13 @@ pub(crate) fn typed_search(
                 }),
         )
         .debug_selector(move || id.into())
-        .pressable_fill(id, input != SearchInput::Unavailable, theme, on_start);
+        .pressable_fill(id, input.capture != Capture::Unavailable, theme, on_start);
     div()
         .flex()
         .items_center()
         .gap(theme.px(5., scale))
         .child(field)
-        .when(input == SearchInput::Unavailable, |search| {
+        .when(input.capture == Capture::Unavailable, |search| {
             search.child(
                 div()
                     .text_color(theme.colors.muted_text)
@@ -152,6 +208,45 @@ pub(crate) fn typed_search(
 }
 
 #[test]
+fn search_capture_rejects_old_keys_after_escape_and_quick_note() {
+    use SearchChange::*;
+    let mut input = SearchInput::default();
+    let mut text = TypedText::default();
+    let TextKeys(Some(first)) = input.start() else {
+        panic!()
+    };
+    assert_eq!(input.start(), Unchanged);
+    assert_eq!(input.id(), Some(first));
+    assert_eq!(
+        input.type_key(first, TextKey::Escape, &mut text),
+        TextKeys(None)
+    );
+    let TextKeys(Some(second)) = input.start() else {
+        panic!()
+    };
+    assert_ne!(first, second);
+    assert_eq!(
+        input.type_key(first, TextKey::Char('x'), &mut text),
+        Unchanged
+    );
+    assert_eq!(input.type_key(first, TextKey::Enter, &mut text), Unchanged);
+    assert_eq!(
+        input.type_key(second, TextKey::Char('a'), &mut text),
+        Edited
+    );
+    assert_eq!(text.latin(), "a");
+    assert_eq!(input.sync(Some(Mode::Default), true), TextKeys(None));
+    assert_eq!(input.start(), Unchanged);
+    assert_eq!(
+        input.type_key(second, TextKey::Backspace, &mut text),
+        Unchanged
+    );
+    assert_eq!(text.latin(), "a");
+    assert_eq!(input.sync(Some(Mode::Default), false), Availability);
+    assert_eq!(input.id(), None);
+}
+
+#[test]
 fn typed_search_keeps_the_caret_visible_for_short_and_long_queries() {
     use gpui::{Context, TestAppContext, px};
 
@@ -161,7 +256,10 @@ fn typed_search_keeps_the_caret_visible_for_short_and_long_queries() {
             typed_search(
                 "search",
                 Some("ㄱ".repeat(self.0)),
-                SearchInput::Typing(1),
+                SearchInput {
+                    capture: Capture::Typing(1),
+                    ..Default::default()
+                },
                 |_, _, _| {},
                 |_, _, _| {},
                 cx.global::<Theme>(),

@@ -272,7 +272,6 @@ pub struct CheatSheetView {
     selected_filter: Option<&'static str>,
     search: TypedText,
     input: widgets::SearchInput,
-    pointer_inside: bool,
     scroll: ScrollHandle,
     tabs_scroll: ScrollHandle,
     ranks: Option<RewardRanks>,
@@ -360,8 +359,7 @@ impl CheatSheetView {
             high_only: false,
             selected_filter: None,
             search: TypedText::default(),
-            input: widgets::SearchInput::Ready,
-            pointer_inside: false,
+            input: widgets::SearchInput::default(),
             scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             ranks: None,
@@ -441,50 +439,44 @@ impl CheatSheetView {
         quick_note: bool,
         cx: &mut Context<Self>,
     ) {
-        let typing = self.input.id().is_some();
-        if self.input.sync(mode, quick_note) {
-            if typing {
-                cx.emit(CheatSheetEvent::TextKeys(None));
-            }
-            cx.notify();
-        }
+        let change = self.input.sync(mode, quick_note);
+        self.apply_search_change(change, cx);
     }
 
     pub fn typing(&self) -> Option<u64> {
         self.input.id()
     }
 
-    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
     pub fn start_typing(&mut self, cx: &mut Context<Self>) -> Option<u64> {
-        if self.input == widgets::SearchInput::Ready {
-            self.selection_revision += 1;
-            self.input = widgets::SearchInput::Typing(super::next_digit_id());
-            cx.emit(CheatSheetEvent::TextKeys(self.input.id()));
-            cx.notify();
-        }
+        let change = self.input.start();
+        self.apply_search_change(change, cx);
         self.input.id()
     }
 
     fn stop_typing(&mut self, cx: &mut Context<Self>) {
-        if self.input.id().is_some() {
-            self.input = widgets::SearchInput::Ready;
-            cx.emit(CheatSheetEvent::TextKeys(None));
-            cx.notify();
-        }
+        let change = self.input.stop();
+        self.apply_search_change(change, cx);
     }
 
-    /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
     pub fn type_key(&mut self, id: u64, key: TextKey, cx: &mut Context<Self>) {
-        if self.input.id() != Some(id) {
-            return;
+        let change = self.input.type_key(id, key, &mut self.search);
+        self.apply_search_change(change, cx);
+    }
+
+    fn apply_search_change(&mut self, change: widgets::SearchChange, cx: &mut Context<Self>) {
+        use widgets::SearchChange;
+        match change {
+            SearchChange::Unchanged => return,
+            SearchChange::Availability => {}
+            SearchChange::Edited => return self.rows_changed(cx),
+            SearchChange::TextKeys(id) => {
+                if id.is_some() {
+                    self.selection_revision += 1;
+                }
+                cx.emit(CheatSheetEvent::TextKeys(id));
+            }
         }
-        match key {
-            TextKey::Char(key) => self.search.push(key),
-            TextKey::Backspace => self.search.pop(),
-            TextKey::Enter | TextKey::Escape => return self.stop_typing(cx),
-            TextKey::Language => return,
-        }
-        self.rows_changed(cx);
+        cx.notify();
     }
 
     fn clear_search(&mut self, cx: &mut Context<Self>) {
@@ -494,8 +486,7 @@ impl CheatSheetView {
 
     /// 커서가 창을 나가면 글쇠를 게임에 돌려준다.
     fn sync_typing(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let inside = window.is_window_hovered();
-        if std::mem::replace(&mut self.pointer_inside, inside) && !inside {
+        if self.input.pointer_left(window.is_window_hovered()) {
             self.reset_hold.clear();
             self.stop_typing(cx);
         }
