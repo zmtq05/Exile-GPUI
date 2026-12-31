@@ -1507,6 +1507,14 @@ fn poe2_currency_links_its_wiki_page_without_the_game_description() {
 }
 
 #[test]
+fn stash_notes_cannot_add_modifiers_to_the_item_menu() {
+    let props = "{ 고유 속성 부여 }\n생명력 +10\n메모: 판매 중\n--------\nnOtE: 판매 중\n{ 고유 속성 부여 }\n생명력 +99";
+    let menu = poe2_menu("장갑", "고유", "견본 장갑\n비단 장갑", props);
+    assert_eq!(menu.mods.len(), 1);
+    assert_eq!(menu.mods[0].lines, ["생명력 +10"]);
+}
+
+#[test]
 fn poe2_unique_rolls_follow_each_range_in_copy_order() {
     let props = "{ 고유 속성 부여 }\n냉기 피해 4(4-8)~12(6-12) 추가\n\
 저항 -6(-8--5)%\n{ Unique Modifier }\n+0.85(0.70-1.00) seconds\n--------\nOutside 2(1-3)";
