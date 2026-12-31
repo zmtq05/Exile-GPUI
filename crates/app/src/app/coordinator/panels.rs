@@ -198,6 +198,7 @@ impl Coordinator {
         match CheatSheetWindow::open(
             cx,
             CheatSheetView::new(game, self.qol.last_cheatsheet_tab)
+                .with_mouse_hook(current.hook.as_ref().map(|hook| hook.shared_stats()))
                 .with_game_in_front(move |cx| {
                     model
                         .read_with(cx, |model, _| model.debug.game_foreground)
@@ -1030,6 +1031,11 @@ impl Coordinator {
         }
         if item_menu_waiting
             || self.overlays.menu_widget.is_some()
+            || self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .is_some_and(CheatSheetWindow::dragging)
             || self
                 .overlays
                 .acquire

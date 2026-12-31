@@ -7,8 +7,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, WH_MOUSE_LL,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_XBUTTONDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::{HookEvent, modifier_bits_from_sides};
@@ -44,6 +44,7 @@ pub(super) fn remove_mouse_hook(s: &mut State) {
 
 pub(super) fn uninstall_mouse_hook(s: &mut State) {
     if s.mouse_hook.is_some() && release_hook(&mut s.mouse_hook, s.unhook_mouse).is_ok() {
+        s.stats.primary_releases.fetch_add(1, Ordering::Relaxed);
         s.controls.clear_menu_ready();
     }
 }
@@ -117,6 +118,11 @@ pub(super) fn handle_mouse_with_modifiers(
             return;
         }
         let message = wparam.0 as u32;
+        if matches!(message, WM_LBUTTONUP | WM_RBUTTONUP)
+            && crate::mouse_pos::is_primary(message == WM_RBUTTONUP)
+        {
+            s.stats.primary_releases.fetch_add(1, Ordering::Relaxed);
+        }
         let point = PhysicalPoint {
             x: mouse.pt.x,
             y: mouse.pt.y,

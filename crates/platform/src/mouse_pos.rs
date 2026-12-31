@@ -26,6 +26,11 @@ fn cursor_with(
     })
 }
 
+pub(crate) fn is_primary(right: bool) -> bool {
+    // SAFETY: 시스템의 좌우 버튼 교환 설정만 읽는다.
+    right == unsafe { GetSystemMetrics(SM_SWAPBUTTON) != 0 }
+}
+
 /// GetAsyncKeyState reports physical buttons, even when their roles are swapped.
 pub fn primary_button_down() -> bool {
     // SAFETY: 상수 번호를 값으로 넘겨 시스템 상태만 읽는다.

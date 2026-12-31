@@ -13,7 +13,7 @@ use exile_core::{
         filter_tab_rows, quick_filters, retain_typed_rows, reward_key, sheet,
     },
     game::Game,
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     input::Mode,
     settings::OverlayKind,
     typed_text::TypedText,
@@ -229,6 +229,7 @@ impl RankCell {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheatSheetEvent {
+    DragStart,
     SelectPreset(String),
     Close,
     Hover(Option<u64>),
@@ -250,6 +251,12 @@ const WHEEL_LINE_PX: f32 = 40.;
 enum ActiveTab {
     Builtin(SheetTab),
     User(usize),
+}
+
+#[derive(Clone, Copy)]
+struct TitlePress {
+    grab: PhysicalPoint,
+    releases: u64,
 }
 
 pub struct CheatSheetView {
@@ -274,6 +281,9 @@ pub struct CheatSheetView {
     ranked: Option<RankDigit<RankCell>>,
     preset_revision: u64,
     reset_hold: HoldConfirm<()>,
+    title_press: Option<TitlePress>,
+    mouse_hook: Option<Arc<exile_platform::hook::HookStats>>,
+    drag_enabled: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
@@ -285,6 +295,22 @@ pub struct CheatSheetView {
 }
 
 impl CheatSheetView {
+    pub(crate) fn with_mouse_hook(
+        mut self,
+        hook: Option<Arc<exile_platform::hook::HookStats>>,
+    ) -> Self {
+        self.mouse_hook = hook;
+        self
+    }
+
+    fn primary_releases(&self) -> Option<u64> {
+        self.mouse_hook.as_ref()?.primary_releases()
+    }
+
+    fn release_title(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.title_press = None;
+    }
+
     const RESET_HOLD: HoldOwner<Self, ()> = HoldOwner {
         hold: |view| &mut view.reset_hold,
         generation: |view, _| view.preset_revision,
@@ -362,6 +388,9 @@ impl CheatSheetView {
             ranked: None,
             preset_revision: 0,
             reset_hold: HoldConfirm::default(),
+            title_press: None,
+            mouse_hook: None,
+            drag_enabled: false,
             game_in_front: Box::new(|_| false),
             user_dir: None,
             clipboard: read_clipboard_image,
@@ -1222,6 +1251,7 @@ impl Render for CheatSheetView {
                     scale,
                 )
                 .debug_selector(move || format!("cheat-sheet-tab-{label}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .pressable(
                     label,
                     true,
@@ -1243,6 +1273,7 @@ impl Render for CheatSheetView {
                 .min_w(theme.px(34., scale))
                 .max_w(theme.px(160., scale))
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 // 시트가 많으면 이름 끝의 번호부터 잘린다.
                 .pressable(
                     Arc::<Path>::from(sheet.path.as_path()),
@@ -1275,12 +1306,31 @@ impl Render for CheatSheetView {
                 scale,
             )
             .debug_selector(|| "cheat-sheet-paste".into())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .pressable(
                 "cheat-sheet-paste",
                 !pasting,
                 cx.listener(|view, _, _, cx| view.paste(cx)),
             )
         });
+        let start = cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+            let Some(releases) = view.primary_releases() else {
+                view.title_press = None;
+                return;
+            };
+            let scale = window.scale_factor();
+            view.title_press = Some(TitlePress {
+                grab: PhysicalPoint {
+                    x: (f32::from(event.position.x) * scale).round() as i32,
+                    y: (f32::from(event.position.y) * scale).round() as i32,
+                },
+                releases,
+            });
+            cx.emit(CheatSheetEvent::DragStart);
+        });
+        let release = cx.listener(Self::release_title);
+        let release_out = cx.listener(Self::release_title);
+        self.drag_enabled = self.primary_releases().is_some();
         let close = widgets::OverlayTitleBar::new(
             feature::CHEAT_SHEETS,
             widgets::CloseAction::new(
@@ -1288,6 +1338,11 @@ impl Render for CheatSheetView {
                 cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
             ),
         )
+        .draggable(self.drag_enabled, move |bar| {
+            bar.on_mouse_down(MouseButton::Left, start)
+                .on_mouse_up(MouseButton::Left, release)
+                .on_mouse_up_out(MouseButton::Left, release_out)
+        })
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
         // 기본값 복원 버튼과 데이터 버전을 제외하고도 캡처 키 세 개가 들어가도록 한다.
@@ -1666,8 +1721,63 @@ pub(crate) struct CheatSheetWindow {
     _subscription: Subscription,
     pub(crate) generation: u64,
     placement: TransientPlacement,
+    position: SheetPosition,
     pub(crate) digits: Option<(u8, u64)>,
     pub(crate) text: Option<u64>,
+}
+
+#[derive(Default)]
+struct SheetPosition {
+    dragging: bool,
+    offset: Option<PhysicalPoint>,
+}
+
+impl SheetPosition {
+    fn rect(&self, client: PhysicalRect, font_size: u8) -> PhysicalRect {
+        let centered = cheat_sheet_rect(client, font_size);
+        let Some(offset) = self.offset else {
+            return centered;
+        };
+        clamp_into(
+            PhysicalRect {
+                x: client.x.saturating_add(offset.x),
+                y: client.y.saturating_add(offset.y),
+                ..centered
+            },
+            client,
+        )
+    }
+
+    fn poll_title(
+        &mut self,
+        client: PhysicalRect,
+        font_size: u8,
+        press: Option<TitlePress>,
+        cursor: Option<PhysicalPoint>,
+        down: bool,
+    ) {
+        let Some(press) = press.filter(|_| down) else {
+            self.dragging = false;
+            return;
+        };
+        if let Some(cursor) = cursor {
+            let current = self.rect(client, font_size);
+            let moved = clamp_into(
+                PhysicalRect {
+                    x: cursor.x.saturating_sub(press.grab.x),
+                    y: cursor.y.saturating_sub(press.grab.y),
+                    ..current
+                },
+                client,
+            );
+            if moved != current {
+                self.offset = Some(PhysicalPoint {
+                    x: moved.x.saturating_sub(client.x),
+                    y: moved.y.saturating_sub(client.y),
+                });
+            }
+        }
+    }
 }
 
 fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -1719,6 +1829,7 @@ impl CheatSheetWindow {
             _subscription: subscription,
             generation,
             placement: TransientPlacement::Hidden,
+            position: SheetPosition::default(),
             digits: None,
             text: None,
         })
@@ -1737,6 +1848,7 @@ impl CheatSheetWindow {
             _subscription: Subscription::new(|| {}),
             generation: 0,
             placement: TransientPlacement::Hidden,
+            position: SheetPosition::default(),
             digits: None,
             text: None,
         }
@@ -1865,6 +1977,14 @@ impl CheatSheetWindow {
         });
     }
 
+    pub(crate) fn start_drag(&mut self) {
+        self.position.dragging = self.placement.rect().is_some();
+    }
+
+    pub(crate) fn dragging(&self) -> bool {
+        self.position.dragging
+    }
+
     pub fn place(
         &mut self,
         cx: &mut AsyncApp,
@@ -1874,10 +1994,30 @@ impl CheatSheetWindow {
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.set_search_input(mode, quick_note, cx)
-        });
-        let rect = cheat_sheet_rect(client, font_size);
+        let cursor = self
+            .dragging()
+            .then(exile_platform::mouse_pos::cursor_physical)
+            .flatten();
+        let down = self.dragging() && exile_platform::mouse_pos::primary_button_down();
+        let press = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| {
+                view.set_search_input(mode, quick_note, cx);
+                let releases = view.primary_releases();
+                if view.drag_enabled != releases.is_some() {
+                    cx.notify();
+                }
+                view.title_press
+                    .filter(|press| Some(press.releases) == releases)
+            })
+            .ok()
+            .flatten();
+        if self.dragging() {
+            self.position
+                .poll_title(client, font_size, press, cursor, down);
+        }
+        let rect = self.position.rect(client, font_size);
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
     }

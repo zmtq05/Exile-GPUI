@@ -52,6 +52,7 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
         rank_hover: None,
         _subscription: Subscription::new(|| {}),
         generation: 0,
+        position: SheetPosition::default(),
         placement: TransientPlacement::Shown(Some(PhysicalRect {
             x: 0,
             y: 0,
@@ -61,6 +62,170 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
         digits,
         text: None,
     }
+}
+
+#[test]
+fn drag_keeps_the_grab_point_and_stays_inside_the_game() {
+    let client = PhysicalRect {
+        x: -1200,
+        y: 30,
+        width: 1200,
+        height: 800,
+    };
+    let mut position = SheetPosition {
+        dragging: true,
+        ..Default::default()
+    };
+    assert_eq!(position.rect(client, 14), cheat_sheet_rect(client, 14));
+    let press = Some(TitlePress {
+        grab: PhysicalPoint { x: 50, y: 15 },
+        releases: 0,
+    });
+    let cursor = |x, y| Some(PhysicalPoint { x, y });
+    position.poll_title(client, 14, press, cursor(-1050, 125), true);
+    let rect = position.rect(client, 14);
+    assert_eq!((rect.x, rect.y), (-1100, 110));
+    position.poll_title(client, 14, press, cursor(100, -100), true);
+    let edge = position.rect(client, 14);
+    assert_eq!((edge.x, edge.y), (-760, 30));
+    position.poll_title(client, 14, press, cursor(-950, 215), false);
+    assert!(!position.dragging);
+    assert_eq!(position.rect(client, 14), edge);
+    let rect = position.rect(PhysicalRect { x: 50, ..client }, 14);
+    assert_eq!((rect.x, rect.y), (490, 30));
+    let small = PhysicalRect {
+        width: 600,
+        height: 400,
+        ..client
+    };
+    assert_eq!(position.rect(small, 14), small);
+}
+
+fn enable_drag(view: &Entity<CheatSheetView>, cx: &mut VisualTestContext) {
+    let stats = Arc::new(exile_platform::hook::HookStats::default());
+    stats
+        .mouse_state
+        .store(1, std::sync::atomic::Ordering::Release);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.mouse_hook = Some(stats);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked_with_frame();
+}
+
+#[gpui::test]
+fn second_title_press_before_dispatch_never_moves_the_sheet(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    assert!(release.try_send(Vec::new()).is_ok());
+    enable_drag(&view, &mut cx);
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1200,
+        height: 800,
+    };
+    let mut position = SheetPosition {
+        dragging: true,
+        ..Default::default()
+    };
+    let initial = position.rect(client, 14);
+    let header = cx.debug_bounds("overlay-header").unwrap();
+    let first = point(px(20.), header.center().y);
+    let second = point(px(50.), header.center().y);
+    let scale = cx.update(|window, _| window.scale_factor());
+    let cursor = |at: gpui::Point<gpui::Pixels>, dx| {
+        Some(PhysicalPoint {
+            x: initial.x + (f32::from(at.x) * scale).round() as i32 + dx,
+            y: initial.y + (f32::from(at.y) * scale).round() as i32,
+        })
+    };
+    cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+    let first_press = cx.read(|cx| view.read(cx).title_press);
+    position.poll_title(client, 14, first_press, cursor(first, 0), true);
+    assert_eq!(position.rect(client, 14), initial);
+    cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_down(second, MouseButton::Left, Modifiers::default());
+    let press = cx.read(|cx| view.read(cx).title_press);
+    assert!(press.is_some());
+    position.poll_title(client, 14, press, cursor(second, 0), true);
+    assert_eq!(position.rect(client, 14), initial);
+    position.poll_title(client, 14, press, cursor(second, 8), true);
+    assert_eq!(position.rect(client, 14).x, initial.x + 8);
+    cx.simulate_mouse_up(second, MouseButton::Left, Modifiers::default());
+}
+
+#[gpui::test]
+fn no_drag_without_a_hook_even_before_mouse_exit_arrives(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    assert!(release.try_send(Vec::new()).is_ok());
+    cx.run_until_parked_with_frame();
+    let title = point(
+        px(20.),
+        cx.debug_bounds("overlay-header").unwrap().center().y,
+    );
+    cx.simulate_mouse_move(title, None, Modifiers::default());
+    cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+    let tab = cx.debug_bounds("cheat-sheet-tab-배신").unwrap().center();
+    cx.simulate_mouse_down(tab, MouseButton::Left, Modifiers::default());
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
+    cx.simulate_mouse_up(tab, MouseButton::Left, Modifiers::default());
+    assert_eq!(cx.read(|cx| view.read(cx).active_tab()), SheetTab::Betrayal);
+    cx.simulate_event(gpui::MouseExitEvent {
+        position: title,
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    });
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
+}
+
+#[gpui::test]
+fn only_the_header_background_starts_a_drag(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "sheet.png");
+    let (view, mut cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
+    enable_drag(&view, &mut cx);
+    let starts = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = starts.clone();
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            if matches!(event, CheatSheetEvent::DragStart) {
+                seen.set(seen.get() + 1);
+            }
+        })
+    });
+    for selector in [
+        "cheat-sheet-tab-배신",
+        "cheat-sheet-user-tab-0",
+        "cheat-sheet-paste",
+        "cheat-sheet-close",
+    ] {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        assert_eq!(starts.get(), 0, "{selector}");
+    }
+    let header = cx.debug_bounds("overlay-header").unwrap();
+    let title = point(header.left() + px(24.), header.center().y);
+    cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+    assert!(cx.read(|cx| view.read(cx).title_press.is_some()));
+    let tab = cx.debug_bounds("cheat-sheet-tab-배신").unwrap().center();
+    cx.simulate_mouse_up(title, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_down(tab, MouseButton::Left, Modifiers::default());
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
+    cx.simulate_mouse_up(tab, MouseButton::Left, Modifiers::default());
+    assert_eq!(starts.get(), 1);
+    cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(
+        point(px(50.), px(200.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    assert!(cx.read(|cx| view.read(cx).title_press.is_none()));
 }
 
 fn selected(popup: &CheatSheetWindow, cx: &AsyncApp, index: usize) -> bool {

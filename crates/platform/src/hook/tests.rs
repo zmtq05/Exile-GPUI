@@ -5324,6 +5324,30 @@ fn check_cover(kind: SurfaceKind) {
 }
 
 #[test]
+fn cheatsheet_tracks_outside_release_without_consuming_clicks() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(controls.set_scene(scene([panel(SurfaceKind::CheatSheet, 1)])));
+    let stats = STATE.with(|s| Arc::clone(&s.borrow().as_ref().unwrap().stats));
+    assert_eq!(stats.primary_releases(), None);
+    with_state(|s| {
+        s.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+        publish_mouse_state(s);
+    });
+    assert_eq!(stats.primary_releases(), Some(0));
+    for message in [
+        windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP,
+        WM_RBUTTONUP,
+        WM_LBUTTONDOWN,
+    ] {
+        assert!(!mouse_input(message, -200, -200));
+    }
+    assert_eq!(stats.primary_releases(), Some(1));
+    assert!(rx.try_recv().is_err());
+    assert!(controls.set_scene(scene([])));
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
 fn clearing_gem_links_wheel_removes_mouse_hook_and_passes_wheel() {
     let (controls, rx) = links_wheel_state(false);
     with_state(|s| {

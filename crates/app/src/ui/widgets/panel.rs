@@ -255,6 +255,7 @@ pub(crate) struct OverlayTitleBar {
     gap: Option<f32>,
     middle: Option<AnyElement>,
     trailing: Option<AnyElement>,
+    drag: Option<Box<dyn FnOnce(Div) -> Div>>,
     action: CloseAction,
 }
 
@@ -269,8 +270,22 @@ impl OverlayTitleBar {
             gap: None,
             middle: None,
             trailing: None,
+            drag: None,
             action,
         }
+    }
+
+    pub(crate) fn draggable(
+        mut self,
+        enabled: bool,
+        bind: impl FnOnce(Div) -> Div + 'static,
+    ) -> Self {
+        if !enabled {
+            return self;
+        }
+        self.action = self.action.stop_mouse_down();
+        self.drag = Some(Box::new(move |bar| bind(bar.cursor_grab())));
+        self
     }
 
     pub(crate) fn title_color(mut self, color: Rgba) -> Self {
@@ -503,6 +518,7 @@ pub(crate) fn overlay_panel(
                 gap,
                 middle,
                 trailing,
+                drag,
                 action,
             } = *bar;
             let selector = selector.unwrap_or("overlay-header");
@@ -511,6 +527,9 @@ pub(crate) fn overlay_panel(
             });
             let mut bar = header_bar(level, title, title_color, subtitle, theme, scale)
                 .debug_selector(move || selector.into());
+            if let Some(drag) = drag {
+                bar = drag(bar);
+            }
             if let Some(gap) = gap {
                 bar = bar.gap(theme.px(gap, scale));
             }
