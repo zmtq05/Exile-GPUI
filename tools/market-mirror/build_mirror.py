@@ -250,6 +250,11 @@ def read_limited(source, label: str, expected: int | None = None) -> str:
     return data.decode("utf-8")
 
 
+def read_snapshot(path: Path, game: str):
+    with path.open("rb") as source:
+        return json.loads(read_limited(source, game), object_pairs_hook=unique_fields, parse_constant=invalid_number)
+
+
 def write_mirror(path: Path, mirror: dict) -> None:
     from tempfile import NamedTemporaryFile
 
@@ -274,6 +279,7 @@ def write_mirror(path: Path, mirror: dict) -> None:
 
 def main():
     import argparse
+    from urllib.error import HTTPError
     from urllib.request import Request, urlopen
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -288,7 +294,12 @@ def main():
 
     def fetch(url):
         request = Request(url, headers={"User-Agent": "Exile-GPUI/market-mirror"})
-        with urlopen(request, timeout=args.timeout) as response:
+        try:
+            response = urlopen(request, timeout=args.timeout)
+        except HTTPError as error:
+            error.close()
+            raise
+        with response:
             if response.status != 200:
                 raise ValueError(f"HTTP {response.status}")
             length = content_length(response.headers)
@@ -300,10 +311,7 @@ def main():
         previous = None
         if args.previous:
             try:
-                with (args.previous / filename).open("rb") as source:
-                    previous = json.loads(
-                        read_limited(source, game), object_pairs_hook=unique_fields, parse_constant=invalid_number,
-                    )
+                previous = read_snapshot(args.previous / filename, game)
             except (OSError, ValueError, RecursionError) as error:
                 print(f"{filename}: {error}")
         mirror = build_game(game, fetch, previous=previous, max_leagues=args.max_leagues)

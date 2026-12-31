@@ -6,7 +6,7 @@ python3 tools/market-mirror/bench_replay.py <snapshot-dir> [--baseline <old-buil
 import argparse
 from contextlib import redirect_stdout
 import importlib.util
-from io import BytesIO, StringIO
+from io import StringIO
 import json
 import math
 from pathlib import Path
@@ -19,6 +19,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 import urllib.request
 
+from bench_http import replay_requests
 import build_mirror
 
 
@@ -30,11 +31,7 @@ REPEATS = 5
 def workload(previous, mode):
     snapshots = {}
     for game in build_mirror.FETCH_TYPES:
-        with (previous / f"{game}.json").open("rb") as f:
-            snapshot = json.loads(
-                build_mirror.read_limited(f, game), object_pairs_hook=build_mirror.unique_fields,
-                parse_constant=build_mirror.invalid_number,
-            )
+        snapshot = build_mirror.read_snapshot(previous / f"{game}.json", game)
         if (
             not isinstance(snapshot, dict) or snapshot.get("game") != game
             or type(snapshot.get("format_version")) is not int or snapshot["format_version"] != 1
@@ -85,24 +82,11 @@ def workload(previous, mode):
 
 
 def trial(module, previous, offline, replies, expected, now):
-    pending = replies.copy()
-
-    def fetch(request, timeout):
-        url = request.full_url
-        if url not in pending:
-            raise AssertionError(f"unexpected or repeated request {url}")
-        body = pending.pop(url)
-        if offline or body is None:
-            raise OSError("missing reply")
-        response = BytesIO(body)
-        response.status = 200
-        response.headers = {"Content-Length": str(len(body))}
-        return response
-
     with TemporaryDirectory() as out:
         argv = ["build_mirror.py", "--previous", str(previous), "--out-dir", out]
         provider = module if hasattr(module, "urlopen") else urllib.request
         with (
+            replay_requests(replies.copy(), offline) as fetch,
             patch.object(provider, "urlopen", fetch),
             patch.object(module, "time", SimpleNamespace(time=lambda: now)),
             patch.object(sys, "argv", argv), redirect_stdout(StringIO()),
@@ -110,14 +94,17 @@ def trial(module, previous, offline, replies, expected, now):
             start = time.perf_counter_ns()
             module.main()
             elapsed = time.perf_counter_ns() - start
-        if pending:
-            raise AssertionError(f"skipped {len(pending)} requests")
         if {path.name for path in Path(out).iterdir()} != {f"{game}.json" for game in expected}:
             raise AssertionError("unexpected output files")
         files = {game: (Path(out) / f"{game}.json").read_bytes() for game in expected}
         if any(json.loads(raw) != expected[game] for game, raw in files.items()):
             raise AssertionError("unexpected output or timestamp")
         return elapsed, files
+
+
+def sample_stats(values):
+    p95 = sorted(values)[math.ceil(.95 * len(values)) - 1]
+    return f"median={median(values):.2f} p95={p95:.2f} range={min(values):.2f}..{max(values):.2f}"
 
 
 def benchmark(previous, modules, mode, raw):
@@ -145,9 +132,7 @@ def benchmark(previous, modules, mode, raw):
     if reference:
         print(f"{mode} bytes={sum(map(len, reference.values()))}")
     for name, values in samples.items():
-        p95 = sorted(values)[math.ceil(.95 * len(values)) - 1]
-        print(f"{mode} {name} n={len(values)}x{REPEATS} median={median(values):.2f} p95={p95:.2f} "
-              f"range={min(values):.2f}..{max(values):.2f} ms")
+        print(f"{mode} {name} n={len(values)}x{REPEATS} {sample_stats(values)} ms")
         if raw:
             print(json.dumps(values))
 
