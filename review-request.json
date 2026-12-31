@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2be7538fd5de6cf2d326bf21897be092",
-  "pr_number": 462,
-  "head_sha": "ed5d2002542a48fd79b62ec78745d9bbd0ed1075",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ed5d200`\n\n새 지적은 없습니다.",
-  "comments": []
+  "request_id": "299e2dbb90e7cefa152bf22c66f37679",
+  "pr_number": 463,
+  "head_sha": "00de2783e307f80fd673aa6953f6f7f186f47ffd",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `00de278`\n\n수정이 필요한 P3 지적이 2건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/session/guide.rs",
+      "line": 1009,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 같은 게임 프로세스에 재연결하면 마을 안내가 누락됩니다**\n\n마을에 있는 캐릭터의 연결이 끊겼다가 같은 프로세스에 다시 연결되면 `InitialArea`가 현재 마을을 복원해도 `layout_waits_for_area`가 남습니다. `town_confirmed`가 거짓이 되므로 아직 표시되지 않은 스마트키 안내를 다음 지역 이동까지 띄우지 못합니다."
+    },
+    {
+      "path": "crates/app/src/app/coordinator/menu/omni_input.rs",
+      "line": 71,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 첫 가이드 슬롯 선택만으로 아이템 정보 안내가 생략됩니다**\n\n시작 지역에서 선택 창이 닫힌 상태로 스마트키를 눌러 가이드 선택 창을 열어도 실제 동작을 판정하기 전에 `note_key_used`가 실행됩니다. 슬롯 선택에만 스마트키를 사용했는데도 사용 완료 상태가 저장되어 이후 마을의 아이템 정보 안내가 표시되지 않습니다."
+    }
+  ]
 }
