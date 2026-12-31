@@ -242,8 +242,7 @@ impl Coordinator {
         };
         match event {
             AcquireInput::Close => self.paste_state.popup = None,
-            AcquireInput::Drag(point) => window.start_drag(point),
-            AcquireInput::Release(point) => window.release(point),
+            AcquireInput::Drag(press) => window.start_drag(press),
             AcquireInput::Toggle(index) => {
                 let result = self.model.update(cx, |model, cx| {
                     let result = self.paste_state.toggle(&mut model.session, id, index);

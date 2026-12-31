@@ -1062,6 +1062,11 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
     assert!(events.borrow().is_empty());
     right_click(cx, "pinned-drag-handle");
     assert_eq!(*events.borrow(), [HandleEvent::ResetPosition]);
+    cx.simulate_click(drawn.center(), Modifiers::default());
+    assert!(matches!(
+        &events.borrow()[..],
+        [HandleEvent::ResetPosition, HandleEvent::DragStart(_)]
+    ));
 }
 
 #[test]
@@ -1082,6 +1087,12 @@ fn alarm_handle_resets_the_position_without_closing_the_window() {
     let handle = cx.debug_bounds("alarm-drag-handle").unwrap();
     let close = cx.debug_bounds("alarm-close").unwrap();
     assert!(handle.right() <= close.left());
+    cx.simulate_click(handle.center(), Modifiers::default());
+    assert!(matches!(
+        &events.borrow()[..],
+        [AlarmEvent::Handle(HandleEvent::DragStart(_))]
+    ));
+    events.borrow_mut().clear();
     right_click(&mut cx, "alarm-drag-handle");
     cx.simulate_click(close.center(), Modifiers::default());
     assert_eq!(
