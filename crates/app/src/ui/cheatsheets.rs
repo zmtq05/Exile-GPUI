@@ -24,8 +24,8 @@ use exile_platform::{
 };
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, Rgba,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId,
-    div, img, point, prelude::*, px,
+    ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId, div, img, point,
+    prelude::*, px,
 };
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 
@@ -250,8 +250,6 @@ pub enum CheatSheetEvent {
     TextKeys(Option<u64>),
 }
 
-const WHEEL_LINE_PX: f32 = 40.;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
     Builtin(SheetTab),
@@ -287,7 +285,7 @@ pub struct CheatSheetView {
     paste_error: Option<String>,
     sheet_list_id: u64,
     claimed_digits: Option<(u8, u64)>,
-    wheel_lines: f32,
+    tabs_wheel: widgets::WheelSteps<()>,
 }
 
 impl CheatSheetView {
@@ -375,7 +373,7 @@ impl CheatSheetView {
             paste_error: None,
             sheet_list_id: 0,
             claimed_digits: None,
-            wheel_lines: 0.,
+            tabs_wheel: Default::default(),
         }
     }
 
@@ -626,30 +624,15 @@ impl CheatSheetView {
     }
 
     fn on_tabs_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        // 한 칸은 보통 여러 줄로 오므로 한 줄 이상 모이면 한 탭만 넘기고 나머지는 버린다.
-        self.wheel_lines += match event.delta {
-            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => steps.y,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
-        };
-        let steps: isize = if self.wheel_lines >= 1. {
-            -1
-        } else if self.wheel_lines <= -1. {
-            1
-        } else {
-            0
-        };
-        if steps != 0 {
-            self.wheel_lines = 0.;
-        }
-        if steps == 0 {
+        let Some(up) = self.tabs_wheel.step((), event.delta) else {
             return;
-        }
+        };
         let order: Vec<_> = self.tab_order().collect();
         let Some(current) = order.iter().position(|&tab| tab == self.active_tab) else {
             return;
         };
         let next = current
-            .saturating_add_signed(steps)
+            .saturating_add_signed(if up { -1 } else { 1 })
             .min(order.len().saturating_sub(1));
         if next != current {
             self.select(order[next], cx);

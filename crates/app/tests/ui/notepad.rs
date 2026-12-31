@@ -455,6 +455,11 @@ fn the_wheel_steps_only_the_digit_under_the_cursor() {
     let lines = |y| ScrollDelta::Lines(point(0., y));
     let pixels = |y| ScrollDelta::Pixels(point(px(0.), px(y)));
     let none = Modifiers::default();
+    wheel(cx, "alarm-draft-cell-1", pixels(20.), none);
+    wheel(cx, "alarm-draft-cell-3600", pixels(20.), none);
+    assert!(cx.debug_bounds("alarm-draft:00:00").is_some());
+    wheel(cx, "alarm-draft-cell-1", pixels(20.), none);
+    assert!(cx.debug_bounds("alarm-draft:00:00").is_some());
     for _ in 0..4 {
         wheel(cx, "alarm-draft-cell-600", lines(3.), none);
     }
