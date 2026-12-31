@@ -14,7 +14,7 @@ use exile_core::{
     guide::Guide,
     input::{
         Action, ActionKey, ActionPhase,
-        scene::{SurfaceId, SurfaceKind},
+        scene::{CloseTarget, SurfaceId},
     },
 };
 use exile_platform::{
@@ -66,9 +66,12 @@ impl Coordinator {
         if !self.scene(cx).contains(id) {
             return;
         }
-        use SurfaceKind::*;
+        use CloseTarget::*;
+        let Some(target) = id.kind.close_target() else {
+            return;
+        };
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        match id.kind {
+        match target {
             Anoints => self.close_anoints(cx),
             Stash => self.close_stash(cx),
             CheatSheet => self.close_cheatsheet(cx),
@@ -100,8 +103,6 @@ impl Coordinator {
             Search => {
                 self.menu_state.close_search_opening(id.opening);
             }
-            Guide | Notice | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout
-            | QuickNote | Calibration | Alarm => {}
         }
     }
 

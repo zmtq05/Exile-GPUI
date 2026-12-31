@@ -359,7 +359,8 @@ pub(super) fn apply_slot_event(
                     let read = move || {
                         let (found, text) = clipboard::try_read_text()?;
                         // 누른 뒤 다른 글을 복사했으면 가져오지 않는다.
-                        Ok((found, text.filter(|_| sequence != 0 && found == sequence)))
+                        let text = text.filter(|_| clipboard::matches_sequence(found, sequence));
+                        Ok((found, text))
                     };
                     let result = match read_slot_clipboard(&executor, read).await {
                         Ok(text) => pobbin::import_text(text, pack, client, executor)

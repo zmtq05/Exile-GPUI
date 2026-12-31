@@ -514,11 +514,10 @@ impl SearchSection<'_, '_> {
         };
         if let Some(entry) = ready.entry() {
             let context = view.session.read(self.cx).session.search_context();
-            let mut visible = list.entries.iter().filter(|other| other.visible(context));
-            // 범용은 항목 안에서만 돌고, 나머지는 보이는 다음 항목으로도 넘어간다.
-            let turns = list.enabled
-                && entry.visible(context)
-                && (entry.scrollable() || list.id != UNIVERSAL_ID && visible.nth(1).is_some());
+            let turns = ready
+                .selected_entry
+                .and_then(|index| list.wheel_position(index, context))
+                .is_some();
             return panel
                 .gap(self.px(theme::SETTINGS_GROUP_GAP))
                 .child(self.field(view, Field::EntryName, None).flex_initial())

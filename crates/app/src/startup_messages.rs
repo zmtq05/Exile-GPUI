@@ -157,7 +157,7 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
             "settings.toml: 가이드 표시 시간이 허용 범위를 벗어났습니다".into()
         }
         ListChanged(conflict) => notice::list_changed(conflict.key.label(conflict.file.game)),
-        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(..) | ChatGroupTables => {
+        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(..) | ChatGroupTables | InvalidChatGroup(_) => {
             error.to_string()
         }
     }

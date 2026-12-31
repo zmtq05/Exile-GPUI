@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use exile_core::datapack::DataPack;
 use exile_core::game::Game;
 use exile_core::pob::{self, Pob, TreeSpec};
+use exile_core::tree::ascendancy_index;
 use exile_core::tree::data::TreeData;
 use exile_core::tree::sets::{TreeDiff, ascendancy_views, diff, lab};
 use serde::Deserialize;
@@ -80,6 +81,14 @@ fn main_view_matches_expected() {
     let all = d.all();
     assert_eq!(all.len(), 129);
     assert!(all.contains(&4367) && all.contains(&1215) && all.contains(&1031));
+}
+
+#[test]
+fn ascendancy_numbers_index_only_the_four_views() {
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5, u8::MAX].map(ascendancy_index),
+        [None, Some(0), Some(1), Some(2), Some(3), None, None]
+    );
 }
 
 #[test]

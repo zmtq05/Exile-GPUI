@@ -4,6 +4,7 @@ use serde::{Deserialize, de::value::StrDeserializer};
 
 use crate::datapack::{DataPack, GemColor};
 use crate::ids::TypedRef;
+use crate::settings::Hotkey;
 
 use super::{Icon, particle::choose};
 
@@ -57,6 +58,42 @@ pub struct Span {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Up,
+    UpRight,
+    Right,
+    DownRight,
+    Down,
+    DownLeft,
+    Left,
+    UpLeft,
+}
+
+impl Direction {
+    const ARROWS: [(char, Self); 8] = [
+        ('↑', Self::Up),
+        ('↗', Self::UpRight),
+        ('→', Self::Right),
+        ('↘', Self::DownRight),
+        ('↓', Self::Down),
+        ('↙', Self::DownLeft),
+        ('←', Self::Left),
+        ('↖', Self::UpLeft),
+    ];
+
+    pub fn arrow_at(index: u64) -> Option<char> {
+        let &(arrow, _) = Self::ARROWS.get(usize::try_from(index).ok()?)?;
+        Some(arrow)
+    }
+
+    fn from_arrow(ch: char) -> Option<Self> {
+        Self::ARROWS
+            .iter()
+            .find_map(|&(arrow, direction)| (arrow == ch).then_some(direction))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpanKind {
     Plain,
     Muted,
@@ -68,7 +105,8 @@ pub enum SpanKind {
     Monster,
     Buy,
     Key,
-    Direction,
+    HoldKey(Hotkey),
+    Direction(Direction),
     Icon(Icon),
     Gem(GemColor),
 }
@@ -249,14 +287,16 @@ pub fn render_spans(
 
 fn push_text(out: &mut Vec<Span>, text: &str) {
     let mut start = 0;
-    for (index, arrow) in text.match_indices(['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'])
-    {
+    for (index, arrow) in text.char_indices() {
+        let Some(direction) = Direction::from_arrow(arrow) else {
+            continue;
+        };
         push_plain(out, &text[start..index]);
         out.push(Span {
-            text: arrow.to_owned(),
-            kind: SpanKind::Direction,
+            text: arrow.to_string(),
+            kind: SpanKind::Direction(direction),
         });
-        start = index + arrow.len();
+        start = index + arrow.len_utf8();
     }
     push_plain(out, &text[start..]);
 }

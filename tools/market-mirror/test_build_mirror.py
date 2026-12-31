@@ -404,15 +404,18 @@ class MirrorTests(unittest.TestCase):
                 main()
             self.assertEqual({p.name for p in previous.iterdir()}, {"poe1.json", "poe2.json"})
 
+            error_response = HTTPError("https://poe.ninja/", 503, "offline", {}, BytesIO())
+
             def partial(request, timeout):
                 if request.full_url.endswith("type=Oil"):
-                    raise HTTPError(request.full_url, 503, "offline", {}, None)
+                    raise error_response
                 return open_response(request, timeout)
 
             open_url.side_effect = partial
             args = ["mirror", "--game", "poe1", "--previous", str(previous), "--out-dir", str(output)]
             with patch("sys.argv", args), patch("time.time", return_value=200):
                 main()
+            self.assertTrue(error_response.closed)
             self.assertEqual(list(output.iterdir()), [output / "poe1.json"])
             mirror = json.loads((output / "poe1.json").read_text(encoding="utf-8"))
             entries = mirror["leagues"]["A & B"]

@@ -62,7 +62,7 @@ fn clipboard_note(
         return Err(notice::RETRY_CLIPBOARD_NOTE);
     }
     let (sequence, text) = read().map_err(|_| notice::CLIPBOARD_READ_FAILED)?;
-    if sequence != expected {
+    if !clipboard::matches_sequence(sequence, expected) {
         return Err(notice::RETRY_CLIPBOARD_NOTE);
     }
     // 보통 그 판의 드롭이라 태그가 없으면 한 판만 남긴다.
@@ -791,12 +791,20 @@ mod tests {
 
     #[test]
     fn clipboard_note_never_saves_a_temporary_search() {
-        for (busy, expected, actual) in [(true, 6, 6), (false, 5, 6), (false, 0, 0)] {
+        for (busy, expected) in [(true, 6), (false, 0)] {
             assert_eq!(
-                clipboard_note(busy, expected, || Ok((actual, Some("chaos".into())))),
+                clipboard_note(busy, expected, || panic!("unexpected clipboard read")),
                 Err(notice::RETRY_CLIPBOARD_NOTE)
             );
         }
+        assert_eq!(
+            clipboard_note(false, 5, || Ok((6, Some("chaos".into())))),
+            Err(notice::RETRY_CLIPBOARD_NOTE)
+        );
+        assert_eq!(
+            clipboard_note(false, 5, || Err(clipboard::ClipboardError::Open)),
+            Err(notice::CLIPBOARD_READ_FAILED)
+        );
         for (text, runs) in [("boss drop", 1), ("3#boss drop", 3)] {
             assert_eq!(
                 clipboard_note(false, 5, || Ok((5, Some(text.into())))),

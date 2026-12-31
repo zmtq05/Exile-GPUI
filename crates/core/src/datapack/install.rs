@@ -17,7 +17,9 @@ use crate::{
     game::Game,
     guide::{sources::file_hash, view::act_number},
     patch::PatchVersion,
-    paths::{datapack_dir_name, is_link_or_reparse},
+    paths::{
+        datapack_dir_name, is_link_or_reparse, previous_datapack_dir_name, staged_datapack_dir_name,
+    },
 };
 
 const MAX_ENTRIES: usize = 20_000;
@@ -150,10 +152,16 @@ fn pack_directory_exists(path: &Path, game: Game) -> Result<bool, InstallError> 
     Ok(inspect_pack(path, game)? != PackDirectory::Missing)
 }
 
+fn pack_paths(home: &Path, game: Game) -> [PathBuf; 2] {
+    [
+        home.join(datapack_dir_name(game)),
+        home.join(previous_datapack_dir_name(game)),
+    ]
+}
+
 /// 새 팩을 확인한 뒤에만 호출한다. 백업 경로가 다른 용도로 쓰이면 보존한다.
 pub fn discard_backup(home: &Path, game: Game) -> Result<(), InstallError> {
-    let live = home.join(datapack_dir_name(game));
-    let previous = live.with_extension("prev");
+    let [live, previous] = pack_paths(home, game);
     if !pack_directory_exists(&previous, game)? {
         return Ok(());
     }
@@ -258,14 +266,13 @@ pub fn newer_pack_installed(
     candidate: &str,
 ) -> Result<bool, InstallError> {
     let next = PatchVersion::parse(candidate).map_err(|_| InstallError::InvalidPack)?;
-    let live = home.join(datapack_dir_name(game));
+    let [live, backup] = pack_paths(home, game);
     if let PackDirectory::Identified(installed) = inspect_pack(&live, game)?
         && installed > next
     {
         return Ok(true);
     }
     // 더 새 백업이 있을 때만 실제 표까지 읽어 어느 팩으로 시작할지 판단한다.
-    let backup = live.with_extension("prev");
     if let PackDirectory::Identified(previous) = inspect_directory(&backup, game, true)?
         && previous > next
         && !pack_is_loadable(&live, game)?
@@ -293,7 +300,7 @@ pub struct StagedPack<'a> {
 
 impl<'a> StagedPack<'a> {
     fn path(home: &Path, game: Game) -> PathBuf {
-        home.join(format!("{}.staged", datapack_dir_name(game)))
+        home.join(staged_datapack_dir_name(game))
     }
 
     pub fn prepare(home: &'a Path, game: Game) -> Result<Self, InstallError> {
@@ -333,9 +340,8 @@ impl<'a> StagedPack<'a> {
 
     /// 예약 폴더를 연 뒤에도 하위 경로는 바뀔 수 있다.
     pub fn checked_root(&self) -> Result<&Path, InstallError> {
-        let pack = self.root.join(datapack_dir_name(self.game));
-        for dir in [&pack, &pack.with_extension("prev")] {
-            inspect_pack(dir, self.game)?;
+        for dir in pack_paths(&self.root, self.game) {
+            inspect_pack(&dir, self.game)?;
         }
         Ok(&self.root)
     }
@@ -398,9 +404,7 @@ impl<'a> StagedPack<'a> {
 
     /// 예약 폴더에 섞인 다른 파일이나 원복에 실패해 남긴 사본은 보존한다.
     pub fn cleanup(self) -> io::Result<()> {
-        let name = datapack_dir_name(self.game);
-        let pack = self.root.join(name);
-        let backup = pack.with_extension("prev");
+        let [pack, backup] = pack_paths(&self.root, self.game);
         for entry in fs::read_dir(self.checked_root().map_err(io::Error::other)?)? {
             let entry = entry?;
             let path = entry.path();
@@ -462,8 +466,7 @@ pub fn restore_loadable_backup(
     cancel: &InstallCancellation,
 ) -> Result<bool, InstallError> {
     check_cancel(cancel)?;
-    let live = home.join(datapack_dir_name(game));
-    let previous = live.with_extension("prev");
+    let [live, previous] = pack_paths(home, game);
     pack_directory_exists(&live, game)?;
     if !pack_directory_exists(&previous, game)? || !pack_is_loadable(&previous, game)? {
         return Ok(false);
@@ -489,13 +492,12 @@ fn replace_live(
     staged: &Path,
     cancel: &InstallCancellation,
 ) -> Result<(), InstallError> {
-    let live = &home.join(datapack_dir_name(game));
-    let previous = live.with_extension("prev");
+    let [live, previous] = pack_paths(home, game);
     check_cancel(cancel)?;
-    let had_live = pack_directory_exists(live, game)?;
+    let had_live = pack_directory_exists(&live, game)?;
     let had_previous = inspect_directory(&previous, game, true)? != PackDirectory::Missing;
     let both_exist = had_live && had_previous;
-    let promote = both_exist && should_promote_live_to_previous(live, &previous, staged, game)?;
+    let promote = both_exist && should_promote_live_to_previous(&live, &previous, staged, game)?;
     let scratch = both_exist
         .then(|| tempfile::tempdir_in(home))
         .transpose()
@@ -506,8 +508,8 @@ fn replace_live(
     if promote && let Some(path) = &temporary {
         fs::rename(&previous, path).map_err(|_| InstallError::Replace)?;
     }
-    let moved_live = had_live && fs::rename(live, displaced).is_ok();
-    if (had_live && !moved_live) || fs::rename(staged, live).is_err() {
+    let moved_live = had_live && fs::rename(&live, displaced).is_ok();
+    if (had_live && !moved_live) || fs::rename(staged, &live).is_err() {
         let live_restored = !moved_live || fs::rename(displaced, live).is_ok();
         if let Some(scratch) = scratch
             && (!live_restored

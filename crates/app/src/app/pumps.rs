@@ -11,12 +11,13 @@ pub(super) use exile_core::guide::sources::broken_copy_acts;
 use exile_core::{
     datapack::DataPack,
     guide::sources::{
-        SourceDirs, keep_copy, load_guide, reset_act_if_matches, review_broken_guide, stale_copies,
+        SourceDirs, backup_stamp, keep_copy, load_guide, reset_act_if_matches, review_broken_guide,
+        stale_copies,
     },
     input::OmniProfile,
     log::LogEvent,
     search_strings::SearchStrings,
-    state::{GuideCopies, load_or_default, store::utc_civil},
+    state::{GuideCopies, load_or_default},
 };
 use exile_platform::{
     game,
@@ -265,10 +266,7 @@ pub(super) fn copy_notice_pump(
             let files = Arc::clone(&files);
             let result = cx
                 .background_spawn(async move {
-                    let stamp = || {
-                        let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
-                        format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}")
-                    };
+                    let stamp = || backup_stamp(SystemTime::now());
                     let (completed, outcome) = match input {
                         CopyNoticeInput::Recheck => (None, None),
                         CopyNoticeInput::ResetBroken(pack) => {

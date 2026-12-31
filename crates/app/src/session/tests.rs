@@ -1802,6 +1802,43 @@ fn another_characters_level_ups_are_noticed_once_per_character() {
 }
 
 #[test]
+fn poe2_endgame_town_keeps_the_previous_area_without_a_town_flag() {
+    use exile_core::datapack::AreaEntry;
+
+    let town = "G_Endgame_Town";
+    for name in [None, Some("엔드게임 마을")] {
+        let mut pack = mini_pack();
+        pack.meta.game = Game::Poe2;
+        if let Some(ko) = name {
+            pack.names.areas.insert(
+                town.into(),
+                AreaEntry {
+                    en: town.into(),
+                    ko: ko.into(),
+                    act: 10,
+                    is_town: false,
+                    level: None,
+                },
+            );
+        }
+        let mut session = import_session(pack);
+        session.bank.current_mut().state.progress.last_area = Some(town.into());
+        assert!(session.guide_in_town());
+        observe(&mut session, "1_1_11_1", 10, 1);
+        assert!(!session.guide_in_town());
+        observe(&mut session, town, 65, 2);
+        assert!(session.in_town());
+        assert!(session.guide_in_town());
+        assert_eq!(session.search_context().current_town, name);
+        assert_eq!(session.search_context().previous_area, Some("진노의 암굴"));
+    }
+
+    let mut session = import_session(mini_pack());
+    observe(&mut session, town, 65, 1);
+    assert!(!session.guide_in_town());
+}
+
+#[test]
 fn search_context_keeps_last_non_town_area_across_towns() {
     use exile_core::datapack::AreaEntry;
 

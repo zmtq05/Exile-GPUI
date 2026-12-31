@@ -2,6 +2,17 @@ use std::borrow::Cow;
 
 use crate::{ids::AreaId, map_events, permanent_bonuses::RewardKind};
 
+const AREA_PREFIX: &str = "Generating level ";
+const CONNECTION_PREFIX: &str = "Connected to ";
+pub(super) const WEB_ROOT_MARKER: &str = "] Web root: ";
+const WEB_ROOT_PREFIX: &str = WEB_ROOT_MARKER.split_at("] ".len()).1;
+
+pub fn has_startup_prefix(message: &str) -> bool {
+    message.starts_with(AREA_PREFIX)
+        || message.starts_with(CONNECTION_PREFIX)
+        || message.starts_with(WEB_ROOT_PREFIX)
+}
+
 /// 캐릭터명과 일반 채팅의 캐릭터명일 수 있는 `speaker`는 로그에 남기지 않는다.
 /// 이 필드들은 `Debug` 출력에서도 숨긴다.
 #[derive(Clone, PartialEq, Eq)]
@@ -107,7 +118,7 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
     let msg = suffix
         .strip_prefix(' ')
         .or_else(|| suffix.split_once("] ").map(|(_, msg)| msg))?;
-    if msg.starts_with("Web root: ") {
+    if msg.starts_with(WEB_ROOT_PREFIX) {
         return web_root_patch(msg).map(|patch| LogEvent::WebRoot {
             patch: patch.to_owned(),
         });
@@ -125,7 +136,7 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
 }
 
 fn is_login_connection(msg: &str) -> bool {
-    msg.strip_prefix("Connected to ")
+    msg.strip_prefix(CONNECTION_PREFIX)
         .and_then(|rest| rest.split_whitespace().next())
         .is_some_and(|target| target.contains(".login."))
 }
@@ -155,9 +166,7 @@ fn parse_npc_dialogue(msg: &str) -> Option<LogEvent> {
 }
 
 fn parse_area(msg: &str) -> Option<LogEvent> {
-    let (level, rest) = msg
-        .strip_prefix("Generating level ")?
-        .split_once(" area \"")?;
+    let (level, rest) = msg.strip_prefix(AREA_PREFIX)?.split_once(" area \"")?;
     let (area, suffix) = rest.split_once('"')?;
     if area.is_empty() {
         return None;
@@ -525,7 +534,7 @@ mod reward_tests {
 }
 
 fn web_root_patch(msg: &str) -> Option<&str> {
-    let url = msg.strip_prefix("Web root: ")?;
+    let url = msg.strip_prefix(WEB_ROOT_PREFIX)?;
     let url = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
@@ -549,7 +558,7 @@ pub(crate) fn parse_web_root_bytes(line: &[u8]) -> Option<String> {
         .iter()
         .enumerate()
         .find_map(|(at, &byte)| (byte == b']' && line.get(at + 1) == Some(&b' ')).then_some(at))?;
-    if !line[at..].starts_with(b"] Web root: ") {
+    if !line[at..].starts_with(WEB_ROOT_MARKER.as_bytes()) {
         return None;
     }
     let msg = String::from_utf8_lossy(&line[at + 2..]);

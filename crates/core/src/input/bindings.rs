@@ -1,8 +1,10 @@
 use super::machine::ActionKey;
+use super::scene::DigitRow;
 use crate::chat_macros::{CHAT_GROUP_SETTING_NAMES, MAX_CHAT_GROUPS, command_available};
 use crate::game::Game;
 use crate::game_config::{GameKeys, with_game_keys};
 use crate::settings::{Feature, Hotkey, Hotkeys, KeyName, Modifiers, Settings};
+use crate::tree::{ASCENDANCY_COUNT, ASCENDANCY_NUMBERS};
 
 pub const KEYS: usize = 512;
 pub const MODIFIER_SETS: usize = 16;
@@ -302,15 +304,21 @@ fn configured_hotkeys<'a>(
     fixed.chain(chat_groups)
 }
 
+pub fn reserved_hold_digits(settings: &Settings) -> DigitRow {
+    configured_hotkeys(settings, settings.game, &settings.hotkeys, None)
+        .filter_map(|(_, key, _, kind)| match (kind, key.modifiers, key.key) {
+            (BindingKind::HoldTap, Modifiers(0), KeyName::Digit(n)) => Some(n),
+            _ => None,
+        })
+        .collect()
+}
+
 /// 퀵뷰 키가 기존 단축키를 덮어쓰지 않게 한다.
 pub(crate) fn conflicts_with_hint(settings: &Settings, hint: Hotkey) -> bool {
     hint == WHEEL_EXIT_KEY
         || settings.hotkeys.game_passive_tree == hint
-        || configured_hotkeys(settings, settings.game, &settings.hotkeys, None).any(
-            |(_, key, action, _)| {
-                key == hint && !matches!(action, ActionKey::GuideHint | ActionKey::ZoneLayout)
-            },
-        )
+        || configured_hotkeys(settings, settings.game, &settings.hotkeys, None)
+            .any(|(_, key, _, kind)| key == hint && kind != BindingKind::HoldTap)
 }
 
 fn reserves_windows_shortcut(name: KeyName, key: ResolvedKey) -> bool {
@@ -369,16 +377,13 @@ pub(crate) fn build_tables_for(
     scope: BindingScope<'_>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
+    const TREE_NAV_KEYS: [(&str, u8, u16, ActionKey); 2] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
-        ("tree_1", b'1', 0x02, ActionKey::TreeAscendancy(1)),
-        ("tree_2", b'2', 0x03, ActionKey::TreeAscendancy(2)),
-        ("tree_3", b'3', 0x04, ActionKey::TreeAscendancy(3)),
-        ("tree_4", b'4', 0x05, ActionKey::TreeAscendancy(4)),
     ];
+    const ASCENDANCY_KEYS: [&str; ASCENDANCY_COUNT] = ["tree_1", "tree_2", "tree_3", "tree_4"];
     let mut placed = [None::<(u16, u8, &str, Option<Mode>)>;
-        CONFIGURED_KEYS + MAX_CHAT_GROUPS + TREE_KEYS.len() + 6];
+        CONFIGURED_KEYS + MAX_CHAT_GROUPS + TREE_NAV_KEYS.len() + ASCENDANCY_COUNT + 6];
     let mut placed_len = 0;
     let resolve_key = |hotkey: &Hotkey| {
         let key = resolve(hotkey)?;
@@ -533,7 +538,11 @@ pub(crate) fn build_tables_for(
             )
         }
     };
-    for (setting, vk, scan, action) in TREE_KEYS {
+    let ascendancy_keys = ASCENDANCY_NUMBERS.zip(ASCENDANCY_KEYS).map(|(n, name)| {
+        let scan = 1 + u16::from(n);
+        (name, b'0' + n, scan, ActionKey::TreeAscendancy(n))
+    });
+    for (setting, vk, scan, action) in TREE_NAV_KEYS.into_iter().chain(ascendancy_keys) {
         if let Some(slot) = tree.slot_mut(scan, 0)
             && slot.is_some_and(can_shadow)
         {

@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::sources::{SourceDirs, lock_copies, resolve_all};
+use super::sources::{SourceDirs, backup_target, lock_copies, resolve_all};
 use super::view::act_number;
 use super::{Guide, GuideFile, check, parse_file};
 use crate::datapack::DataPack;
@@ -331,17 +331,8 @@ fn backup(dir: &Path, name: &str, stamp: &str) -> Result<Option<PathBuf>, Import
     if !source.is_file() {
         return Ok(None);
     }
-    let backup_dir = dir.join("backup");
-    let target: PathBuf = backup_dir.join(format!("{name}.{stamp}"));
-    let io = |error: io::Error| ImportError::Io(error.to_string());
-    fs::create_dir_all(&backup_dir).map_err(io)?;
-    if target.try_exists().map_err(io)? {
-        return Err(ImportError::Io(format!(
-            "백업 파일이 이미 있습니다: {}",
-            target.display()
-        )));
-    }
-    fs::copy(&source, &target).map_err(io)?;
+    let target = backup_target(dir, name, stamp).map_err(ImportError::Io)?;
+    fs::copy(&source, &target).map_err(|error| ImportError::Io(error.to_string()))?;
     Ok(Some(target))
 }
 

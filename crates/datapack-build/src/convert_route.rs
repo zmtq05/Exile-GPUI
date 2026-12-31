@@ -8,6 +8,7 @@ use exile_core::datapack::{Names, QuestRewards};
 use exile_core::guide::{
     GUIDE_FORMAT,
     conditions::{Bandit, When},
+    placeholder::Direction,
 };
 use exile_core::ids::{AreaId, MonsterId, OfferId, QuestId};
 use serde::{Deserialize, Serialize};
@@ -358,15 +359,12 @@ fn render_line(
                 )?;
                 format!("Crafting: {}", literal(&recipes.join(", ")))
             }
-            "dir" => {
-                const ARROWS: [&str; 8] = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
-                let index = part
-                    .get("dirIndex")
-                    .and_then(Value::as_u64)
-                    .filter(|i| *i < 8)
-                    .context("dirIndex는 0..7이어야 합니다")?;
-                ARROWS[index as usize].to_owned()
-            }
+            "dir" => part
+                .get("dirIndex")
+                .and_then(Value::as_u64)
+                .and_then(Direction::arrow_at)
+                .context("dirIndex는 0..7이어야 합니다")?
+                .to_string(),
             _ => bail!("지원하지 않는 조각: {kind}"),
         };
         text.push_str(&fragment);

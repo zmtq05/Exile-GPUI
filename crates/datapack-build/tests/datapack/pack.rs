@@ -1799,11 +1799,10 @@ fn link_directory(target: &Path, link: &Path) {
 
 #[cfg(windows)]
 pub(super) fn junction(target: &Path, link: &Path) {
-    let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command",
-            "New-Item -ItemType Junction -Path $env:EXILE_TEST_LINK -Target $env:EXILE_TEST_LINK_TARGET -ErrorAction Stop | Out-Null"])
-        .env("EXILE_TEST_LINK", link)
-        .env("EXILE_TEST_LINK_TARGET", target)
+    let with_backslashes = |path: &Path| path.components().collect::<PathBuf>();
+    let output = Command::new("cmd.exe")
+        .args(["/D", "/C", "mklink", "/J"])
+        .args([link, target].map(with_backslashes))
         .output()
         .unwrap();
     assert!(

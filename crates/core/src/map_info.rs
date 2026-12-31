@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use aho_corasick::AhoCorasick;
 
 use crate::game::Game;
+use crate::item_info::{ModKind, mod_header};
 use crate::item_text::{ItemText, Rarity, starts_with_ignore_ascii_case, without_stash_notes};
 use crate::number::leading_number;
 
@@ -1759,9 +1760,8 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                 .iter()
                 .any(|header| label.eq_ignore_ascii_case(header)) => {}
                 _ => {
-                    if line.starts_with('{') {
-                        in_implicit_header =
-                            line.to_ascii_lowercase().contains("implicit") || line.contains("고정");
+                    if let Some((kind, _)) = mod_header(line) {
+                        in_implicit_header = kind == ModKind::Implicit;
                         // 고급 복사는 모드 하나에 머리줄 하나를 둔다. 여러 줄짜리 모드를 한 번만 센다.
                         in_explicit_header = game == Game::Poe2 && !in_implicit_header;
                         if in_explicit_header {

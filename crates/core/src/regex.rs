@@ -102,33 +102,69 @@ fn replace_spaces(token: &mut String) {
 fn anchored_patterns<'a>(
     tokens: impl IntoIterator<Item = (&'a GemId, String)>,
 ) -> Result<Vec<String>, RegexError> {
-    const BODY_LIMIT: usize = MAX_STRING_CHARS - "^()$".len();
-    let mut patterns = Vec::new();
-    let mut body = String::new();
-    let mut body_chars = 0;
+    let mut patterns = PatternChunks::new(MAX_STRING_CHARS, "^(", ")$");
     for (id, token) in tokens {
         // CF_UNICODETEXT는 첫 NUL에서 끝난다.
         if token.contains('\0') {
             return Err(RegexError::MissingGem(id.clone()));
         }
-        let token_chars = token.chars().count();
-        if token_chars > BODY_LIMIT {
+        if !patterns.try_push(&token) {
             return Err(RegexError::NameTooLong(id.clone()));
         }
-        if body_chars + usize::from(!body.is_empty()) + token_chars > BODY_LIMIT {
-            patterns.push(format!("^({body})$"));
-            body.clear();
-            body_chars = 0;
-        }
-        if !body.is_empty() {
-            body.push('|');
-            body_chars += 1;
-        }
-        body.push_str(&token);
-        body_chars += token_chars;
     }
-    if !body.is_empty() {
-        patterns.push(format!("^({body})$"));
+    Ok(patterns.finish())
+}
+
+pub(crate) struct PatternChunks {
+    prefix: &'static str,
+    suffix: &'static str,
+    limit: usize,
+    body_chars: usize,
+    current: String,
+    patterns: Vec<String>,
+}
+
+impl PatternChunks {
+    pub(crate) fn new(max_chars: usize, prefix: &'static str, suffix: &'static str) -> Self {
+        Self {
+            prefix,
+            suffix,
+            limit: max_chars.saturating_sub(prefix.chars().count() + suffix.chars().count()),
+            body_chars: 0,
+            current: String::new(),
+            patterns: Vec::new(),
+        }
     }
-    Ok(patterns)
+
+    pub(crate) fn try_push(&mut self, group: &str) -> bool {
+        let chars = group.chars().count();
+        if chars == 0 || chars > self.limit {
+            return false;
+        }
+        if self.body_chars > 0 && self.body_chars + 1 + chars > self.limit {
+            self.flush();
+        }
+        if self.body_chars == 0 {
+            self.current.push_str(self.prefix);
+        } else {
+            self.current.push('|');
+            self.body_chars += 1;
+        }
+        self.current.push_str(group);
+        self.body_chars += chars;
+        true
+    }
+
+    fn flush(&mut self) {
+        if self.body_chars > 0 {
+            self.current.push_str(self.suffix);
+            self.patterns.push(std::mem::take(&mut self.current));
+            self.body_chars = 0;
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<String> {
+        self.flush();
+        self.patterns
+    }
 }

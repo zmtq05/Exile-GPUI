@@ -258,7 +258,7 @@ $allowedDocs = [ordered]@{
     ''        = @('README.md')
     'user'    = @('notices.md')
     'develop' = @('app-files.md', 'build.md', 'guide-glossary.md', 'upstream-differences.md')
-    'testing' = @('capture-latency.md', 'manual.md', 'owner-checks-todo.md', 'performance.md', 'simulation.md', 'ui.md')
+    'testing' = @('capture-latency.md', 'manual.md', 'performance.md', 'simulation.md', 'ui.md')
     'release' = @('app.md', 'datapack.md')
     'ci'      = @('dot-review-publisher.md')
 }
@@ -274,7 +274,6 @@ foreach ($f in (Get-ChildItem -LiteralPath $docsDir -Recurse -Filter '*.md' -Fil
 $sizeBudgets = [ordered]@{
     'AGENTS.md'                 = 2048
     'README.md'                 = 25600
-    'docs\testing\owner-checks-todo.md' = 8192
 }
 $sizeSummary = [System.Collections.Generic.List[string]]::new()
 foreach ($entry in $sizeBudgets.GetEnumerator()) {

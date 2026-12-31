@@ -680,6 +680,30 @@ fn every_rule_is_unique_and_matches_in_both_languages() {
 }
 
 #[test]
+fn advanced_mod_kind_ignores_names_and_tags() {
+    use exile_core::item_info::{ModKind, mods};
+
+    let settings = MapInfoSettings::default();
+    for (header, kind) in [
+        (r#"{ Prefix Modifier "Implicit" }"#, ModKind::Prefix),
+        ("{ Prefix Modifier — Implicit }", ModKind::Prefix),
+        (r#"{ Crafted Suffix Modifier "Prefix" }"#, ModKind::Suffix),
+        (r#"{ 접미어 속성 부여 "고정" — 접두어 }"#, ModKind::Suffix),
+        (r#"{ Unique Modifier "Implicit" }"#, ModKind::Other),
+        (r#"{ iMpLiCiT Modifier "Prefix" }"#, ModKind::Implicit),
+        (r#"{ 고정 속성 부여 "접미어" }"#, ModKind::Implicit),
+    ] {
+        let clip = format!("{header}\nMonsters have increased Life\nMonsters deal extra Damage");
+        assert_eq!(mods(&clip, false)[0].kind, kind, "{header}");
+        let map = parse_map(&map(), &clip, &settings).unwrap();
+        let stone = parse_waystone(&waystone(), &clip, &settings).unwrap();
+        let explicit = usize::from(kind != ModKind::Implicit);
+        assert_eq!(map.explicit_lines, 2 * explicit, "{header}");
+        assert_eq!(stone.explicit_lines, explicit, "{header}");
+    }
+}
+
+#[test]
 fn explicit_lines_excludes_mirrored_status_and_advanced_implicit_headers() {
     let settings = MapInfoSettings::default();
     let clip = "Map Tier: 16

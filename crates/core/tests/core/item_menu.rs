@@ -1122,6 +1122,23 @@ fn poe2_equal_physical_dps_rounds_identically() {
 }
 
 #[test]
+fn poe2_menu_links_ignore_ascii_case_in_class_names() {
+    let mut pack = POE2.clone();
+    for class in pack.names.item_classes.values_mut() {
+        class.en.make_ascii_lowercase();
+    }
+    for (class, rarity, name) in [
+        ("장갑", "일반", "특출난 비단 장갑"),
+        ("증강물", "화폐", "상급 철 룬"),
+    ] {
+        assert_eq!(
+            menu_in(&pack, class, rarity, name, ""),
+            poe2_menu(class, rarity, name, "")
+        );
+    }
+}
+
+#[test]
 fn poe2_exceptional_normal_gloves_keep_all_base_links() {
     let plain = poe2_menu("장갑", "일반", "비단 장갑", "아이템 레벨: 81");
     assert_eq!(labels(&plain).len(), 4);

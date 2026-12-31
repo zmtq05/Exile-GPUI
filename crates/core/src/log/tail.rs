@@ -2,7 +2,7 @@
 
 use std::io;
 
-use super::parse::parse_web_root_bytes;
+use super::parse::{WEB_ROOT_MARKER, parse_web_root_bytes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
@@ -230,8 +230,6 @@ pub fn scan_startup_with_lines(
     }
     Ok((tail, patch))
 }
-
-const WEB_ROOT_MARKER: &[u8] = b"] Web root: ";
 
 fn prepend(carry: &mut Vec<u8>, prefix: &[u8]) {
     carry.extend_from_slice(prefix);

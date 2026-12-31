@@ -2519,6 +2519,26 @@ fn a_click_outside_the_area_picker_only_closes_it() {
 }
 
 #[test]
+fn poe2_endgame_town_is_only_offered_as_a_town_without_the_pack_flag() {
+    let mut editor = Editor::open_with_pack(Some(CONDITIONS), Game::Poe2, |pack| {
+        pack.names.areas.insert(
+            "G_Endgame_Town".into(),
+            exile_core::datapack::AreaEntry {
+                en: "Endgame Town".into(),
+                ko: "엔드게임 마을".into(),
+                act: 10,
+                is_town: false,
+                level: None,
+            },
+        );
+    });
+    assert!(editor.shows("search-condition-0-town-엔드게임 마을"));
+    editor.click("search-condition-0-previous-add");
+    assert!(editor.shows("search-area-picker"));
+    assert!(!editor.shows("search-area-picker-act-10"));
+}
+
+#[test]
 fn condition_chips_picker_and_level_edits_save_as_toml() {
     let mut editor = Editor::open(Some(CONDITIONS));
     assert!(editor.shows("search-condition-0"));

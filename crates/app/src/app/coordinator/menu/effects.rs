@@ -29,7 +29,7 @@ use crate::{
         gem_cut::{GemCutView, GemCutWindow},
         gem_links::{GemLinksView, GemLinksWindow},
         map_info::{MapInfoView, MapInfoWindow, MapRollThresholds},
-        search_menu::{SearchContext, menu_width, rows_for, window_height},
+        search_menu::{MenuRow, SearchContext, menu_width, rows_for, window_height},
         theme,
     },
 };
@@ -178,14 +178,30 @@ impl Coordinator {
                 } else {
                     None
                 };
-                let rows = self.model.read_with(cx, |model, _| {
-                    rows_for(
-                        model.session.search_context(),
+                let (rows, wheel_hint) = self.model.read_with(cx, |model, _| {
+                    let entries = model.session.search_context();
+                    let rows = rows_for(
+                        entries,
                         &request,
                         &self.search,
                         self.settings.guide.enabled,
                         &|id| self.templates.cache.needs_calibration(id, context.as_ref()),
-                    )
+                    );
+                    let wheel_hint = rows.iter().any(|row| {
+                        let MenuRow::Item {
+                            list_id,
+                            entry_index,
+                            ..
+                        } = row
+                        else {
+                            return false;
+                        };
+                        self.search.lists.iter().any(|list| {
+                            &list.id == list_id
+                                && list.wheel_position(*entry_index, entries).is_some()
+                        })
+                    });
+                    (rows, wheel_hint)
                 });
                 if context.is_some() {
                     self.menu_state.last_context = context;
@@ -221,29 +237,6 @@ impl Coordinator {
                     | omni::MenuRequest::Detected(_)
                     | omni::MenuRequest::CalibrationTargets(_) => Some(hotkeys.omni.label()),
                 };
-                let wheel_hint = rows.iter().any(|row| {
-                    let crate::ui::search_menu::MenuRow::Item {
-                        list_id,
-                        entry_index,
-                        ..
-                    } = row
-                    else {
-                        return false;
-                    };
-                    let variants =
-                        self.search.lists.iter().any(|list| {
-                            &list.id == list_id && list.entries[*entry_index].scrollable()
-                        });
-                    variants
-                        || (list_id != exile_core::search_strings::UNIVERSAL_ID
-                            && rows.iter().any(|other| {
-                                matches!(other, crate::ui::search_menu::MenuRow::Item {
-                                list_id: other_list,
-                                entry_index: other_index,
-                                ..
-                            } if other_list == list_id && other_index != entry_index)
-                            }))
-                });
                 let context = SearchContext {
                     title: title.into(),
                     hotkey,

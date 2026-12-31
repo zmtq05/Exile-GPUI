@@ -924,6 +924,29 @@ mod transfer {
     }
 
     #[test]
+    fn reset_and_import_preserve_the_same_existing_backup() {
+        let temp = Temp::new("backup-collision");
+        let original = valid(1);
+        let edited = format!("# 수정본\n{original}");
+        temp.put("user/act-1.toml", &original);
+        import(&temp, false, &edited).unwrap();
+
+        let reset = reset_act(1, &temp.2, &temp.copies_file(), STAMP).unwrap_err();
+        let retry = import(&temp, false, &original).unwrap_err();
+        let backup = temp.2.join("backup").join(format!("act-1.toml.{STAMP}"));
+        assert_eq!(
+            reset,
+            format!("백업 파일이 이미 있습니다: {}", backup.display())
+        );
+        assert!(matches!(retry, ImportError::Io(message) if message == reset));
+        assert_eq!(fs::read_to_string(backup).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(temp.2.join("act-1.toml")).unwrap(),
+            edited
+        );
+    }
+
+    #[test]
     fn writes_into_guide_dir_when_set() {
         let temp = Temp::new("custom-import");
         assert_eq!(import(&temp, true, &valid(1)).unwrap(), [1]);

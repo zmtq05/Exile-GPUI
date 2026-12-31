@@ -37,7 +37,10 @@ fn cfg() -> BuildConfig {
 fn scratch(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("datapack-build-tables")
-        .join(name);
+        .join(name)
+        // Wine은 `/`를 재분석 지점으로 알려 준다. `components`가 구분자를 `\`로 바꾼다.
+        .components()
+        .collect::<PathBuf>();
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -403,6 +406,23 @@ fn poe2_tables_export_menu_bases_with_defences_and_unique_names() {
         "{:?}",
         report.item_name_warnings
     );
+}
+
+#[test]
+fn poe2_menu_bases_ignore_ascii_case_in_class_names() {
+    let (raw, cfg) = poe2_fixture("poe2_menu_class_case");
+    let classes = raw.join("tables/English/ItemClasses.json");
+    rename_item_row(classes.clone(), 1, "gloves");
+    rename_item_row(classes, 2, "aUgMeNt");
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    for (id, class) in [
+        ("Metadata/Items/Armours/Gloves/FourGlovesInt1", "Gloves"),
+        ("Metadata/Items/SoulCores/RuneEnhance", "SoulCore"),
+    ] {
+        assert_eq!(items.bases[id].class.as_str(), class);
+    }
 }
 
 #[test]

@@ -72,17 +72,14 @@ jobs:
           if [ "${{ github.event_name }}" != schedule ]; then
             echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          assets=$(gh api "repos/$REPO/releases/tags/datapack" \
-            --jq '.assets[] | select(.name | startswith("datapack-")) | "\(.name) \(.created_at)"' || true)
+          if ! assets=$(gh api "repos/$REPO/releases/tags/datapack"); then assets='{"assets":[]}'; fi
           now=$(date -u +%s); early=false
           for row in $(jq -r '.packs[] | "\(.game):\(.patch)"' published/manifest.json); do
             game=${row%%:*}; patch=${row#*:}
-            parts=2; if [ "$game" = poe2 ]; then parts=3; fi
-            league=$(echo "$patch" | cut -d. -f1-"$parts")
-            first=$(echo "$assets" | awk -v p="datapack-$game-f" -v l="$league" '
-              index($1, p) == 1 { split($1, a, "-"); if (index(a[4], l ".") == 1 || a[4] == l) print $2 }' | sort | head -n1)
+            first=$(jq -r -L .github/scripts --arg game "$game" --arg patch "$patch" \
+              'include "datapack"; first_release($game; $patch)' <<< "$assets")
             if [ -n "$first" ] && [ $(( now - $(date -u -d "$first" +%s) )) -lt $(( EARLY_DAYS * 86400 )) ]; then
-              echo "$game 리그 $league 초반: $first"; early=true
+              echo "$game 패치 $patch 리그 초반: $first"; early=true
             fi
           done
           if [ "$early" = true ] || [ "$SCHEDULE" = "17 */3 * * *" ]; then
@@ -256,9 +253,8 @@ jobs:
               while read -r f; do cmp -s "$old/$f" "$new/$f" || echo "${f#./}"; done)
             printf '%s\n' "$changed" > out/changed.txt
             other=$(printf '%s\n' "$changed" | grep -v -e '^game/' -e '^meta\.json$' -e '^$' || true)
-            parts=2; if [ "$GAME" = poe2 ]; then parts=3; fi
-            same_league=false
-            if [ "$(echo "$old_patch" | cut -d. -f1-"$parts")" = "$(echo "$PATCH" | cut -d. -f1-"$parts")" ]; then same_league=true; fi
+            same_league=$(jq -nr -L .github/scripts --arg game "$GAME" --arg old "$old_patch" --arg new "$PATCH" \
+              'include "datapack"; ($old | league($game)) == ($new | league($game))')
             if [ -z "$other" ] && { [ "$WIKI_REUSED" != true ] || [ "$same_league" = true ]; }; then
               route=auto
             fi

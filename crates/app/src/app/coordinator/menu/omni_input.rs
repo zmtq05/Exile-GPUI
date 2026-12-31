@@ -1,6 +1,5 @@
 use exile_core::{input::ActionPhase, item_text};
 use exile_platform::{
-    game,
     hook::{HookHandle, wheel_epoch},
     mouse_pos::cursor_physical,
 };
@@ -163,10 +162,7 @@ impl Coordinator {
             });
         }
         let was_wheel = self.paste_state.wheel.is_some();
-        let foreground = self
-            .attached
-            .as_ref()
-            .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+        let foreground = self.attached.as_ref().is_some_and(|a| a.in_foreground())
             && self.model.read_with(cx, |m, _| m.debug.game_foreground);
         let purchase = self.model.read_with(cx, |model, _| {
             self.paste_state
@@ -270,4 +266,30 @@ fn acquire_popup_open_notice_excludes_the_native_error() {
     assert_eq!(notice.level, crate::session::NoticeLevel::Error);
     assert_eq!(notice.text, "젬 획득 창을 열지 못했습니다. 다시 누르세요");
     assert!(!notice.text.contains(sentinel));
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+async fn purchase_ignores_a_dead_game_window_even_with_the_foreground_pid(
+    app: &mut gpui::TestAppContext,
+) {
+    use super::super::user_window_tests::{attached, coordinator};
+    use crate::app::tests::{reconnect_session, slot_with_gem_to_buy};
+
+    let mut c = coordinator(app);
+    let mut cx = app.to_async();
+    let id = c.model.update(&mut cx, |model, _| {
+        model.session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+        model.debug.game_foreground = true;
+        c.paste_state.purchase(&model.session).unwrap().id
+    });
+    let mut current = attached();
+    current.game.pid = exile_platform::game::foreground_pid().unwrap_or_default();
+    c.attached = Some(current);
+    c.handle_paste_outcome(&mut cx, PasteOutcome::Done { id, restored: true })
+        .await;
+    assert!(c.paste_state.pending_id().is_none());
+    assert!(c.paste_state.popup.is_none());
+    assert!(c.overlays.acquire.is_none());
+    assert!(c.windows.notices.queue_mut().find("overlay-open").is_none());
 }

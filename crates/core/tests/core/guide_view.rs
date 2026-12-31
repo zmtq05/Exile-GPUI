@@ -5,7 +5,7 @@ use exile_core::datapack::DataPack;
 use exile_core::game::Game;
 use exile_core::guide::conditions::Conditions;
 use exile_core::guide::placeholder::{
-    Piece, SpanKind, TemplateError, parse_template, render_spans,
+    Direction, Piece, SpanKind, TemplateError, parse_template, render_spans,
 };
 use exile_core::guide::suggest::suggest;
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files, visible_steps};
@@ -214,8 +214,17 @@ fn hint_emphasis_colors_only_its_label() {
 }
 
 #[test]
+fn route_direction_indices_follow_clockwise_arrows() {
+    for (index, arrow) in "↑↗→↘↓↙←↖".chars().enumerate() {
+        assert_eq!(Direction::arrow_at(index as u64), Some(arrow));
+    }
+    assert_eq!(Direction::arrow_at(8), None);
+    assert_eq!(Direction::arrow_at(u64::MAX), None);
+}
+
+#[test]
 fn render_splits_each_direction_from_surrounding_plain_text() {
-    use SpanKind::{Direction, Plain};
+    use SpanKind::{Direction as Arrow, Plain};
 
     let pack =
         DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
@@ -223,20 +232,20 @@ fn render_splits_each_direction_from_surrounding_plain_text() {
     for (text, expected) in [
         (
             "← 방향으로 이동",
-            &[(Direction, "←"), (Plain, " 방향으로 이동")][..],
+            &[(Arrow(Direction::Left), "←"), (Plain, " 방향으로 이동")][..],
         ),
         (
             "방향 ↑↗→↘↓↙←↖",
             &[
                 (Plain, "방향 "),
-                (Direction, "↑"),
-                (Direction, "↗"),
-                (Direction, "→"),
-                (Direction, "↘"),
-                (Direction, "↓"),
-                (Direction, "↙"),
-                (Direction, "←"),
-                (Direction, "↖"),
+                (Arrow(Direction::Up), "↑"),
+                (Arrow(Direction::UpRight), "↗"),
+                (Arrow(Direction::Right), "→"),
+                (Arrow(Direction::DownRight), "↘"),
+                (Arrow(Direction::Down), "↓"),
+                (Arrow(Direction::DownLeft), "↙"),
+                (Arrow(Direction::Left), "←"),
+                (Arrow(Direction::UpLeft), "↖"),
             ],
         ),
     ] {
@@ -269,7 +278,7 @@ fn render_splits_direction_after_area_but_not_travel_prefix() {
         [
             (SpanKind::Area, "황혼의 해안 ↙"),
             (SpanKind::Plain, " 쪽 "),
-            (SpanKind::Direction, "↗"),
+            (SpanKind::Direction(Direction::UpRight), "↗"),
             (SpanKind::Plain, " 방향"),
         ]
     );

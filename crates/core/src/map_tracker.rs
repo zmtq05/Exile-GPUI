@@ -342,10 +342,7 @@ pub fn apply_map_run_notes(
     let mut seen = HashSet::new();
     let mut positions = Vec::new();
     for (range, run) in map_run_rows(bytes) {
-        let key = MapRunKey {
-            started_at: run.started_at,
-            area_id: run.area_id,
-        };
+        let key = run.into_key();
         if !notes.contains_key(&key) {
             continue;
         }
@@ -469,6 +466,10 @@ pub fn classify_area(game: Game, area: &AreaId, names: &Names, inside_run: bool)
     }
 }
 
+pub fn is_town(game: Game, area: &AreaId, names: &Names) -> bool {
+    classify_area(game, area, names, false) == AreaKind::Town
+}
+
 /// 액트 가이드가 필요 없는 지역인지. 맵과 전직 시험 안이면 `Some(true)`, 은신처·마을·캠페인이면
 /// `Some(false)`. 맵과 캠페인 양쪽에서 들어가는 지역처럼 알 수 없으면 None이고, 직전 판단을 유지한다.
 /// 전직 시험의 입구(지망자의 광장, `G2_13`, `G3_10_Airlock`)는 가이드가 안내하는 캠페인 지역이다.
@@ -525,6 +526,26 @@ pub struct MapRunRecord {
     pub portals: u32,
     pub mechanics: Vec<LeagueMechanic>,
     pub note: String,
+}
+
+impl MapRunRecord {
+    pub fn matches_key(&self, started_at: &str, area_id: &str) -> bool {
+        self.started_at == started_at && self.area_id == area_id
+    }
+
+    pub fn key(&self) -> MapRunKey {
+        MapRunKey {
+            started_at: self.started_at.clone(),
+            area_id: self.area_id.clone(),
+        }
+    }
+
+    pub fn into_key(self) -> MapRunKey {
+        MapRunKey {
+            started_at: self.started_at,
+            area_id: self.area_id,
+        }
+    }
 }
 
 /// Every valid row, newest first.
@@ -1068,7 +1089,7 @@ impl MapTracker {
         let mut matches = self
             .recent_runs
             .iter_mut()
-            .filter(|run| run.started_at == started_at && run.area_id == area_id);
+            .filter(|run| run.matches_key(started_at, area_id));
         let (Some(run), None) = (matches.next(), matches.next()) else {
             return false;
         };
@@ -1081,17 +1102,11 @@ impl MapTracker {
             .finished
             .iter_mut()
             .rev()
-            .find(|run| run.started_at == started_at && run.area_id == area_id)
+            .find(|run| run.matches_key(started_at, area_id))
         {
             pending.note = note;
         } else {
-            self.changes.notes.insert(
-                MapRunKey {
-                    started_at: started_at.to_owned(),
-                    area_id: area_id.to_owned(),
-                },
-                note,
-            );
+            self.changes.notes.insert(run.key(), note);
         }
         true
     }

@@ -98,7 +98,7 @@ pub(crate) fn guide_at_risk(home: &Path, game: Game, configured: &str) -> bool {
         .next()
         .is_some_and(|first| first.as_os_str().eq_ignore_ascii_case(name))
         && !matches!(
-            home.join(format!("{name}.prev"))
+            home.join(paths::previous_datapack_dir_name(game))
                 .join(parts.as_path())
                 .try_exists(),
             Ok(false)
@@ -133,12 +133,13 @@ pub(crate) fn guide_in_managed_pack(home: &Path, guide_dir: &Path, games: &[Game
         };
         let second = parts.next();
         games.iter().any(|&game| {
-            let name = paths::datapack_dir_name(game);
             let pack = |dir: &std::ffi::OsStr| {
-                dir.eq_ignore_ascii_case(name) || dir.eq_ignore_ascii_case(format!("{name}.prev"))
+                dir.eq_ignore_ascii_case(paths::datapack_dir_name(game))
+                    || dir.eq_ignore_ascii_case(paths::previous_datapack_dir_name(game))
             };
             pack(first)
-                || first.eq_ignore_ascii_case(format!("{name}.staged")) && second.is_some_and(pack)
+                || first.eq_ignore_ascii_case(paths::staged_datapack_dir_name(game))
+                    && second.is_some_and(pack)
         })
     };
 
@@ -163,4 +164,21 @@ pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
         return (game, "지난 감지");
     }
     (Game::Poe1, "기본값")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_guide_paths_match_only_the_selected_games_managed_folders() {
+        let home = tempfile::tempdir().unwrap();
+        let managed =
+            |dir: &str| guide_in_managed_pack(home.path(), &home.path().join(dir), &[Game::Poe2]);
+        assert!(managed("DATAPACK-POE2.PREV/guide"));
+        assert!(managed("Datapack-poe2.staged/DATAPACK-POE2.PREV/guide"));
+        assert!(!managed("datapack-poe2.staged/datapack.prev/guide"));
+        assert!(!managed("datapack-poe2.staged/guide"));
+        assert!(!managed("datapack-poe2.prev-old/guide"));
+    }
 }

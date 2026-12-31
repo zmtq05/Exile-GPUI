@@ -6,6 +6,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use sha2::{Digest, Sha256};
@@ -16,7 +17,7 @@ use crate::datapack::DataPack;
 use crate::game::Game;
 use crate::state::{
     guide_copies::{GuideCopies, GuideCopy},
-    store::update_atomic,
+    store::{update_atomic, utc_civil},
 };
 use crate::{Diagnostic, DiagnosticKind, Severity};
 
@@ -313,6 +314,21 @@ pub fn copy_act(
     Ok(CopyOutcome::Copied)
 }
 
+pub fn backup_stamp(time: SystemTime) -> String {
+    let (y, m, d, h, min, s) = utc_civil(time);
+    format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}")
+}
+
+pub(super) fn backup_target(dir: &Path, name: &str, stamp: &str) -> Result<PathBuf, String> {
+    let backup_dir = dir.join("backup");
+    fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
+    let target = backup_dir.join(format!("{name}.{stamp}"));
+    if target.try_exists().map_err(|error| error.to_string())? {
+        return Err(format!("백업 파일이 이미 있습니다: {}", target.display()));
+    }
+    Ok(target)
+}
+
 /// 사본을 먼저 보관한 뒤 원본 정보에서 해당 막만 지운다.
 pub fn reset_act(
     act: u8,
@@ -357,12 +373,7 @@ fn reset_act_impl(
         source.try_exists().map_err(|error| error.to_string())?
     };
     let backup = if has_copy {
-        let backup_dir = user_dir.join("backup");
-        fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
-        let backup = backup_dir.join(format!("{name}.{stamp}"));
-        if backup.try_exists().map_err(|error| error.to_string())? {
-            return Err(format!("백업 파일이 이미 있습니다: {}", backup.display()));
-        }
+        let backup = backup_target(user_dir, &name, stamp)?;
         fs::rename(&source, &backup).map_err(|error| error.to_string())?;
         Some(backup)
     } else {

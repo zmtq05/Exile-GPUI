@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $temp = Join-Path ([IO.Path]::GetTempPath()) "publish-test-$([Guid]::NewGuid())"
 $store = Join-Path $temp 'release'
 $publish = "$PSScriptRoot/../release/publish-datapack.ps1"
+. "$PSScriptRoot/../release/datapack-patch.ps1"
 $canonical = Join-Path $store 'manifest.json'
 
 function gh {
@@ -46,8 +47,22 @@ try {
     $inputZip = Join-Path $temp 'pack.zip'
     $packDir = Join-Path $temp 'datapack'
     $null = New-Item -ItemType Directory -Path $packDir
+    if (!(Test-DatapackPatch '3.4294967295' -Poe1) -or !(Test-DatapackPatch '0.4.2.1') -or
+        (Test-DatapackPatch '0.4.2.1' -Poe1)) {
+        throw 'PoE1 갱신과 두 게임의 배포에 잘못된 패치 범위를 사용합니다.'
+    }
+    foreach ($invalid in '3.4294967296', '3.０１', '3.1.', '3', 3.1) {
+        @{game='poe1'; format_version=2; patch=$invalid} | ConvertTo-Json | Set-Content "$packDir/meta.json"
+        Compress-Archive -LiteralPath $packDir -DestinationPath $inputZip -Force
+        try {
+            & $publish -Zip $inputZip -DryRun
+            throw "잘못된 패치 번호를 허용했습니다. $invalid"
+        } catch {
+            if ($_.Exception.Message -notlike 'meta.json에 올바른*') { throw }
+        }
+    }
     Set-Content -LiteralPath "$packDir/meta.json" -Value '{"game":"poe1","format_version":2,"patch":"3.1"}'
-    Compress-Archive -LiteralPath $packDir -DestinationPath $inputZip
+    Compress-Archive -LiteralPath $packDir -DestinationPath $inputZip -Force
     $before = & $publish -Zip $inputZip -DryRun | ConvertFrom-Json
     $older = $before.packs[0].PSObject.Copy()
     $older.format_version = 1
