@@ -166,6 +166,10 @@ class CiPolicyTest(unittest.TestCase):
         changes = re.split(r"\n  \S", ci.split("\n  changes:\n", 1)[1], maxsplit=1)[0]
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         fast = local.split("if (!$SkipFormal", 1)[0]
+        self.assertIn("        working-directory: .github/scripts", changes.splitlines())
+        self.assertIn("          SUITES: ${{ steps.filter.outputs.python }}", changes.splitlines())
+        self.assertIn('          python3 -m unittest "${suites[@]}"', changes.splitlines())
+        self.assertIn("    Invoke-Check { python -m unittest discover -s .github/scripts }", fast.splitlines())
         for suite in ("essences", "map-mods", "extract", "datapack"):
             command = f"-m unittest discover -s tools/{suite}"
             self.assertIn(f"      - run: python3 {command}", changes.splitlines())
