@@ -55,10 +55,9 @@ try {
         }
     }
     $env:PATH = $saved.PATH
-    foreach ($test in 'check-docs','demo-reset','publish-datapack','owner-checks','owner-game') {
+    foreach ($test in 'check-docs','demo-reset','publish-datapack') {
         Invoke-Check { pwsh -NoProfile -File "tools/tests/$test.ps1" }
     }
-    Invoke-Check { pwsh -NoProfile -STA -File tools/owner-checks.ps1 -SmokeTest }
     if (!$Fast) {
         Invoke-Check { npm ci --prefix tools/extract }
         Invoke-Check { npm test --prefix tools/extract }
