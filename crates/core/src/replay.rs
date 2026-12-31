@@ -5,6 +5,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::datapack::{AreaEntry, DataPack};
+use crate::guide::conditions::combinations_for;
 use crate::guide::{Conditions, Guide, VisibleStep, all_combinations, page, visible_steps};
 use crate::ids::{AreaId, StepId};
 use crate::log::LogEvent;
@@ -184,11 +185,8 @@ pub fn replay_all(
     let areas = &pack.names.areas;
     let mut towns = BTreeMap::new();
     let mut town_for = |act| *towns.entry(act).or_insert_with(|| first_town(areas, act));
-    let uses_optionals = guide.uses_optionals();
-    for conditions in all_combinations()
-        .into_iter()
-        .filter(|c| uses_optionals || !c.optionals)
-    {
+    let all = all_combinations();
+    for &conditions in combinations_for(&all, pack.meta.game, guide.uses_optionals()) {
         let view = visible_steps(guide, &conditions, None);
         // 조건마다 세 경로가 같은 목록을 쓴다. 첫 이동 때만 색인을 만든다.
         let index = OnceCell::new();
