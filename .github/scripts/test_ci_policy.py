@@ -171,16 +171,20 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_pipeline_suites_run_in_required_ci_and_fast_local_checks(self):
         ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        changes = re.split(r"\n  \S", ci.split("\n  changes:\n", 1)[1], maxsplit=1)[0]
+        scripts = re.split(r"\n  \S", ci.split("\n  scripts:\n", 1)[1], maxsplit=1)[0]
         local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
         fast = local.split("if (!$SkipFormal", 1)[0]
-        self.assertIn("        working-directory: .github/scripts", changes.splitlines())
-        self.assertIn("          SUITES: ${{ steps.filter.outputs.python }}", changes.splitlines())
-        self.assertIn('          python3 -m unittest "${suites[@]}"', changes.splitlines())
+        self.assertIn("    needs: changes", scripts.splitlines())
+        self.assertIn("        working-directory: .github/scripts", scripts.splitlines())
+        self.assertIn("          SUITES: ${{ needs.changes.outputs.python }}", scripts.splitlines())
+        self.assertIn('          python3 -m unittest "${suites[@]}"', scripts.splitlines())
+        self.assertIn("        if: needs.changes.outputs.market == 'true'", scripts.splitlines())
+        self.assertIn("        if: needs.changes.outputs.publish == 'true'", scripts.splitlines())
+        self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"(?m)^    needs: \[.*\bscripts\b")
         self.assertIn("    Invoke-Check { python -m unittest discover -s .github/scripts }", fast.splitlines())
         for suite in ("essences", "map-mods", "extract", "datapack"):
             command = f"-m unittest discover -s tools/{suite}"
-            self.assertIn(f"      - run: python3 {command}", changes.splitlines())
+            self.assertIn(f"      - run: python3 {command}", scripts.splitlines())
             self.assertIn(f"    Invoke-Check {{ python {command} }}", fast.splitlines())
 
     def test_core_checks_run_in_required_ubuntu_and_full_local_checks(self):
@@ -539,6 +543,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_gate_enforces_selected_jobs(self):
         needs = {
+            "scripts": {"result": "success"},
             "changes": {"result": "success", "outputs": {
                 "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
             "docs": {"result": "success"},
@@ -549,13 +554,13 @@ class CiPolicyTest(unittest.TestCase):
             "windows-release": {"result": "skipped"},
         }
         self.assertEqual(check_results(needs, "false"), [])
-        for job in ("changes", "docs", "formal", "windows", "ubuntu"):
+        for job in ("changes", "scripts", "docs", "formal", "windows", "ubuntu"):
+            self.assertTrue(check_results({k: v for k, v in needs.items() if k != job}, "false"))
             for result in ("failure", "cancelled", "skipped"):
                 with self.subTest(job=job, result=result):
                     bad = needs | {job: needs[job] | {"result": result}}
                     self.assertTrue(check_results(bad, "false"))
         self.assertTrue(check_results(needs, "true"))
-        self.assertTrue(check_results({k: v for k, v in needs.items() if k != "formal"}, "false"))
         self.assertTrue(check_results(needs | {"changes": {"result": "success"}}, "false"))
         self.assertTrue(check_results(needs | {"extra": {"result": "skipped"}}, "false"))
 
@@ -563,6 +568,7 @@ class CiPolicyTest(unittest.TestCase):
         scope = dict.fromkeys(("app", "rust", "extract", "formal"), "false") | {"docs": "true"}
         needs = {job: {"result": "skipped"} for job in ("windows", "windows-release", "ubuntu", "extract")}
         needs["changes"] = {"result": "success", "outputs": scope}
+        needs["scripts"] = {"result": "success"}
         needs["docs"] = {"result": "success"}
         needs["formal"] = {"result": "skipped"}
         self.assertEqual(check_results(needs, "false"), [])
@@ -575,6 +581,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_evidence_names_both_revisions_even_when_a_required_job_is_skipped(self):
         needs = {
+            "scripts": {"result": "success"},
             "changes": {"result": "success", "outputs": {
                 "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
             "docs": {"result": "success"},

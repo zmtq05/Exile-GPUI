@@ -32,6 +32,9 @@ jobs:
       demo: ${{ steps.filter.outputs.demo }}
       formal: ${{ steps.filter.outputs.formal }}
       models: ${{ steps.filter.outputs.models }}
+      python: ${{ steps.filter.outputs.python }}
+      market: ${{ steps.filter.outputs.market }}
+      publish: ${{ steps.filter.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,23 +51,32 @@ jobs:
       - name: Check license allowlists
         if: steps.filter.outputs.license == 'true'
         run: python3 tools/check-license-lists.py
+
+  scripts:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Test CI scripts
-        if: steps.filter.outputs.python != ''
+        if: needs.changes.outputs.python != ''
         working-directory: .github/scripts
         env:
-          SUITES: ${{ steps.filter.outputs.python }}
+          SUITES: ${{ needs.changes.outputs.python }}
         run: |
           read -r -a suites <<< "$SUITES"
           python3 -m unittest "${suites[@]}"
       - name: Test market mirror
-        if: steps.filter.outputs.market == 'true'
+        if: needs.changes.outputs.market == 'true'
         run: python3 -m unittest discover -s tools/market-mirror
       - run: python3 -m unittest discover -s tools/essences
       - run: python3 -m unittest discover -s tools/map-mods
       - run: python3 -m unittest discover -s tools/extract
       - run: python3 -m unittest discover -s tools/datapack
       - name: Test datapack publication
-        if: steps.filter.outputs.publish == 'true'
+        if: needs.changes.outputs.publish == 'true'
         run: pwsh -NoProfile -File tools/tests/publish-datapack.ps1
 
   docs:
@@ -205,7 +217,7 @@ jobs:
   # main 보호 규칙이 요구하는 체크. 선택된 작업은 실제로 성공해야 한다.
   ci-ok:
     if: always()
-    needs: [changes, docs, formal, windows, windows-release, ubuntu, extract]
+    needs: [changes, scripts, docs, formal, windows, windows-release, ubuntu, extract]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -135,6 +135,7 @@ def job_results(needs, release):
     scope = needs.get("changes", {}).get("outputs", {})
     required = {
         "changes": "true",
+        "scripts": "true",
         "docs": scope.get("docs"),
         "formal": scope.get("formal"),
         "windows": scope.get("app"),
