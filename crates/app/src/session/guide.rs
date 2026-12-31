@@ -998,6 +998,18 @@ impl Session {
             .filter(|_| !self.log_paused && !self.layout_waits_for_area)
     }
 
+    pub(crate) fn entered_area(&self) -> Option<&AreaId> {
+        self.last_observed_area
+            .as_ref()
+            .filter(|_| !self.log_paused && !self.layout_waits_for_area)
+    }
+
+    pub(crate) fn town_confirmed(&self) -> bool {
+        !self.log_paused
+            && !self.layout_waits_for_area
+            && self.guide_area.is_some_and(|area| area.in_town)
+    }
+
     pub(crate) fn in_town(&self) -> bool {
         self.last_area_for_omni()
             .and_then(|area| self.pack.names.areas.get(area))

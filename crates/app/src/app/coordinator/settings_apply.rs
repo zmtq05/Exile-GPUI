@@ -84,8 +84,10 @@ impl Coordinator {
         } else {
             self.apply_hotkeys(cx);
         }
-        if previous.hotkeys.menu_widget != self.settings.hotkeys.menu_widget {
-            self.refresh_first_connect_notice();
+        if let Some(active) = self.health.once_notice
+            && active.hotkey(&previous) != active.hotkey(&self.settings)
+        {
+            self.refresh_once_notice();
         }
         if previous.paths != self.settings.paths {
             self.apply_log_path(cx).await;

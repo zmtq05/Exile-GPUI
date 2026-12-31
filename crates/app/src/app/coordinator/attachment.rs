@@ -37,7 +37,7 @@ use crate::{
         windows::{Attached, Panel, PanelVisibility, calibration_notice},
     },
     capture_worker::{CaptureWorker, WgcSource},
-    copy::notice,
+    copy::{feature, notice},
     dirs::AppDirs,
     overlay::request_place,
     restart,
@@ -62,6 +62,67 @@ fn game_switch_failed(_: io::Error) -> UiNotice {
 
 /// 게임마다 한 번만 띄운다. 본 뒤에 이 키를 그 게임의 `app.json`에 남긴다.
 pub(super) const FIRST_CONNECT_NOTICE: &str = "first-connect";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OnceNotice {
+    FirstConnect,
+    QuickView,
+    SmartKey,
+}
+
+impl OnceNotice {
+    fn key(self) -> &'static str {
+        match self {
+            Self::FirstConnect => FIRST_CONNECT_NOTICE,
+            Self::QuickView => "quick-view-key",
+            Self::SmartKey => "smart-key",
+        }
+    }
+
+    fn used_key(self) -> Option<&'static str> {
+        match self {
+            Self::FirstConnect => None,
+            Self::QuickView => Some("quick-view-key-used"),
+            Self::SmartKey => Some("smart-key-used"),
+        }
+    }
+
+    pub(super) fn hotkey(self, settings: &Settings) -> Option<&Hotkey> {
+        match self {
+            Self::FirstConnect => settings.hotkeys.menu_widget.as_ref(),
+            Self::QuickView => settings.hotkeys.guide_hint.as_ref(),
+            Self::SmartKey => Some(&settings.hotkeys.omni),
+        }
+    }
+
+    fn build(self, game: GameKind, settings: &Settings) -> Option<UiNotice> {
+        let hotkey = self.hotkey(settings);
+        let (name, target, instruction) = match self {
+            Self::FirstConnect => return Some(first_connect_notice(game, hotkey)),
+            Self::QuickView => (
+                feature::HOLD_VIEW,
+                feature::ZONE_LAYOUT,
+                "누르고 있는 동안 열립니다",
+            ),
+            Self::SmartKey => (
+                feature::OMNI_KEY,
+                feature::ITEM_INFO,
+                "아이템 위에서 누르세요",
+            ),
+        };
+        let key = hotkey?.label();
+        Some(
+            UiNotice::new(
+                self.key(),
+                format!("{name}로 {target}를 볼 수 있습니다"),
+                NoticeLevel::Info,
+            )
+            .with_detail(format!("{key} 키를 {instruction}"))
+            .with_detail_key(&key)
+            .at_top_center(),
+        )
+    }
+}
 
 fn first_connect_notice(game: GameKind, menu_key: Option<&Hotkey>) -> UiNotice {
     let menu_key = menu_key.map(Hotkey::label);
@@ -239,9 +300,13 @@ impl super::AttachmentHealth {
         self.set_game_elevated(false, notices);
         self.game_exclusive_fullscreen = false;
         notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
-        // 보기 전에 게임이 꺼졌다. 다음 연결에서 다시 정한다.
-        if std::mem::take(&mut self.first_connect_notice_pending) {
-            notices.remove(FIRST_CONNECT_NOTICE);
+        self.clear_once_notice(notices);
+        self.once_notice_failed = false;
+    }
+
+    fn clear_once_notice(&mut self, notices: &mut crate::ui::toast::NoticeWindows) {
+        if let Some(active) = self.once_notice.take() {
+            notices.remove(active.key());
         }
     }
 
@@ -253,15 +318,6 @@ impl super::AttachmentHealth {
             }
             self.hook_restarts.push(at);
         }
-    }
-
-    /// 첫 연결 알림을 방금 본 것으로 남겨야 하면 참. 띄우지 못하고 버렸으면 남기지 않아 다음 연결 때 다시 띄운다.
-    pub(super) fn take_first_connect_shown(&mut self, delivery: NoticeDelivery) -> bool {
-        if !self.first_connect_notice_pending {
-            return false;
-        }
-        self.first_connect_notice_pending = delivery == NoticeDelivery::Waiting;
-        delivery == NoticeDelivery::Shown
     }
 
     pub(super) fn blocks_reliable_attachment(&self) -> bool {
@@ -675,14 +731,8 @@ impl Coordinator {
             active_game.label(),
             if current.log.is_some() { "started" } else { "unavailable" }
         );
-        // 키를 받지 못하는 연결에서는 안내한 ESC도 듣지 않는다.
-        if current.hook.is_some()
-            && !self.health.game_elevated
-            && !self.app_state.notice_seen(FIRST_CONNECT_NOTICE)
-        {
-            self.publish_first_connect_notice();
-            self.health.first_connect_notice_pending = true;
-        }
+        self.health.clear_once_notice(&mut self.windows.notices);
+        self.health.once_notice_failed = false;
         self.attached = Some(current);
         if let Some(input) = paused_attach_menu_input(
             self.settings.guide.enabled,
@@ -703,19 +753,124 @@ impl Coordinator {
         self.schedule.next_check = now + Duration::from_millis(250);
     }
 
-    fn publish_first_connect_notice(&mut self) {
-        self.windows.notices.push(first_connect_notice(
-            self.app_state.game,
-            self.settings.hotkeys.menu_widget.as_ref(),
-        ));
+    fn publish_once_notice(&mut self, notice: OnceNotice) {
+        if let Some(message) = notice.build(self.app_state.game, &self.settings) {
+            self.windows.notices.push(message);
+            self.health.once_notice = Some(notice);
+        } else {
+            self.health.clear_once_notice(&mut self.windows.notices);
+        }
     }
 
-    /// 아직 보이기 전에 퀵메뉴 키가 바뀌면 문구를 새 키로 바꾼다.
-    pub(super) fn refresh_first_connect_notice(&mut self) {
-        if self.health.first_connect_notice_pending
-            && self.windows.notices.delivery(FIRST_CONNECT_NOTICE) == NoticeDelivery::Waiting
+    fn once_notice_enabled(&self, cx: &AsyncApp, notice: OnceNotice) -> bool {
+        if notice
+            .used_key()
+            .is_some_and(|key| self.app_state.notice_seen(key))
         {
-            self.publish_first_connect_notice();
+            return false;
+        }
+        match notice {
+            OnceNotice::FirstConnect | OnceNotice::SmartKey => true,
+            OnceNotice::QuickView => self.zone_layout_hint_enabled(cx),
+        }
+    }
+
+    fn once_notice_area_ready(&self, cx: &AsyncApp, notice: OnceNotice) -> bool {
+        match notice {
+            OnceNotice::FirstConnect => true,
+            OnceNotice::QuickView => self.zone_layout_hint_area_ready(cx),
+            OnceNotice::SmartKey => self.model.read_with(cx, |m, _| m.session.town_confirmed()),
+        }
+    }
+
+    fn can_show_once_notice(&self) -> bool {
+        !self.health.game_elevated && self.attached.as_ref().is_some_and(|a| a.hook.is_some())
+    }
+
+    pub(super) fn sync_once_notice(&mut self, cx: &AsyncApp) {
+        // 키를 받지 못하는 연결에서는 안내한 단축키도 듣지 않는다.
+        if !self.can_show_once_notice() {
+            self.health.clear_once_notice(&mut self.windows.notices);
+            return;
+        }
+        self.sync_connected_notice(cx);
+    }
+
+    pub(super) fn sync_connected_notice(&mut self, cx: &AsyncApp) {
+        if let Some(active) = self.health.once_notice {
+            let keep = self.once_notice_enabled(cx, active)
+                && (self.windows.notices.delivery(active.key()) == NoticeDelivery::Shown
+                    || self.once_notice_area_ready(cx, active));
+            if keep {
+                return;
+            }
+            self.health.clear_once_notice(&mut self.windows.notices);
+        }
+        if !self.health.once_notice_failed
+            && let Some(next) = [
+                OnceNotice::FirstConnect,
+                OnceNotice::QuickView,
+                OnceNotice::SmartKey,
+            ]
+            .into_iter()
+            .find(|&notice| {
+                !self.app_state.notice_seen(notice.key())
+                    && self.once_notice_enabled(cx, notice)
+                    && self.once_notice_area_ready(cx, notice)
+            })
+        {
+            self.publish_once_notice(next);
+        }
+    }
+
+    pub(super) fn record_once_notice(&mut self, cx: &AsyncApp) {
+        let Some(active) = self.health.once_notice else {
+            return;
+        };
+        match self.windows.notices.delivery(active.key()) {
+            NoticeDelivery::Waiting => {}
+            NoticeDelivery::Shown => self.save_notice_key(cx, active.key()),
+            NoticeDelivery::Gone => {
+                self.health.once_notice = None;
+                self.health.once_notice_failed = !self.app_state.notice_seen(active.key());
+            }
+        }
+    }
+
+    fn save_notice_key(&mut self, cx: &AsyncApp, key: &str) {
+        if self.app_state.notice_seen(key) {
+            return;
+        }
+        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+        if let Some(generation) = self.app_state.save_notice_seen(
+            key,
+            active_slot,
+            &self.app_file,
+            self.saves.queue.borrow().as_ref(),
+        ) {
+            self.saves.placement_save = Some(generation);
+        }
+    }
+
+    pub(super) fn note_key_used(&mut self, cx: &AsyncApp, notice: OnceNotice) {
+        if !self.app_state.notice_seen(notice.key())
+            && let Some(key) = notice.used_key()
+        {
+            self.save_notice_key(cx, key);
+        }
+        if self.health.once_notice == Some(notice) {
+            self.health.clear_once_notice(&mut self.windows.notices);
+        }
+    }
+
+    pub(super) fn refresh_once_notice(&mut self) {
+        let Some(active) = self.health.once_notice else {
+            return;
+        };
+        match self.windows.notices.delivery(active.key()) {
+            NoticeDelivery::Waiting => self.publish_once_notice(active),
+            NoticeDelivery::Shown => self.health.clear_once_notice(&mut self.windows.notices),
+            NoticeDelivery::Gone => {}
         }
     }
 
@@ -1016,23 +1171,323 @@ fn detach_drops_unseen_elevation_warning_but_keeps_other_notices() {
     assert_eq!(notices.delivery("other"), NoticeDelivery::Waiting);
 }
 
-#[cfg(test)]
-#[test]
-fn only_a_first_connect_notice_that_was_shown_is_remembered() {
-    let mut health = super::AttachmentHealth {
-        first_connect_notice_pending: true,
-        ..Default::default()
+#[cfg(all(test, windows))]
+mod once_tests {
+    use super::super::{hold_view::LayoutZones, user_window_tests::coordinator};
+    use super::*;
+    use crate::{app::tests::reconnect_session, save_queue::SaveQueue};
+    use OnceNotice::*;
+    use exile_core::{
+        input::ActionPhase,
+        log::LogEvent,
+        state::{SlotState, load_or_default},
     };
-    assert!(!health.take_first_connect_shown(NoticeDelivery::Waiting));
-    assert!(health.first_connect_notice_pending);
-    // 창을 띄우지 못해 버렸다.
-    assert!(!health.take_first_connect_shown(NoticeDelivery::Gone));
-    assert!(!health.first_connect_notice_pending);
+    use gpui::TestAppContext;
 
-    // 다시 연결했다.
-    health.first_connect_notice_pending = true;
-    assert!(health.take_first_connect_shown(NoticeDelivery::Shown));
-    assert!(!health.take_first_connect_shown(NoticeDelivery::Shown));
+    #[test]
+    fn key_hints_show_the_current_binding_without_actions() {
+        let mut custom = Settings::default();
+        custom.hotkeys.guide_hint = Some(Hotkey::parse("Ctrl+Tab").unwrap());
+        custom.hotkeys.omni = Hotkey::parse("Alt+F2").unwrap();
+        for (settings, quick, smart) in [
+            (Settings::default(), "Tab", "CapsLock"),
+            (custom, "Ctrl+Tab", "Alt+F2"),
+        ] {
+            for (kind, key, title, detail) in [
+                (
+                    QuickView,
+                    quick,
+                    "퀵뷰로 지역 배치도를 볼 수 있습니다",
+                    "키를 누르고 있는 동안 열립니다",
+                ),
+                (
+                    SmartKey,
+                    smart,
+                    "스마트키로 아이템 정보를 볼 수 있습니다",
+                    "키를 아이템 위에서 누르세요",
+                ),
+            ] {
+                let notice = kind.build(GameKind::Poe1, &settings).unwrap();
+                assert_eq!(notice.text, title);
+                assert_eq!(notice.detail.unwrap(), format!("{key} {detail}"));
+                assert_eq!(notice.detail_key_len, key.len());
+                assert_eq!(notice.level, NoticeLevel::Info);
+                assert!(notice.top_center && notice.actions.is_empty());
+            }
+        }
+    }
+
+    fn enter(c: &mut Coordinator, cx: &mut AsyncApp, area: &str) {
+        c.model.update(cx, |m, _| {
+            m.session.apply_log(
+                &LogEvent::AreaGenerated {
+                    area: area.into(),
+                    level: 2,
+                    seed: None,
+                },
+                0,
+            )
+        });
+    }
+
+    fn show(c: &mut Coordinator, cx: &AsyncApp, kind: OnceNotice) {
+        let queue = c.windows.notices.queue_mut();
+        let id = queue.find(kind.key()).unwrap();
+        queue.first_shown(id, Instant::now());
+        c.record_once_notice(cx);
+        assert!(c.app_state.notice_seen(kind.key()));
+    }
+
+    fn load_layout(c: &mut Coordinator, app: &TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("1_1_2 1.jpg"), []).unwrap();
+        c.layout_zones = LayoutZones::load(&app.to_async(), dir.path().into());
+        app.run_until_parked();
+    }
+
+    fn skip_first_connect(c: &mut Coordinator) {
+        c.app_state
+            .saved
+            .value
+            .dismissed_notices
+            .push(FIRST_CONNECT_NOTICE.into());
+    }
+
+    #[gpui::test]
+    fn hints_require_a_live_location_and_loaded_layout(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        load_layout(&mut c, app);
+        for area in ["1_1_town", "1_1_2"] {
+            let mut slot = SlotState::default();
+            slot.progress.last_area = Some(area.into());
+            c.model
+                .update(&mut cx, |m, _| m.session = reconnect_session(slot));
+            c.sync_connected_notice(&cx);
+            assert!(c.windows.notices.queue_mut().keys().is_empty());
+        }
+        enter(&mut c, &mut cx, "1_1_2");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("1_1_2 1.jpg"), []).unwrap();
+        c.layout_zones = LayoutZones::load(&cx, dir.path().into());
+        c.sync_connected_notice(&cx);
+        assert_eq!(
+            c.windows.notices.delivery(QuickView.key()),
+            NoticeDelivery::Gone
+        );
+        app.run_until_parked();
+        c.sync_connected_notice(&cx);
+        assert_eq!(
+            c.windows.notices.delivery(QuickView.key()),
+            NoticeDelivery::Waiting
+        );
+        enter(&mut c, &mut cx, "1_1_9a");
+        c.sync_connected_notice(&cx);
+        c.record_once_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+        assert!(!c.app_state.notice_seen(QuickView.key()));
+    }
+
+    #[gpui::test]
+    fn quick_view_withdraws_when_unavailable(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        load_layout(&mut c, app);
+        enter(&mut c, &mut cx, "1_1_2");
+        let original = c.settings.clone();
+        for disable in [
+            (|s: &mut Settings| s.guide.enabled = false) as fn(&mut Settings),
+            |s| s.hold_view.zone_layout = false,
+            |s| s.hotkeys.guide_hint = None,
+        ] {
+            c.sync_connected_notice(&cx);
+            assert_eq!(
+                c.windows.notices.delivery(QuickView.key()),
+                NoticeDelivery::Waiting
+            );
+            disable(Arc::make_mut(&mut c.settings));
+            c.sync_connected_notice(&cx);
+            c.record_once_notice(&cx);
+            assert_eq!(
+                c.windows.notices.delivery(QuickView.key()),
+                NoticeDelivery::Gone
+            );
+            assert!(!c.app_state.notice_seen(QuickView.key()));
+            c.settings = original.clone();
+        }
+        for enabled in [false, true] {
+            c.settings_store.update(&mut cx, |store, cx| {
+                let mut live = store.live().clone();
+                live.guide.zone_layouts = enabled;
+                store.apply_live(live, cx);
+            });
+            c.sync_connected_notice(&cx);
+            assert_eq!(
+                c.windows
+                    .notices
+                    .queue_mut()
+                    .find(QuickView.key())
+                    .is_some(),
+                enabled
+            );
+        }
+        c.model.update(&mut cx, |m, _| m.session.pause_guide());
+        c.sync_connected_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+    }
+
+    #[gpui::test]
+    fn first_connect_blocks_both_hints_until_expiry(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        load_layout(&mut c, app);
+        enter(&mut c, &mut cx, "1_1_town");
+        c.sync_connected_notice(&cx);
+        assert_eq!(c.windows.notices.queue_mut().keys(), [FIRST_CONNECT_NOTICE]);
+        c.record_once_notice(&cx);
+        assert!(!c.app_state.notice_seen(FIRST_CONNECT_NOTICE));
+        show(&mut c, &cx, FirstConnect);
+        for area in ["1_1_2", "1_1_town"] {
+            enter(&mut c, &mut cx, area);
+            c.sync_connected_notice(&cx);
+            assert_eq!(c.windows.notices.queue_mut().keys(), [FIRST_CONNECT_NOTICE]);
+        }
+        c.windows
+            .notices
+            .queue_mut()
+            .expire(Instant::now() + Duration::from_secs(10));
+        c.record_once_notice(&cx);
+        c.sync_connected_notice(&cx);
+        assert_eq!(c.windows.notices.queue_mut().keys(), ["smart-key"]);
+        enter(&mut c, &mut cx, "1_1_9a");
+        c.sync_connected_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+        assert!(!c.app_state.notice_seen(SmartKey.key()));
+    }
+
+    #[gpui::test]
+    fn area_change_keeps_a_shown_hint_but_disabling_withdraws_it(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        load_layout(&mut c, app);
+        enter(&mut c, &mut cx, "1_1_2");
+        c.sync_connected_notice(&cx);
+        show(&mut c, &cx, QuickView);
+        enter(&mut c, &mut cx, "1_1_9a");
+        c.sync_connected_notice(&cx);
+        assert_eq!(c.windows.notices.queue_mut().keys(), [QuickView.key()]);
+        c.model.update(&mut cx, |m, _| m.session.pause_guide());
+        c.sync_connected_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+    }
+
+    #[gpui::test]
+    fn log_gaps_withdraw_hints_until_a_fresh_area(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        load_layout(&mut c, app);
+        for area in ["1_1_2", "1_1_town"] {
+            enter(&mut c, &mut cx, area);
+            c.sync_connected_notice(&cx);
+            assert_eq!(c.windows.notices.queue_mut().keys().len(), 1);
+            for _ in 0..2 {
+                c.model.update(&mut cx, |m, _| {
+                    m.session.toggle_log_pause(Instant::now(), None)
+                });
+                c.sync_connected_notice(&cx);
+                assert!(c.windows.notices.queue_mut().keys().is_empty());
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn failed_open_waits_for_reconnect_and_initial_town(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        c.model.update(&mut cx, |m, _| {
+            m.session = reconnect_session(SlotState::default());
+            m.session.attach_log();
+            m.session.restore_guide_area(&"1_1_town".into());
+        });
+        c.sync_connected_notice(&cx);
+        assert_eq!(c.windows.notices.queue_mut().keys(), ["smart-key"]);
+        c.windows.notices.remove(SmartKey.key());
+        c.record_once_notice(&cx);
+        c.sync_connected_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+        assert!(!c.app_state.notice_seen(SmartKey.key()));
+        c.health.reset_detached(&mut c.windows.notices);
+        c.sync_connected_notice(&cx);
+        assert_eq!(c.windows.notices.queue_mut().keys(), ["smart-key"]);
+        assert!(!c.can_show_once_notice());
+        c.attached = Some(super::super::user_window_tests::attached());
+        assert!(!c.can_show_once_notice());
+        c.health.game_elevated = true;
+        assert!(!c.can_show_once_notice());
+        c.sync_once_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+    }
+
+    #[gpui::test]
+    async fn changed_key_replaces_waiting_hint_and_retires_shown_hint(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        enter(&mut c, &mut cx, "1_1_town");
+        c.sync_connected_notice(&cx);
+        let change_key = |c: &mut Coordinator, cx: &mut AsyncApp, key: &str| {
+            let mut settings = c.settings.as_ref().clone();
+            settings.hotkeys.omni = Hotkey::parse(key).unwrap();
+            c.settings_store.update(cx, |store, _| {
+                *store = crate::ui::settings_window::SettingsStore::new(
+                    settings,
+                    c.dirs.settings_file.clone(),
+                    c.dirs.search_strings_file.clone(),
+                    |_| unreachable!(),
+                );
+            });
+        };
+        change_key(&mut c, &mut cx, "Ctrl+F1");
+        c.apply_saved_settings(&mut cx).await;
+        let queue = c.windows.notices.queue_mut();
+        let hint = queue.get(queue.find(SmartKey.key()).unwrap()).unwrap();
+        assert!(hint.detail.as_ref().unwrap().starts_with("Ctrl+F1 "));
+        show(&mut c, &cx, SmartKey);
+        change_key(&mut c, &mut cx, "F2");
+        c.apply_saved_settings(&mut cx).await;
+        c.sync_connected_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+    }
+
+    #[gpui::test]
+    async fn only_a_long_hold_suppresses_quick_view_across_restarts(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        skip_first_connect(&mut c);
+        let dir = tempfile::tempdir().unwrap();
+        c.app_file = dir.path().join("app.json");
+        let (tx, _rx) = async_channel::unbounded();
+        c.saves.queue.replace(Some(SaveQueue::start(tx)));
+        load_layout(&mut c, app);
+        enter(&mut c, &mut cx, "1_1_2");
+        c.hold_view_key(&mut cx, ActionPhase::Short, 1).await;
+        c.sync_connected_notice(&cx);
+        assert_eq!(c.windows.notices.queue_mut().keys(), ["quick-view-key"]);
+        c.hold_view_key(&mut cx, ActionPhase::Long, 1).await;
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+        c.saves.queue.take().unwrap().shutdown();
+        c.app_state.saved = load_or_default(&c.app_file);
+        skip_first_connect(&mut c);
+        assert!(c.app_state.notice_seen("quick-view-key-used"));
+        assert!(!c.app_state.notice_seen("quick-view-key"));
+        c.sync_connected_notice(&cx);
+        assert!(c.windows.notices.queue_mut().keys().is_empty());
+    }
 }
 
 #[cfg(test)]

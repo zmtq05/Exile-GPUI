@@ -115,8 +115,8 @@ struct AttachmentHealth {
     last_search_save: Option<Instant>,
     hook_restarts: Vec<Instant>,
     hook_reconnect_blocked: bool,
-    /// 첫 연결 알림을 게시했지만 아직 화면에 띄우지 못했다.
-    first_connect_notice_pending: bool,
+    once_notice: Option<attachment::OnceNotice>,
+    once_notice_failed: bool,
 }
 
 struct TickSchedule {

@@ -31,8 +31,7 @@ impl Coordinator {
         input: OmniInput,
         mode_ticket: u64,
     ) -> Option<MenuEffect> {
-        let current = self.attached.as_ref().expect("연결");
-        let hook = current.hook.as_deref();
+        let hook = self.attached.as_ref().expect("연결").hook.as_deref();
         let debug = input.rune_debug(self.app_state.game, &self.settings.rune_ninja);
         self.overlays.track_omni(input, cx);
         if input.phase == ActionPhase::Press {
@@ -68,6 +67,11 @@ impl Coordinator {
             }
             return Some(MenuEffect::None);
         };
+        if !input.debug_chord {
+            self.note_key_used(cx, super::super::attachment::OnceNotice::SmartKey);
+        }
+        let current = self.attached.as_ref().expect("연결");
+        let hook = current.hook.as_deref();
         let close_only = self.menu_state.close_for_omni(&mut self.paste_state, || {
             let links = self.overlays.gem_links.take();
             let cut = self.overlays.gem_cut.take();
@@ -270,4 +274,110 @@ fn acquire_popup_open_notice_excludes_the_native_error() {
     assert_eq!(notice.level, crate::session::NoticeLevel::Error);
     assert_eq!(notice.text, "젬 획득 창을 열지 못했습니다. 다시 누르세요");
     assert!(!notice.text.contains(sentinel));
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+fn only_accepted_smart_key_presses_suppress_the_town_hint(app: &mut gpui::TestAppContext) {
+    use super::super::{
+        calibration::CalibrationPhase,
+        user_window_tests::{attached, coordinator},
+    };
+    use crate::{save_queue::SaveQueue, ui::toast::NoticeDelivery};
+    use exile_core::{
+        detect::{CaptureContext, CaptureMethod},
+        log::LogEvent,
+        state::load_or_default,
+    };
+
+    let mut cx = app.to_async();
+    let mut c = coordinator(app);
+    c.attached = Some(attached());
+    c.app_state
+        .saved
+        .value
+        .dismissed_notices
+        .push(super::super::attachment::FIRST_CONNECT_NOTICE.into());
+    c.model.update(&mut cx, |m, _| {
+        m.session.apply_log(
+            &LogEvent::AreaGenerated {
+                area: "1_1_town".into(),
+                level: 1,
+                seed: None,
+            },
+            0,
+        )
+    });
+    let press = OmniInput {
+        phase: ActionPhase::Press,
+        debug_chord: false,
+        at: 1,
+        alt: false,
+        generation: 1,
+    };
+    c.sync_connected_notice(&cx);
+    c.calibration.phase = CalibrationPhase::Editing {
+        id: 1,
+        context: CaptureContext {
+            method: CaptureMethod::GraphicsCapture,
+            hdr: false,
+            client_size: (640, 480),
+            scale: 1.,
+        },
+    };
+    c.handle_omni_input(&mut cx, press, 1);
+    c.calibration.cancel(&mut cx);
+    c.slots
+        .borrow_mut()
+        .open(&mut c.menu_state, &mut c.paste_state);
+    c.handle_omni_input(&mut cx, press, 1);
+    c.model
+        .update(&mut cx, |m, _| c.slots.borrow_mut().close(&mut m.session));
+    crate::omni::open_calibration_targets(&mut c.menu_state, &c.search);
+    c.handle_omni_input(
+        &mut cx,
+        OmniInput {
+            debug_chord: true,
+            ..press
+        },
+        1,
+    );
+    assert!(!c.app_state.notice_seen("smart-key-used"));
+    assert_eq!(
+        c.windows.notices.delivery("smart-key"),
+        NoticeDelivery::Waiting
+    );
+
+    for phase in [ActionPhase::Press, ActionPhase::Pending] {
+        let dir = tempfile::tempdir().unwrap();
+        c.app_file = dir.path().join("app.json");
+        c.app_state.saved = load_or_default(&c.app_file);
+        c.app_state
+            .saved
+            .value
+            .dismissed_notices
+            .push(super::super::attachment::FIRST_CONNECT_NOTICE.into());
+        let (tx, _rx) = async_channel::unbounded();
+        c.saves.queue.replace(Some(SaveQueue::start(tx)));
+        c.sync_connected_notice(&cx);
+        assert_eq!(
+            c.windows.notices.delivery("smart-key"),
+            NoticeDelivery::Waiting
+        );
+        crate::omni::open_calibration_targets(&mut c.menu_state, &c.search);
+        c.handle_omni_input(&mut cx, OmniInput { phase, ..press }, 1);
+        assert_eq!(
+            c.windows.notices.delivery("smart-key"),
+            NoticeDelivery::Gone
+        );
+        c.saves.queue.take().unwrap().shutdown();
+        c.app_state.saved = load_or_default(&c.app_file);
+        assert!(c.app_state.notice_seen("smart-key-used"));
+        assert!(!c.app_state.notice_seen("smart-key"));
+        c.sync_connected_notice(&cx);
+        assert_eq!(
+            c.windows.notices.delivery("smart-key"),
+            NoticeDelivery::Gone
+        );
+    }
 }

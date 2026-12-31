@@ -58,6 +58,10 @@ impl LayoutZones {
         }
     }
 
+    fn has_loaded_zone(&self, zone: &str) -> bool {
+        self.zones.get().is_some() && self.contains(zone)
+    }
+
     /// 아직 읽는 중이면 있다고 본다. 누른 키를 잠깐 막을 뿐 배치도를 놓치지 않는다.
     fn contains(&self, zone: &str) -> bool {
         self.zones
@@ -67,6 +71,25 @@ impl LayoutZones {
 }
 
 impl Coordinator {
+    pub(super) fn zone_layout_hint_enabled(&self, cx: &AsyncApp) -> bool {
+        self.settings.hold_views().zone_layout
+            && self.settings.hotkeys.guide_hint.is_some()
+            && self
+                .settings_store
+                .read_with(cx, |s, _| s.live().guide.zone_layouts)
+            && self.model.read_with(cx, |m, _| !m.session.guide_paused())
+    }
+
+    pub(super) fn zone_layout_hint_area_ready(&self, cx: &AsyncApp) -> bool {
+        self.model.read_with(cx, |m, _| {
+            let session = &m.session;
+            !session.in_town()
+                && session
+                    .entered_area()
+                    .is_some_and(|area| self.layout_zones.has_loaded_zone(area.as_str()))
+        })
+    }
+
     pub(super) async fn hold_view_key(
         &mut self,
         cx: &mut AsyncApp,
@@ -75,6 +98,7 @@ impl Coordinator {
     ) {
         match phase {
             ActionPhase::Long => {
+                self.note_key_used(cx, super::attachment::OnceNotice::QuickView);
                 self.end_hold_view(cx);
                 self.begin_hold_view(cx, generation).await;
             }
