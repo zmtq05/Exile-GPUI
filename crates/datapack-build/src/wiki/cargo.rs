@@ -75,14 +75,12 @@ impl std::fmt::Display for Unavailable {
 fn request_cargo(
     agent: &ureq::Agent,
     endpoint: &str,
-    ua: &str,
     fields: &str,
     offset: Option<usize>,
     byte_budget: usize,
 ) -> anyhow::Result<String> {
     let mut request = agent
         .get(endpoint)
-        .header("User-Agent", ua)
         .query("action", "cargoquery")
         .query("format", "json")
         .query("tables", "vendor_rewards,items")
@@ -136,20 +134,14 @@ pub(super) struct FetchedRows {
 
 pub(super) fn fetch(
     endpoint: &str,
-    ua: &str,
     sleep: &mut impl FnMut(Duration),
     limits: FetchLimits,
 ) -> anyhow::Result<FetchedRows> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into();
+    let agent = crate::download_agent()?;
     log::info!(target: LOG_TARGET, "Wiki Cargo request 1 (COUNT)");
     let count_text = request_cargo(
         &agent,
         endpoint,
-        ua,
         "COUNT(*)=n",
         None,
         limits.total_bytes.min(MAX_RESPONSE_BYTES),
@@ -165,7 +157,7 @@ pub(super) fn fetch(
         let requests = page_index + 2;
         let offset = page_index * PAGE_ROWS;
         log::info!(target: LOG_TARGET, "Wiki Cargo request {requests} (page)");
-        let text = request_cargo(&agent, endpoint, ua,
+        let text = request_cargo(&agent, endpoint,
             "vendor_rewards._ID=row_id,vendor_rewards.quest_id,vendor_rewards.quest,items.metadata_id,vendor_rewards.act,vendor_rewards.class_ids,vendor_rewards.classes,vendor_rewards.npc,vendor_rewards._pageName=wiki_page",
             Some(offset), remaining_bytes.min(MAX_RESPONSE_BYTES)).with_context(|| format!("Wiki request failed at offset {offset}; not retried"))?;
         remaining_bytes -= text.len();
@@ -233,7 +225,6 @@ mod tests {
             |url| {
                 fetch(
                     url,
-                    "fixture-agent",
                     &mut |duration| {
                         assert_eq!(duration, Duration::from_secs(1));
                         events.lock().unwrap().push("wait1s".into());
@@ -283,8 +274,11 @@ mod tests {
             );
             assert!(
                 request
-                    .to_ascii_lowercase()
-                    .contains("user-agent: fixture-agent"),
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case(concat!(
+                        "User-Agent: Exile-GPUI/",
+                        env!("CARGO_PKG_VERSION")
+                    ))),
                 "{diagnostics}"
             );
         }
@@ -316,7 +310,7 @@ mod tests {
             vec![(200, r#"{"cargoquery":[]}"#.into())],
             &Mutex::new(Vec::new()),
             true,
-            |url| fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS),
+            |url| fetch(url, &mut |_| {}, FETCH_LIMITS),
         );
         let error = result.expect_err(&diagnostics);
         assert!(error.downcast_ref::<Unavailable>().is_some(), "{error:#}");
@@ -327,7 +321,7 @@ mod tests {
         let (result, _, _, diagnostics) = with_server(
             vec![(403, "blocked".into())],
             &Mutex::new(Vec::new()),
-            |url| fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS),
+            |url| fetch(url, &mut |_| {}, FETCH_LIMITS),
         );
         let error = result.expect_err(&diagnostics);
         assert!(error.downcast_ref::<Unavailable>().is_some(), "{error:#}");
@@ -335,7 +329,7 @@ mod tests {
         for body in ["{", r#"{"cargoquery":[]}"#] {
             let (result, _, _, diagnostics) =
                 with_server(vec![(200, body.into())], &Mutex::new(Vec::new()), |url| {
-                    fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS)
+                    fetch(url, &mut |_| {}, FETCH_LIMITS)
                 });
             let error = result.expect_err(&diagnostics);
             assert!(error.downcast_ref::<Unavailable>().is_none(), "{error:#}");
@@ -367,7 +361,7 @@ mod tests {
             responses.push((200, r#"{"cargoquery":[]}"#.into()));
             let (result, requests, extra, diagnostics) =
                 with_server(responses, &Mutex::new(Vec::new()), |url| {
-                    fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS)
+                    fetch(url, &mut |_| {}, FETCH_LIMITS)
                 });
             let Err(error) = result else {
                 panic!("expected {expected}; {diagnostics}");
@@ -407,7 +401,6 @@ mod tests {
                 |url| {
                     fetch(
                         url,
-                        "fixture-agent",
                         &mut |_| events.lock().unwrap().push("wait".into()),
                         FETCH_LIMITS,
                     )
@@ -480,7 +473,6 @@ mod tests {
             let (result, requests, extra, diagnostics) = with_server(bodies, &events, |url| {
                 fetch(
                     url,
-                    "fixture-agent",
                     &mut |_| events.lock().unwrap().push("wait".into()),
                     limits,
                 )
@@ -535,7 +527,6 @@ mod tests {
                 with_server(vec![(status, body.into())], &events, |url| {
                     fetch(
                         url,
-                        "fixture-agent",
                         &mut |_| {
                             panic!("must not wait after failure");
                         },

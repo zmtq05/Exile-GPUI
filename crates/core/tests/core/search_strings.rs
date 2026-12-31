@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use exile_core::search_strings::{
-    Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, Issue, List, NumberRange, SearchStrings,
-    TooLong, new_list_id_error,
+    Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, Issue, List, NumberRange,
+    NumberTemplate, SearchStrings, TooLong, new_list_id_error,
 };
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
@@ -219,6 +219,37 @@ fn long_strings_and_template_bounds_only_warn() {
         })
     );
     assert_eq!(parse(&draft.to_toml()).unwrap(), draft);
+}
+
+#[test]
+fn template_preview_and_render_at_i32_and_length_limits() {
+    let prefix = "한".repeat(239);
+    let search = entry(&format!(
+        "template = '{prefix}{{n}}끝'\n\
+         n = {{ start = 2147483647, min = -2147483648, max = 2147483647 }}"
+    ))
+    .unwrap();
+    let entry = &search.lists[0].entries[0];
+    let EntryBody::Template { template, n } = &entry.body else {
+        panic!();
+    };
+    let parts = NumberTemplate::split(template).unwrap();
+    assert!(n.contains_start());
+    assert_eq!(parts.max_chars(n), 251);
+    assert_eq!(parts.expand(n.min), format!("{prefix}-2147483648끝"));
+    assert_eq!(
+        entry.render(entry.first()).unwrap(),
+        format!("{prefix}2147483647끝")
+    );
+    assert_eq!(
+        entry.render(entry.far_end(true)),
+        Err(TooLong { chars: 251 })
+    );
+    assert_eq!(parse(&search.to_toml()).unwrap(), search);
+    assert!(matches!(
+        search.issues(None).as_slice(),
+        [Issue { warning: true, .. }]
+    ));
 }
 
 #[test]

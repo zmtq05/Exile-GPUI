@@ -225,8 +225,8 @@ fn an_unavailable_league_keeps_the_cached_league_and_its_own_retry_deadline() {
 
     assert_eq!(requests.fallback_league(&cache), Some("Standard"));
     let retry = 4100 + 11 * 60;
-    assert!(requests.waiting(group, retry - 1));
-    assert!(!requests.waiting(group, retry));
+    assert!(requests.waiting(group, "Event", retry - 1));
+    assert!(!requests.waiting(group, "Event", retry));
 }
 
 #[test]
@@ -249,12 +249,12 @@ fn a_successful_fallback_resolves_mixed_leagues_until_a_manual_selection() {
     );
     requests.use_prices(group, "Standard", &cache);
     assert_eq!(requests.fallback_league(&cache), Some("Standard"));
-    assert!(requests.waiting(group, 4601));
-    assert!(!requests.waiting(group, 1000 + 61 * 60));
+    assert!(requests.waiting(group, "Standard", 4601));
+    assert!(!requests.waiting(group, "Standard", 1000 + 61 * 60));
 
     requests.cancel_other_leagues("Event");
     assert_eq!(requests.fallback_league(&cache), None);
-    assert!(!requests.waiting(group, 4601));
+    assert!(!requests.waiting(group, "Standard", 4601));
 }
 
 #[test]

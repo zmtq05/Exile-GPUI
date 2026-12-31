@@ -23,7 +23,7 @@ use reqwest_client::ReqwestClient;
 use sha2::{Digest, Sha256};
 use url::Url;
 
-const MANIFEST_BYTES: u64 = 64 * 1024;
+const MANIFEST_BYTES: usize = 64 * 1024;
 pub(crate) const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
 const FILE_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 500 });
@@ -255,17 +255,11 @@ pub(crate) fn manifest(
     let _runtime = reqwest_client::runtime().enter();
     let attempt = async || {
         let body = response_body(client, url).await?;
-        let mut bytes = Vec::new();
-        body.take(MANIFEST_BYTES + 1)
-            .read_to_end(&mut bytes)
+        crate::http_body::read_limited(body, MANIFEST_BYTES)
             .await
             .map_err(transport)
-            .context(network("목록을 읽지 못했습니다"))?;
-        ensure!(
-            bytes.len() as u64 <= MANIFEST_BYTES,
-            invalid("목록 크기가 제한을 넘었습니다")
-        );
-        Ok(bytes)
+            .context(network("목록을 읽지 못했습니다"))?
+            .ok_or_else(|| invalid("목록 크기가 제한을 넘었습니다"))
     };
     cancelled.wait_for(async {
         let tries = retry_once("목록", RETRY_DELAY, || {}, attempt);

@@ -4,10 +4,7 @@ use exile_core::{
     datapack::DataPack,
     pob::{NetworkFailure, PobError, PobbinRef, link},
 };
-use futures::{
-    AsyncReadExt as _,
-    future::{Either, select},
-};
+use futures::future::{Either, select};
 use gpui::BackgroundExecutor;
 use http_client::{AsyncBody, HttpClient, StatusCode};
 
@@ -37,16 +34,10 @@ pub async fn fetch_raw(
         if !status.is_success() {
             return Err(PobError::Network(NetworkFailure::Http(status.as_u16())));
         }
-        let mut bytes = Vec::new();
-        response
-            .into_body()
-            .take((RAW_LIMIT + 1) as u64)
-            .read_to_end(&mut bytes)
+        let bytes = crate::http_body::read_limited(response.into_body(), RAW_LIMIT)
             .await
-            .map_err(|_| PobError::Network(NetworkFailure::Transport))?;
-        if bytes.len() > RAW_LIMIT {
-            return Err(PobError::TooLarge { limit: RAW_LIMIT });
-        }
+            .map_err(|_| PobError::Network(NetworkFailure::Transport))?
+            .ok_or(PobError::TooLarge { limit: RAW_LIMIT })?;
         String::from_utf8(bytes).map_err(|_| PobError::Network(NetworkFailure::Transport))
     });
     let deadline = executor.timer(Duration::from_secs(10));

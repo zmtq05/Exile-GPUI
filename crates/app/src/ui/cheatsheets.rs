@@ -24,8 +24,8 @@ use exile_platform::{
 };
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, Rgba,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId,
-    div, img, point, prelude::*, px,
+    ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId, div, img, point,
+    prelude::*, px,
 };
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 
@@ -250,8 +250,6 @@ pub enum CheatSheetEvent {
     TextKeys(Option<u64>),
 }
 
-const WHEEL_LINE_PX: f32 = 40.;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
     Builtin(SheetTab),
@@ -272,7 +270,6 @@ pub struct CheatSheetView {
     selected_filter: Option<&'static str>,
     search: TypedText,
     input: widgets::SearchInput,
-    pointer_inside: bool,
     scroll: ScrollHandle,
     tabs_scroll: ScrollHandle,
     ranks: Option<RewardRanks>,
@@ -288,7 +285,7 @@ pub struct CheatSheetView {
     paste_error: Option<String>,
     sheet_list_id: u64,
     claimed_digits: Option<(u8, u64)>,
-    wheel_lines: f32,
+    tabs_wheel: widgets::WheelSteps<()>,
 }
 
 impl CheatSheetView {
@@ -360,8 +357,7 @@ impl CheatSheetView {
             high_only: false,
             selected_filter: None,
             search: TypedText::default(),
-            input: widgets::SearchInput::Ready,
-            pointer_inside: false,
+            input: widgets::SearchInput::default(),
             scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             ranks: None,
@@ -377,7 +373,7 @@ impl CheatSheetView {
             paste_error: None,
             sheet_list_id: 0,
             claimed_digits: None,
-            wheel_lines: 0.,
+            tabs_wheel: Default::default(),
         }
     }
 
@@ -441,50 +437,44 @@ impl CheatSheetView {
         quick_note: bool,
         cx: &mut Context<Self>,
     ) {
-        let typing = self.input.id().is_some();
-        if self.input.sync(mode, quick_note) {
-            if typing {
-                cx.emit(CheatSheetEvent::TextKeys(None));
-            }
-            cx.notify();
-        }
+        let change = self.input.sync(mode, quick_note);
+        self.apply_search_change(change, cx);
     }
 
     pub fn typing(&self) -> Option<u64> {
         self.input.id()
     }
 
-    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
     pub fn start_typing(&mut self, cx: &mut Context<Self>) -> Option<u64> {
-        if self.input == widgets::SearchInput::Ready {
-            self.selection_revision += 1;
-            self.input = widgets::SearchInput::Typing(super::next_digit_id());
-            cx.emit(CheatSheetEvent::TextKeys(self.input.id()));
-            cx.notify();
-        }
+        let change = self.input.start();
+        self.apply_search_change(change, cx);
         self.input.id()
     }
 
     fn stop_typing(&mut self, cx: &mut Context<Self>) {
-        if self.input.id().is_some() {
-            self.input = widgets::SearchInput::Ready;
-            cx.emit(CheatSheetEvent::TextKeys(None));
-            cx.notify();
-        }
+        let change = self.input.stop();
+        self.apply_search_change(change, cx);
     }
 
-    /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
     pub fn type_key(&mut self, id: u64, key: TextKey, cx: &mut Context<Self>) {
-        if self.input.id() != Some(id) {
-            return;
+        let change = self.input.type_key(id, key, &mut self.search);
+        self.apply_search_change(change, cx);
+    }
+
+    fn apply_search_change(&mut self, change: widgets::SearchChange, cx: &mut Context<Self>) {
+        use widgets::SearchChange;
+        match change {
+            SearchChange::Unchanged => return,
+            SearchChange::Availability => {}
+            SearchChange::Edited => return self.rows_changed(cx),
+            SearchChange::TextKeys(id) => {
+                if id.is_some() {
+                    self.selection_revision += 1;
+                }
+                cx.emit(CheatSheetEvent::TextKeys(id));
+            }
         }
-        match key {
-            TextKey::Char(key) => self.search.push(key),
-            TextKey::Backspace => self.search.pop(),
-            TextKey::Enter | TextKey::Escape => return self.stop_typing(cx),
-            TextKey::Language => return,
-        }
-        self.rows_changed(cx);
+        cx.notify();
     }
 
     fn clear_search(&mut self, cx: &mut Context<Self>) {
@@ -494,8 +484,7 @@ impl CheatSheetView {
 
     /// 커서가 창을 나가면 글쇠를 게임에 돌려준다.
     fn sync_typing(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let inside = window.is_window_hovered();
-        if std::mem::replace(&mut self.pointer_inside, inside) && !inside {
+        if self.input.pointer_left(window.is_window_hovered()) {
             self.reset_hold.clear();
             self.stop_typing(cx);
         }
@@ -635,30 +624,15 @@ impl CheatSheetView {
     }
 
     fn on_tabs_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        // 한 칸은 보통 여러 줄로 오므로 한 줄 이상 모이면 한 탭만 넘기고 나머지는 버린다.
-        self.wheel_lines += match event.delta {
-            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => steps.y,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
-        };
-        let steps: isize = if self.wheel_lines >= 1. {
-            -1
-        } else if self.wheel_lines <= -1. {
-            1
-        } else {
-            0
-        };
-        if steps != 0 {
-            self.wheel_lines = 0.;
-        }
-        if steps == 0 {
+        let Some(up) = self.tabs_wheel.step((), event.delta) else {
             return;
-        }
+        };
         let order: Vec<_> = self.tab_order().collect();
         let Some(current) = order.iter().position(|&tab| tab == self.active_tab) else {
             return;
         };
         let next = current
-            .saturating_add_signed(steps)
+            .saturating_add_signed(if up { -1 } else { 1 })
             .min(order.len().saturating_sub(1));
         if next != current {
             self.select(order[next], cx);
@@ -956,39 +930,11 @@ struct SheetTooltip(SharedString);
 
 impl Render for SheetTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
-        let text = keep_all(&self.0);
-        let mut style = window.text_style();
-        style.font_family = theme.font_family.clone();
-        let text_width = window
-            .text_system()
-            .shape_line(
-                text.clone(),
-                theme.px(theme::TEXT_SUB, scale),
-                &[style.to_run(text.len())],
-                None,
-            )
-            .width;
-        let max_width = theme.px(320., scale);
-        let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
-        widgets::panel(theme, scale)
-            .font(theme.font())
-            .text_size(theme.px(theme::TEXT_SUB, scale))
-            .text_color(theme.colors.text)
-            .debug_selector({
-                let full = self.0.clone();
-                move || format!("cheatsheet-tooltip:{full}")
-            })
-            .map(|panel| {
-                if wraps {
-                    panel.w(max_width)
-                } else {
-                    panel.whitespace_nowrap()
-                }
-            })
-            .child(text)
+        widgets::text_tooltip(&self.0, theme::TEXT_SUB, 320., theme, window).debug_selector({
+            let full = self.0.clone();
+            move || format!("cheatsheet-tooltip:{full}")
+        })
     }
 }
 

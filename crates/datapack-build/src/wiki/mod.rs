@@ -14,7 +14,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, ensure};
 use exile_core::datapack::{Gems, Names, QuestRewards, VendorRewards};
-use exile_core::http_identity::user_agent;
 use exile_core::ids::QuestId;
 use exile_core::state::store::utc_civil_secs;
 use serde::{Deserialize, Serialize};
@@ -142,7 +141,6 @@ fn run_with(
     fetched_at: &str,
     sleep: &mut impl FnMut(Duration),
 ) -> anyhow::Result<WikiReport> {
-    let ua = user_agent(env!("CARGO_PKG_VERSION"))?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let _lock = staging::Lock::acquire(&staging)?;
     staging::require_complete_tables(&staging)?;
@@ -166,7 +164,7 @@ fn run_with(
             .join(&cfg.patch)
             .join("tables/English/NPCs.json"),
     )?;
-    let fetched = fetch(endpoint, &ua, sleep, FETCH_LIMITS)?;
+    let fetched = fetch(endpoint, sleep, FETCH_LIMITS)?;
     let mut report = map_rows(
         &fetched.rows,
         &names,

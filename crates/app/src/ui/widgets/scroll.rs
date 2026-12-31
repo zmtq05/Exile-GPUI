@@ -5,8 +5,8 @@ use std::{
 
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollEvent, ScrollHandle, Stateful, UniformListScrollHandle, Window,
-    canvas, div, fill, point, prelude::*, px, size, uniform_list,
+    MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, Stateful,
+    UniformListScrollHandle, Window, canvas, div, fill, point, prelude::*, px, size, uniform_list,
 };
 
 use super::super::theme;
@@ -271,6 +271,32 @@ pub fn scroll_area_bare(body: Stateful<Div>, handle: &ScrollHandle) -> Div {
         .min_h_0()
         .child(inner_scroll_first(handle))
         .child(body.min_h_0().overflow_y_scroll().track_scroll(handle))
+}
+
+#[derive(Default)]
+pub(crate) struct WheelSteps<T> {
+    target: T,
+    lines: f32,
+}
+
+impl<T: PartialEq> WheelSteps<T> {
+    pub(crate) fn step(&mut self, target: T, delta: ScrollDelta) -> Option<bool> {
+        const WHEEL_LINE_PX: f32 = 40.;
+        if self.target != target {
+            self.target = target;
+            self.lines = 0.;
+        }
+        self.lines += match delta {
+            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => steps.y,
+            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
+        };
+        if self.lines.abs() < 1. {
+            return None;
+        }
+        let up = self.lines > 0.;
+        self.lines = 0.;
+        Some(up)
+    }
 }
 
 /// 한 줄에 다 들어가지 않는 탭 줄. 열린 탭 `active`가 늘 보이게 민다. 휠은 부르는 쪽이 탭을 바꾸는 데 쓴다.

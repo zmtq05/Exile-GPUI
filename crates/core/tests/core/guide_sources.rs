@@ -1,8 +1,8 @@
 use exile_core::datapack::DataPack;
 use exile_core::game::Game;
 use exile_core::guide::sources::{
-    CopyOutcome, Origin, SourceDirs, copy_act, keep_copy, load_guide, reset_act, resolve_all,
-    stale_copies, watch_dirs,
+    CopyOutcome, Origin, SourceDirs, copy_act, keep_copy, load_guide, reset_act,
+    reset_act_if_matches, resolve_all, review_broken_guide, stale_copies, watch_dirs,
 };
 use exile_core::state::guide_copies::{GuideCopies, GuideCopy};
 use exile_core::state::store::load_or_default;
@@ -362,6 +362,41 @@ fn reset_preserves_other_entries() {
     temp.reset(3).unwrap();
     assert_eq!(temp.copies().files.len(), 1);
     assert_eq!(temp.copies().files["act-2.toml"], previous);
+}
+
+#[test]
+fn broken_guide_reset_only_moves_copies_matching_the_reviewed_bytes() {
+    let temp = Temp::new("reviewed-copies");
+    let pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
+    for act in [1, 2] {
+        let name = format!("guide/act-{act}.toml");
+        fs::copy(
+            fixture(&format!("guide/valid/act-{act}.toml")),
+            temp.3.join(name),
+        )
+        .unwrap();
+        temp.copy(act).unwrap();
+    }
+    fs::write(temp.2.join("act-1.toml"), [0xff]).unwrap();
+    temp.put("user/act-2.toml", "[meta");
+    let review = review_broken_guide(&temp.dirs(false), &pack).unwrap();
+    let reset =
+        |act| reset_act_if_matches(act, &temp.2, &temp.copies_file(), "01", review.copies[&act]);
+    assert!(reset(1).unwrap());
+    assert_eq!(
+        fs::read(temp.2.join("backup/act-1.toml.01")).unwrap(),
+        [0xff]
+    );
+    assert!(!temp.copies().files.contains_key("act-1.toml"));
+
+    let fixed = fs::read(temp.3.join("guide/act-2.toml")).unwrap();
+    let metadata = fs::read(temp.copies_file()).unwrap();
+    fs::write(temp.2.join("act-2.toml"), &fixed).unwrap();
+    assert!(reset(2).is_err());
+    assert_eq!(fs::read(temp.2.join("act-2.toml")).unwrap(), fixed);
+    assert!(!temp.2.join("backup/act-2.toml.01").exists());
+    assert_eq!(fs::read(temp.copies_file()).unwrap(), metadata);
+    assert!(review_broken_guide(&temp.dirs(false), &pack).is_none());
 }
 
 #[test]

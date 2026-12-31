@@ -649,7 +649,7 @@ impl PriceReply {
 pub struct Requests {
     pending: BTreeMap<GroupId, Arc<str>>,
     /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 수 있는 시각.
-    retry_at: BTreeMap<GroupId, u64>,
+    retry_at: BTreeMap<(String, GroupId), u64>,
     /// 목록 없이 자동 조회에서 시세를 확보한 리그. 다음 조회 때도 목록을 먼저 찾는다.
     fallback: Option<String>,
     /// 빈 설정으로 받아 이번 실행에서 자동으로 고른 리그.
@@ -676,7 +676,7 @@ impl Requests {
 
     /// 자동 리그 재확인이 캐시의 만료나 재시도보다 늦어지지 않게 한다.
     pub fn use_prices(&mut self, group: GroupId, league: &str, cache: &PriceCache) {
-        let Some(retry) = self.retry_at.get_mut(&group) else {
+        let Some(retry) = self.retry_at.get_mut(&(league.into(), group)) else {
             return;
         };
         let entry = &cache.groups[&group];
@@ -746,7 +746,9 @@ impl Requests {
             return PriceReply::LeagueSelected;
         }
         if request.is_empty() && self.auto.is_none() {
-            self.retry_at.insert(group, now + RETRY_SECS);
+            self.retry_at.retain(|_, at| *at > now);
+            self.retry_at
+                .insert((league.into(), group), now.saturating_add(RETRY_SECS));
             return PriceReply::Accepted;
         }
         if self.league(current) == league {
@@ -757,8 +759,15 @@ impl Requests {
     }
 
     /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 때를 기다리는지.
-    pub fn waiting(&self, group: GroupId, now: u64) -> bool {
-        self.retry_at.get(&group).is_some_and(|&at| now < at)
+    pub fn waiting(&self, group: GroupId, league: &str, now: u64) -> bool {
+        self.retry_at
+            .get(&(league.into(), group))
+            .is_some_and(|&at| now < at)
+    }
+
+    pub fn reset_fallback(&mut self) {
+        self.cancel_pending();
+        self.fallback = None;
     }
 
     /// 리그 설정을 바꾸기 전에 보낸 요청을 무효화한다. 새 리그의 캐시가 신선해 새로 받지 않을 때도 부른다.

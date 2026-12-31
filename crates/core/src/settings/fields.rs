@@ -2,7 +2,7 @@ use toml_edit::{Array, InlineTable, Value};
 
 use crate::chat_macros::ChatGroup;
 
-use super::{Hotkey, SettingEdit, SettingKey, Settings, VendorAlert};
+use super::{Hotkey, HotkeyTarget, SettingEdit, SettingKey, Settings, VendorAlert};
 
 pub enum PendingValue {
     Hotkey(Option<Hotkey>),
@@ -21,6 +21,15 @@ pub(super) enum FieldMut<'a> {
     VendorAlert(&'a mut VendorAlert),
     Number(&'a mut u32),
     Flag(&'a mut bool),
+}
+
+impl HotkeyTarget {
+    pub fn can_clear(self, settings: &Settings) -> bool {
+        match self {
+            Self::Setting(key) => matches!(key.value(settings), SettingValue::OptionalHotkey(_)),
+            Self::ChatGroup(_) => true,
+        }
+    }
 }
 
 impl SettingKey {
@@ -84,9 +93,11 @@ impl SettingKey {
         }
     }
 
+    pub(super) const RESTART_KEYS: [Self; 2] = [Self::DatapackDir, Self::GuideDir];
+
     /// 저장해도 앱을 재시작해야 바뀌는 값. [`Settings::needs_restart`]와 같은 필드를 가리킨다.
     pub fn needs_restart(self) -> bool {
-        matches!(self, Self::DatapackDir | Self::GuideDir)
+        Self::RESTART_KEYS.contains(&self)
     }
 
     pub fn same(self, left: &Settings, right: &Settings) -> bool {
@@ -274,6 +285,37 @@ mod tests {
     #[should_panic(expected = "hotkeys.guide_next")]
     fn required_hotkey_rejects_clear() {
         SettingKey::GuideNext.assign(&mut Settings::default(), PendingValue::Hotkey(None));
+    }
+
+    #[test]
+    fn clearable_hotkeys_match_the_writable_fields_and_chat_groups() {
+        let mut settings = Settings::default();
+        for key in SettingKey::ALL {
+            assert_eq!(
+                HotkeyTarget::Setting(key).can_clear(&settings),
+                matches!(key.field_mut(&mut settings), FieldMut::OptionalHotkey(_)),
+                "{key:?}"
+            );
+        }
+        assert!(HotkeyTarget::ChatGroup(0).can_clear(&settings));
+    }
+
+    #[test]
+    fn restart_keys_stay_at_the_running_value_when_applying_other_changes() {
+        use SettingKey::*;
+        let running = Settings::default();
+        for key in [DatapackDir, GuideDir, GameDir, LogFile] {
+            let mut saved = running.clone();
+            key.assign(&mut saved, PendingValue::Text("new".into()));
+            assert_eq!(key.needs_restart(), matches!(key, DatapackDir | GuideDir));
+            assert_eq!(running.needs_restart(&saved), key.needs_restart());
+            let live = running.applying_without_restart(&saved);
+            assert_eq!(key.same(&running, &live), key.needs_restart());
+        }
+        let mut switched = running.clone();
+        switched.game = crate::game::Game::Poe2;
+        assert!(running.needs_restart(&switched));
+        assert_eq!(running.applying_without_restart(&switched), running);
     }
 
     #[test]

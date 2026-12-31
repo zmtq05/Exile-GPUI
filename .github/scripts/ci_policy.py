@@ -66,7 +66,7 @@ def python_tests(paths):
             suites.add("test_check_privacy")
         elif path.startswith(b"crates/platform/src/") or path in (
             b".github/workflows/release.yml", b".github/workflows/ui-shots.yml",
-            b"tools/release/package.ps1", b"tools/verify-pr.ps1",
+            b"tools/release/app-version.ps1", b"tools/release/package.ps1", b"tools/verify-pr.ps1",
         ):
             suites.add("test_ci_policy")
         elif path.startswith(b".github/workflows/codex-review-"):

@@ -76,7 +76,44 @@ pub fn without_unusable_banner(clip: &str) -> Cow<'_, str> {
     }
 }
 
+pub(crate) fn starts_with_ignore_ascii_case(line: &str, prefix: &str) -> bool {
+    line.get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
+fn is_stash_note(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("메모:") || starts_with_ignore_ascii_case(line, "Note:")
+}
+
+pub(crate) fn without_stash_notes(clip: &str) -> Cow<'_, str> {
+    if !clip.lines().any(is_stash_note) {
+        return Cow::Borrowed(clip);
+    }
+    let mut block_start = true;
+    let mut note_block = false;
+    let lines = clip.lines().filter(|line| {
+        let trimmed = line.trim();
+        if trimmed == "--------" {
+            block_start = true;
+            note_block = false;
+        } else if !trimmed.is_empty() {
+            let note = is_stash_note(line);
+            if block_start {
+                note_block = note;
+                block_start = false;
+            }
+            if note {
+                return false;
+            }
+        }
+        !note_block
+    });
+    Cow::Owned(lines.collect::<Vec<_>>().join("\n"))
+}
+
 pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
+    let clip = &*without_stash_notes(clip);
     let clip = &*without_unusable_banner(clip);
     let strings = &pack.names.client_strings;
     let client_string = |id: &str| strings.get(id).map(|entry| entry.ko.as_str());

@@ -40,7 +40,7 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 
 ## Coverage
 
-Sync commit `9cef00be2d15`. See the [source audit and counterexamples](../../../tools/formal-traces/wheel-paste-acquire/AUDIT.md).
+Sync commit `9cef00be2d15`.
 
 DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 등록·회수 시점은 같다. 문자 키만 받는 앞 창이 뒷 창의 숫자 키를 가리지 않는지는 Rust에서 검사한다.
 
@@ -57,11 +57,11 @@ DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 �
 
 ## Run
 
-`bash tools/formal-traces/run.sh --negative wheel-paste-acquire`로 [검색어, 키 입력, 획득 계획의 Rust 관측값](../../../tools/formal-traces/wheel-paste-acquire/README.md)을 재생한다.
+`bash tools/formal-traces/run.sh --negative wheel-paste-acquire`로 검색어, 키 입력, 획득 계획의 관측값([Rust 시험](../../../crates/core/tests/formal_traces/wheel_paste_acquire.rs))을 재생한다.
 
 Use $statechart with `spec/WheelPasteAcquire.tla` and `spec/view.mjs`. Use `spec/WheelPasteAcquire.cfg` for verification and `spec/WheelPasteAcquireFlow.cfg` for the bounded overview. The view folds steps that retain the same operator label. The shortest paths retain worker acceptance, send and initial placement.
 
-Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. The pinned TLC release on Java 21 reached 251,085 distinct states in the full config and 284 in the flow config, with no violations. Exit 12 signals an invariant violation and exit 13 an action-property violation.
+Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. Exit 12 signals an invariant violation and exit 13 an action-property violation.
 
 ```powershell
 $wheelSpec = Resolve-Path .agents/skills/wheel-paste-acquire/spec
@@ -92,6 +92,14 @@ try {
 - **U-03:** The coordinator applies the session edit first, then flips the view only for `Ok(true)`. Dropping the view update creates divergence in the mutation. `AcquireWindow::toggle` discards the fallible GPUI result, so failure would leave the session edit applied. Reachability of that failure on a live current window [미검증]. See `handle_acquire_input` in `coordinator/menu/omni_input.rs` and `toggle_row` and `AcquireWindow::toggle` in `acquire_popup.rs`.
 
 ## Bounds and exclusions
+
+### 트레이스가 가정하는 것
+
+- `CursorView`가 모델의 세 논리 페이지를 입력의 물리 위치로 바꾼다. 빈 줄이 섞인 입력에서는 0부터 세어 1, 3, 6번 줄이 1/3, 2/3, 3/3이다.
+- `context.guard = "free"`인 경로만 재생한다. 작업자 전송, 배치와 재배치, 전경 변경, 표시 확정과 닫기 요청은 `Environment`가 진행하며 Rust 관측값을 쓰지 않는다.
+- 항목 사이의 이동, 여러 창의 키 경합과 작업자 취소 경쟁은 트레이스에 없다. 실측, 전경과 편집의 결과는 시험이 정한 조건이다.
+
+### 모델의 범위
 
 Each run starts with the guide either enabled or disabled (off or paused) and holds that setting fixed. A pause during a run is not modeled. `handle_session_log` answers it by opening the slot selector, and `SlotOverlay::open` clears the paste state and the popup. A rejected pick on an empty pipeline leaves state unchanged. The model excludes guide switches during a request, exact regex contents, notice rendering and search entry filtering.
 

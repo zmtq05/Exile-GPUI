@@ -51,11 +51,11 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 
 ## 저장 큐와 재시도
 
-기준 커밋은 `9cef00be2d15`이다. [소스 대조와 반례](../../../tools/formal-traces/slot-persistence/AUDIT.md)를 함께 확인한다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 덮어쓰기, 삭제, CSV 저장을 원래 세대 번호로 한 번 더 시도한다. 같은 경로에 새 요청이 오면 앞서 실패한 덮어쓰기나 삭제는 버린다. 종료 재시도에 실패하면 `save_csv_recovery`가 캠페인 미저장 행은 `campaign-runs-recovery-N.csv`에 쓴다. 맵 기록은 미저장 행에 그 판이 대기 중일 때 받은 수정만 반영해 `map-runs-recovery-N.csv`에 쓴다. 남은 수정은 시작 시각·지역 ID·메모를 `map-notes-recovery-N.json`에 따로 보존한다. 이 쓰기의 실패는 로그로만 남고 모델 밖이다. 모델은 행만 있는 묶음과 메모만 있는 묶음을 따로 다룬다. 둘이 섞인 묶음에서 메모를 어느 행에 붙일지 정하는 `CsvBatch::pending_edits`는 `recovery_*` Rust 시험에서 확인한다.
+기준 커밋은 `9cef00be2d15`이다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 덮어쓰기, 삭제, CSV 저장을 원래 세대 번호로 한 번 더 시도한다. 같은 경로에 새 요청이 오면 앞서 실패한 덮어쓰기나 삭제는 버린다. 종료 재시도에 실패하면 `save_csv_recovery`가 캠페인 미저장 행은 `campaign-runs-recovery-N.csv`에 쓴다. 맵 기록은 미저장 행에 그 판이 대기 중일 때 받은 수정만 반영해 `map-runs-recovery-N.csv`에 쓴다. 남은 수정은 시작 시각·지역 ID·메모를 `map-notes-recovery-N.json`에 따로 보존한다. 이 쓰기의 실패는 로그로만 남고 모델 밖이다. 모델은 행만 있는 묶음과 메모만 있는 묶음을 따로 다룬다. 둘이 섞인 묶음에서 메모를 어느 행에 붙일지 정하는 `CsvBatch::pending_edits`는 `recovery_*` Rust 시험에서 확인한다.
 
 홈에서 바꾸는 테마와 글꼴은 설정 저장소에 맡긴다. 슬롯 스냅샷, 저장 응답 처리, 종료 시 대기와 CSV 부분 재시도는 그대로다.
 
-전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 49,465개, 흐름 설정은 457개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
+전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
 
 ## CSV 메모 저장 검증
 
@@ -87,7 +87,7 @@ CSV 메모 경로는 `59d55676` 이후 변경까지 대조했다. `0caede05`에�
 
 ## Run
 
-`bash tools/formal-traces/run.sh --negative slot-persistence`로 [임시 파일의 저장 결과](../../../tools/formal-traces/slot-persistence/README.md)를 재생한다.
+`bash tools/formal-traces/run.sh --negative slot-persistence`로 임시 파일의 저장 결과([Rust 시험](../../../crates/core/tests/formal_traces/slot_persistence.rs))를 재생한다.
 
 Use /statechart to read each result for `spec/SlotPersistence.tla` with `spec/view.mjs`, writing outputs outside the repository. Use `spec/SlotPersistence.cfg` for verification and `spec/SlotPersistenceFlow.cfg` for the smaller visualization. The flow chart folds state-preserving steps and hides the quit arrow while a failed write awaits delivery.
 
@@ -112,9 +112,17 @@ Before the fix, a failed write could leave the slot clean after its snapshot. A 
 
 The invariant keeps an accepted failure in scope across later write generations for the same epoch, including the shutdown join. If a later write finishes before its acknowledgement is delivered, its current completion covers the slot until foreground handling observes the result. An accepted failure clears that coverage and must restore `dirty`.
 
-In scratch copies with only the dirty restoration removed, both configs violated `CleanSlotMatchesDiskOrInFlight` at the first failure acknowledgement, with exit 12 and depth 6. Live app reproduction [미검증].
+In scratch copies with only the dirty restoration removed, both configs violated `CleanSlotMatchesDiskOrInFlight` at the first failure acknowledgement. Live app reproduction [미검증].
 
 ## Bounds and maintenance
+
+### 트레이스가 가정하는 것
+
+- 코어 저장 API만 실행한다. 슬롯 큐 인계, 저장 응답과 종료 재시도의 순서는 모델이 정한다. 앱의 저장 큐가 `update_atomic`을 쓴다고 가정하지 않는다.
+- 이름 변경 실패는 Linux에서만 일으킨다. 파일명 250바이트에 보관용 접미사를 붙여 파일시스템의 255바이트 제한을 넘긴다.
+- 게시 직전의 중단은 시험이 원본을 백업 자리로 옮겨 재현한다. 코어 함수 안의 시스템 호출을 하나씩 관측하지는 않는다.
+
+### 모델의 범위
 
 Apart from the independent store API checks, the full config explores one writable slot path in each slot scenario, with up to two edits for generation overlap or one retirement and up to two import requests for slot reuse. Both configs use the TLC state constraint `BoundedGenerations`, which prunes live states above generation three for the full edit scenario, two for the flow edit scenario, and five for slot reuse. The actions have no generation cutoff. TLC explores shutdown from in-bound live states, with later live generations outside this check. Reuse includes both the immediate default replacement of the final slot at number 1 and recreation through a new-slot import. The worker can take the removal between the foreground's two enqueues. Delivery to the foreground is a separate FIFO event. An abrupt exit ends the model before final saves. The shutdown checks cover retry dispatch and the final slot attempt at a reached join. After stopping, `ShutdownProgress` checks eventual join and acknowledgement delivery under weak fairness of `Next`. `FlowShutdownProgress` uses `FlowNext`. Both check the completed retry separately from dispatch.
 

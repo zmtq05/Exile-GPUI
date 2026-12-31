@@ -19,6 +19,7 @@ mod datapack_update;
 pub mod diag_export;
 pub mod dirs;
 pub mod download;
+mod http_body;
 pub mod logging;
 pub mod omni;
 pub mod overlay;

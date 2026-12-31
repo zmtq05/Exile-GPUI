@@ -117,7 +117,7 @@ impl OpenMenuWidget {
                     .handle()
                     .read_with(cx, |view, _| view.selecting_submenu())
                     .unwrap_or(false);
-            if window::outer_rect(hwnd) != Some(rect) || (left && !keep_submenu) {
+            if left && !keep_submenu {
                 return ItemMenuPlacement::Close;
             }
         }
@@ -125,6 +125,7 @@ impl OpenMenuWidget {
         sync_item_menu_placement(
             &mut self.placed,
             rect,
+            || window::outer_rect(hwnd),
             || hook.escape_menu_mouse_prepared(id),
             || {
                 (place_overlay_and_measure(hwnd, rect) == Some(rect) && current.in_foreground())

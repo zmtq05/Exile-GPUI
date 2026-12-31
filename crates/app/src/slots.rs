@@ -14,8 +14,8 @@ use exile_core::{
     pob::{self, Pob, PobError, notes::PobNotes},
     progress::{Progress, ProgressNotice},
     state::{
-        Loaded, SlotState, initial_tree_selection, to_json_bytes, validate_skill_selection,
-        validate_tree_selection,
+        Loaded, SLOT_COUNT, SLOT_NUMBERS, SlotState, initial_tree_selection, to_json_bytes,
+        validate_skill_selection, validate_tree_selection,
     },
     timer::CampaignTimer,
 };
@@ -195,7 +195,7 @@ impl SlotCell {
 
 pub struct SlotBank {
     pub(crate) active: u8,
-    cells: Box<[SlotCell; 9]>,
+    cells: Box<[SlotCell; SLOT_COUNT as usize]>,
     pub(crate) notices: Vec<UiNotice>,
     removals: Vec<SlotRemoval>,
 }
@@ -224,8 +224,8 @@ impl SlotBank {
             removals: Vec::new(),
         };
         for (slot, loaded) in loaded {
-            if !(1..=9).contains(&slot) {
-                return Err("슬롯 번호는 1~9여야 합니다".into());
+            if !SLOT_NUMBERS.contains(&slot) {
+                return Err(format!("슬롯 번호는 1~{SLOT_COUNT}여야 합니다"));
             }
             bank.notices
                 .extend(loaded.notices.into_iter().map(|notice| {
@@ -266,7 +266,7 @@ impl SlotBank {
     }
 
     pub(crate) fn residents(&self) -> impl Iterator<Item = (u8, &RuntimeSlot)> {
-        (1..=9)
+        SLOT_NUMBERS
             .zip(self.cells.iter())
             .filter_map(|(n, cell)| Some((n, cell.resident.as_ref()?)))
     }
@@ -324,13 +324,13 @@ impl SlotBank {
     }
 
     fn free_slot(&self) -> Result<u8, UiNotice> {
-        (1..=9)
+        SLOT_NUMBERS
             .zip(self.cells.iter())
             .find_map(|(n, cell)| (cell.resident.is_none() && cell.pending.is_none()).then_some(n))
             .ok_or_else(|| {
                 UiNotice::new(
                     "slots-full",
-                    "슬롯 9개가 모두 차 있습니다",
+                    format!("슬롯 {SLOT_COUNT}개가 모두 차 있습니다"),
                     NoticeLevel::Error,
                 )
             })
@@ -546,7 +546,7 @@ impl SlotBank {
 
     pub(crate) fn snapshots(&mut self, final_save: bool, now: Instant) -> Vec<SlotSnapshot> {
         let mut saves = Vec::new();
-        for (slot, cell) in (1..=9).zip(self.cells.iter_mut()) {
+        for (slot, cell) in SLOT_NUMBERS.zip(self.cells.iter_mut()) {
             let Some(runtime) = &mut cell.resident else {
                 continue;
             };

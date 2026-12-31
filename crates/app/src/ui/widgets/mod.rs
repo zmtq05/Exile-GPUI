@@ -56,7 +56,7 @@ pub(crate) use rich_text::*;
 pub(crate) use scroll::*;
 pub(crate) use section_icon::section_icon;
 pub(crate) use settings::*;
-pub(crate) use typed_search::{SearchInput, typed_search};
+pub(crate) use typed_search::{SearchChange, SearchInput, typed_search};
 
 #[cfg(test)]
 mod keep_all_tests;

@@ -626,20 +626,8 @@ impl SettingsWindow {
             ButtonPress::Action,
             cx,
             move |this, cx| {
-                if key == RuneNinjaEnabled && checked {
-                    this.edits.reset_rune_display(cx);
-                }
-                if key == StashNinjaEnabled && checked {
-                    this.edits.reset_stash_display(cx);
-                }
-                if key == MapInfoEnabled && checked {
-                    for field in super::MAP_THRESHOLDS {
-                        this.edits.reset_number(field.key, cx);
-                    }
-                }
-                // 끄면 표시 시간 칸이 잠기므로 고칠 수 없는 오류를 남기지 않는다.
-                if key == MapEventsEnabled && checked {
-                    this.edits.reset_number(MapEventNoticeSecs, cx);
+                if checked {
+                    this.edits.reset_disabled_inputs(key, cx);
                 }
                 this.edits.set(key, PendingValue::Bool(!checked));
                 if key == NotepadEnabled && checked {
@@ -788,7 +776,7 @@ impl SettingsWindow {
             .recording
             .as_ref()
             .filter(|recording| recording.target == target);
-        let clear = value.is_some() && recording.is_none() && may_be_empty(target);
+        let clear = value.is_some() && recording.is_none() && target.can_clear(settings);
         let face = match recording {
             Some(Recording {
                 refused: Some(RefusedKey::Conflict { pressed, .. }),
@@ -1288,32 +1276,6 @@ pub(super) fn edit_button(
         cx,
         click,
     )
-}
-
-/// 비워 둘 수 있는 단축키.
-fn may_be_empty(target: HotkeyTarget) -> bool {
-    match target {
-        HotkeyTarget::ChatGroup(_) => true,
-        HotkeyTarget::Setting(key) => matches!(
-            key,
-            GuideHint
-                | ZoneLayout
-                | Universal
-                | ToggleGuide
-                | ToggleGuideSelect
-                | ToggleSettings
-                | MenuWidget
-                | ToggleDebug
-                | ToggleCheatSheet
-                | ToggleNotepad
-                | QuickNote
-                | ToggleAlarm
-                | ToggleAnoints
-                | ToggleMapTracker
-                | MapInfoRecall
-                | PortalReminder
-        ),
-    }
 }
 
 pub(super) fn bind_edit_button(

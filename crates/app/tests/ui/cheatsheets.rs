@@ -682,22 +682,31 @@ fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
     cx.run_until_parked_with_frame();
     assert!(shown(cx, "b.png"));
 
-    let wheel = |cx: &mut VisualTestContext, lines: f32| {
+    let wheel = |cx: &mut VisualTestContext, delta| {
         let position = cx.debug_bounds("cheat-sheet-user-tab-0").unwrap().center();
         cx.simulate_event(ScrollEvent {
             position,
-            delta: ScrollDelta::Lines(point(0., lines)),
+            delta,
             ..Default::default()
         });
         cx.run_until_parked_with_frame();
     };
-    wheel(cx, -3.);
+    let lines = |y| ScrollDelta::Lines(point(0., y));
+    wheel(cx, lines(-3.));
     assert!(shown(cx, "b.png"));
-    wheel(cx, 3.);
+    wheel(cx, ScrollDelta::Pixels(point(px(80.), px(0.))));
+    assert!(shown(cx, "b.png"));
+    wheel(cx, ScrollDelta::Pixels(point(px(0.), px(20.))));
+    assert!(shown(cx, "b.png"));
+    wheel(cx, ScrollDelta::Pixels(point(px(0.), px(20.))));
     assert!(shown(cx, "a.png"));
-    wheel(cx, 0.4);
+    wheel(cx, ScrollDelta::Pages(point(0., -3.)));
+    assert!(shown(cx, "b.png"));
+    wheel(cx, lines(3.));
     assert!(shown(cx, "a.png"));
-    wheel(cx, 0.6);
+    wheel(cx, lines(0.4));
+    assert!(shown(cx, "a.png"));
+    wheel(cx, lines(0.6));
     assert!(cx.debug_bounds("cheatsheet-user-image").is_none());
     assert!(cx.debug_bounds("cheatsheet-legend").is_some());
     let last_builtin = *SheetTab::for_game(Game::Poe2).last().unwrap();
