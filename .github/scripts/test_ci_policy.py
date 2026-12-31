@@ -388,13 +388,13 @@ class CiPolicyTest(unittest.TestCase):
             package("datapack-build", "datapack", "mutant_kills"),
             package("exile-app", "ui", "logic", "new_app_test"),
             package("exile-platform", "capture"),
-            package("new-crate", "another_test"),
+            package("new-crate", "another_test", "logic"),
         ]
         packages[2]["targets"].extend([{"kind": [kind], "name": kind} for kind in ("lib", "bin", "example")])
         expected = {
-            "checks": ["--bins", "--test", "datapack", "--test", "mutant_kills"],
+            "checks": ["--bins", "--test", "core", "--test", "datapack", "--test", "mutant_kills"],
             "unit": ["--lib", "--test", "another_test", "--test", "capture"],
-            "app": ["--test", "core", "--test", "logic", "--test", "new_app_test", "--test", "ui"],
+            "app": ["--test", "logic", "--test", "new_app_test", "--test", "ui"],
         }
         self.assertEqual(windows_tests.test_groups(packages), expected)
         self.assertEqual(windows_tests.test_groups(reversed(packages)), expected)

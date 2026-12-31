@@ -14,7 +14,7 @@ def test_groups(packages):
         suite = {
             "datapack-build": "checks",
             "exile-app": "app",
-            "exile-core": "app",
+            "exile-core": "checks",
         }.get(package["name"], "unit")
         for target in package["targets"]:
             if "test" in target["kind"]:
