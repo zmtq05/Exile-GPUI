@@ -5325,7 +5325,7 @@ fn check_cover(kind: SurfaceKind) {
 
 #[test]
 fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
-    use super::{PrimaryButtons, PrimaryPress};
+    use super::PrimaryPress;
     use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 
     let (controls, rx) = short_long_keyboard();
@@ -5375,11 +5375,39 @@ fn overlay_drag_pairs_the_outside_release_with_its_press_before_a_reclick() {
     assert_eq!(buttons.released(first), Some(outside));
     assert_eq!(buttons.released(next), Some(next.point));
     assert!(rx.try_recv().is_err());
-    with_state(uninstall_mouse_hook);
-    assert_eq!(stats.primary_buttons(), PrimaryButtons::default());
-    with_state(|s| publish_mouse_state(s));
+    assert!(!mouse_input(down, 550, 450));
+    let held = stats.primary_buttons().held.unwrap();
+    with_state(|s| s.foreground_pid = || Some(2));
+    assert!(!mouse_input(up, 700, 600));
     assert!(!stats.mouse_hook_installed());
+    let buttons = stats.primary_buttons();
+    assert_eq!(buttons.held, None);
+    assert_eq!(buttons.released(held), None);
+    assert_eq!(buttons.released(first), Some(outside));
+    assert_eq!(buttons.released(next), Some(next.point));
     assert!(controls.set_scene(scene([])));
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn overlay_drag_cancels_and_ignores_background_presses_while_menu_keeps_hook() {
+    let (controls, _rx) = links_wheel_state(false);
+    controls.item_menu.prepare(1);
+    with_state(|s| publish_mouse_state(s));
+    let stats = STATE.with(|s| Arc::clone(&s.borrow().as_ref().unwrap().stats));
+    let down = if crate::mouse_pos::is_primary(false) {
+        WM_LBUTTONDOWN
+    } else {
+        WM_RBUTTONDOWN
+    };
+    assert!(!mouse_input(down, 100, 100));
+    assert!(stats.primary_buttons().held.is_some());
+    with_state(|s| s.foreground_pid = || Some(2));
+    assert!(!mouse_input(WM_MBUTTONDOWN, 200, 200));
+    assert!(stats.mouse_hook_installed());
+    assert_eq!(stats.primary_buttons().held, None);
+    assert!(!mouse_input(down, 300, 300));
+    assert_eq!(stats.primary_buttons().held, None);
     STATE.with(|slot| *slot.borrow_mut() = None);
 }
 

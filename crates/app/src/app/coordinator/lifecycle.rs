@@ -546,6 +546,7 @@ impl Coordinator {
         self.rune_ninja.cancel(cx);
         self.close_stash(cx);
         self.close_cheatsheet(cx);
+        self.close_current_alarm(cx);
         self.close_anoints(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays.close_transient(cx, hook);
@@ -698,6 +699,8 @@ impl Coordinator {
     }
 
     pub(super) async fn graceful_quit(mut self, cx: &mut AsyncApp) {
+        self.overlays.close_lab_import_banner(cx);
+        self.lab.dismiss_import_guide();
         let settings_saves = self
             .settings_store
             .update(cx, |store, cx| store.begin_quit(cx));
@@ -706,12 +709,11 @@ impl Coordinator {
         self.close_stash(cx);
         self.rune_ninja.close_all_and_drain(cx).await;
         let cutoff = LogCutoff::now();
-        self.close_cheatsheet(cx);
+        self.close_movable_overlays(cx);
         self.app_state.saved.value.cheatsheet_tab =
             Some(self.qol.last_cheatsheet_tab.token().to_owned());
         self.close_anoints(cx);
         self.windows.hide();
-        self.close_acquire(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(hook) = hook {
             hook.set_scene(Default::default());

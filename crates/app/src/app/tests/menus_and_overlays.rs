@@ -1321,6 +1321,50 @@ fn saved_rectangles_are_clamped_without_mutating_state() {
 }
 
 #[test]
+fn overlay_positions_survive_restart_and_follow_the_game_window() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("state/app.json");
+    let restore = || {
+        let (pack, guide) = app_fixtures();
+        restore_startup_session(home.path(), &path, pack, guide, &Settings::default()).unwrap()
+    };
+    let (mut state, session) = restore();
+    let (done, results) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    let positions = [
+        (GUIDE_IN_CLIENT, 50, 10),
+        (NOTEPAD_IN_CLIENT, 90, 60),
+        (ALARM_IN_CLIENT, 20, 30),
+        (CHEATSHEET_IN_CLIENT, 400, 100),
+    ];
+    for (key, x, y) in positions {
+        let rect = PhysicalRect {
+            x,
+            y,
+            width: 380,
+            height: 270,
+        };
+        state.save_window_rect(key, Some(rect), session.active_slot(), &path, Some(&queue));
+    }
+    queue.shutdown();
+    while let Ok(done) = results.try_recv() {
+        done.result.unwrap();
+    }
+
+    let (restored, _) = restore();
+    let client = PhysicalRect {
+        x: -1280,
+        y: 60,
+        width: 1280,
+        height: 720,
+    };
+    for (key, x, y) in positions {
+        let rect = saved_in_client(&restored.saved.value, key, client).unwrap();
+        assert_eq!((rect.x, rect.y), (client.x + x, client.y + y), "{key}");
+    }
+}
+
+#[test]
 fn dragging_or_resetting_the_guide_drops_its_old_screen_position() {
     let old = RectJson {
         x: 2660,

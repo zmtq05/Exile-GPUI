@@ -144,6 +144,10 @@ impl Coordinator {
     }
 
     pub(super) async fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
+        if self.foreground_epoch.accepts(generation) {
+            self.lab.clear_saved_guide();
+            self.overlays.close_lab_import_banner(cx);
+        }
         if self.foreground_epoch.accepts(generation)
             && self.attached.as_ref().is_some_and(Attached::in_foreground)
         {

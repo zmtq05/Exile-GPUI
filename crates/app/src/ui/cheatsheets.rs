@@ -1683,65 +1683,29 @@ pub(crate) struct CheatSheetWindow {
     _subscription: Subscription,
     pub(crate) generation: u64,
     placement: TransientPlacement,
-    position: SheetPosition,
+    drag: Drag,
+    preview: Option<PhysicalRect>,
     pub(crate) digits: Option<(u8, u64)>,
     pub(crate) text: Option<u64>,
 }
 
-#[derive(Default)]
-struct SheetPosition {
-    drag: Drag,
-    offset: Option<PhysicalPoint>,
-}
-
-impl SheetPosition {
-    fn rect(&self, client: PhysicalRect, font_size: u8) -> PhysicalRect {
-        let centered = cheat_sheet_rect(client, font_size);
-        let Some(offset) = self.offset else {
-            return centered;
-        };
-        clamp_into(
+fn cheat_sheet_rect(
+    client: PhysicalRect,
+    saved: Option<PhysicalRect>,
+    font_size: u8,
+) -> PhysicalRect {
+    let width = (760 * u32::from(font_size)).div_ceil(14).min(client.width);
+    let height = (540 * u32::from(font_size)).div_ceil(14).min(client.height);
+    if let Some(saved) = saved {
+        return clamp_into(
             PhysicalRect {
-                x: client.x.saturating_add(offset.x),
-                y: client.y.saturating_add(offset.y),
-                ..centered
-            },
-            client,
-        )
-    }
-
-    fn layout(
-        &mut self,
-        client: PhysicalRect,
-        font_size: u8,
-        cursor: Option<PhysicalPoint>,
-        buttons: PrimaryButtons,
-    ) -> PhysicalRect {
-        let rect = self.rect(client, font_size);
-        let Some((moved, released)) = self.drag.sample(client, cursor, buttons) else {
-            return rect;
-        };
-        let placed = clamp_into(
-            PhysicalRect {
-                x: moved.x,
-                y: moved.y,
-                ..rect
+                width,
+                height,
+                ..saved
             },
             client,
         );
-        if released {
-            self.offset = Some(PhysicalPoint {
-                x: placed.x.saturating_sub(client.x),
-                y: placed.y.saturating_sub(client.y),
-            });
-        }
-        placed
     }
-}
-
-fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
-    let width = (760 * u32::from(font_size)).div_ceil(14).min(client.width);
-    let height = (540 * u32::from(font_size)).div_ceil(14).min(client.height);
     PhysicalRect {
         x: client.x.saturating_add_unsigned((client.width - width) / 2),
         y: client
@@ -1765,6 +1729,7 @@ impl CheatSheetWindow {
         cx: &mut AsyncApp,
         mut view: CheatSheetView,
         client: PhysicalRect,
+        saved: Option<PhysicalRect>,
         scale: f32,
         generation: u64,
         mut on_event: impl FnMut(WindowId, CheatSheetEvent) + 'static,
@@ -1774,7 +1739,7 @@ impl CheatSheetWindow {
             OverlayKind::CheatSheet,
             SurfaceKind::CheatSheet,
             scale,
-            move |font| cheat_sheet_rect(client, font),
+            move |font| cheat_sheet_rect(client, saved, font),
             move |cx| {
                 view.start_initial_sheet_scan(cx);
                 view
@@ -1788,7 +1753,8 @@ impl CheatSheetWindow {
             _subscription: subscription,
             generation,
             placement: TransientPlacement::Hidden,
-            position: SheetPosition::default(),
+            drag: Drag::default(),
+            preview: None,
             digits: None,
             text: None,
         })
@@ -1807,7 +1773,8 @@ impl CheatSheetWindow {
             _subscription: Subscription::new(|| {}),
             generation: 0,
             placement: TransientPlacement::Hidden,
-            position: SheetPosition::default(),
+            drag: Drag::default(),
+            preview: None,
             digits: None,
             text: None,
         }
@@ -1938,23 +1905,35 @@ impl CheatSheetWindow {
 
     pub(crate) fn start_drag(&mut self, press: PrimaryPress) {
         if let Some(rect) = self.placement.rect() {
-            self.position.drag.start(press, rect);
+            self.drag.start(press, rect);
         }
     }
 
     pub(crate) fn dragging(&self) -> bool {
-        self.position.drag.active()
+        self.drag.active()
     }
 
-    pub fn place(
+    pub(crate) fn poll_drag(
+        &mut self,
+        client: Option<PhysicalRect>,
+        cursor: Option<PhysicalPoint>,
+        buttons: PrimaryButtons,
+    ) -> Option<PhysicalRect> {
+        let Some(client) = client else {
+            self.drag.cancel();
+            self.preview = None;
+            return None;
+        };
+        let step = self.drag.poll_in_client(client, cursor, buttons);
+        step.settle(self.drag.active(), &mut self.preview).1
+    }
+
+    pub(crate) fn sync_input(
         &mut self,
         cx: &mut AsyncApp,
         hook: Option<&HookHandle>,
         quick_note: bool,
-        client: PhysicalRect,
-        font_size: u8,
-        foreground: impl Fn() -> bool,
-    ) -> bool {
+    ) {
         let enabled = hook.is_some_and(|h| h.shared_stats().mouse_hook_installed());
         let _ = self.window.handle().update(cx, |view, _, cx| {
             view.set_search_input(hook.map(HookHandle::mode), quick_note, cx);
@@ -1963,12 +1942,25 @@ impl CheatSheetWindow {
                 cx.notify();
             }
         });
-        let rect = if self.dragging() {
-            let (cursor, buttons) = Drag::input(hook);
-            self.position.layout(client, font_size, cursor, buttons)
-        } else {
-            self.position.rect(client, font_size)
-        };
+    }
+
+    fn rect(
+        &self,
+        client: PhysicalRect,
+        saved: Option<PhysicalRect>,
+        font_size: u8,
+    ) -> PhysicalRect {
+        cheat_sheet_rect(client, self.preview.or(saved), font_size)
+    }
+
+    pub fn place(
+        &mut self,
+        client: PhysicalRect,
+        saved: Option<PhysicalRect>,
+        font_size: u8,
+        foreground: impl Fn() -> bool,
+    ) -> bool {
+        let rect = self.rect(client, saved, font_size);
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
     }

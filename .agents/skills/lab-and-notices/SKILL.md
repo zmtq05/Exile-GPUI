@@ -13,7 +13,7 @@ Source baseline `9cef00be2d15`. [18개 경로 대조와 반례](../../../tools/f
 
 | 범위 | 코드 | 모델이 검사하는 동작 |
 | --- | --- | --- |
-| XB-15 클립보드 | `app/lab_import.rs`의 `ImportJob::watch`, `inspect_clipboard`, `read_compass` | `ObserveAway` 이후 새 그림을 메모리에 둔다. 게임 복귀 시 마지막 읽기와 재시도를 거친다. `FailCompass`는 다운로드 실패와 잘못된 JSON을 구분한다. |
+| XB-15 클립보드 | `app/lab_import.rs`의 `ImportJob::watch`, `inspect_clipboard`, `read_compass` | `ObserveAway` 이후 새 그림을 메모리에 둔다. 게임 복귀 시 마지막 읽기와 재시도를 거친다. `FailCompass`는 링크만 복사한 경우와 잘못된 JSON을 구분한다. |
 | XB-15 저장 | 같은 파일의 `save`, `LabFiles::lock_for_import`, `publish`, `read_snapshot` | `DecideImage`의 명시적 승인 또는 유효한 추적 자료가 있어야 저장한다. `LockForImport`가 토큰을 확인한 뒤 같은 잠금 안에서 파일을 교체하고 `Saved`를 보낸다. |
 | XB-15 표시와 위치 | `app/coordinator/lab.rs`의 `import_update`, `decide_image`, `disconnect`, `reset_location`, `sync_lab`, `lab_loaded`, `on_log`와 `ui/lab.rs`의 `Snapshot::pending`, `LabWindow::sync` | `ApplyPending`은 기존 자료를 유지하고 방 표시가 없는 미리보기를 연다. `ApplyImport`가 저장 결과를 반영하고 `ApplyFinished`가 토큰을 해제한다. |
 | C5 로그 공백 | `app/coordinator/settings_apply.rs`의 `apply_log_path`, `tray.rs`의 `sync_log_pause`, `attachment.rs`의 `start_log_reader`, `session/guide.rs`의 `area_for_layout`, `crates/core/src/lab.rs`의 `Tracker` | 연결 중 Client.txt 경로가 바뀌거나 로그를 재개하거나 가져오기 없이 연결이 끊기면 `ResetLocation`이 지역, 이름, 추적기를 비운다. 같은 경로를 다시 적용할 때 위치가 유지되는지는 Rust 테스트 `lab_location_follows_log_path`만 확인한다. `pathChanged`는 `view.mjs`의 표시용 값이며 두 값 모두 위치를 초기화한다. PoE1 접속 직후 `restore_guide_area`가 복원하는 가이드 표시 상태와 미궁 추적기의 위치는 별개다. |
@@ -80,6 +80,8 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg La
 작업 유실은 주입한 장애다. 실제 두 채널은 무제한이며 정상 동작에서 수신자가 사라지는 경로는 확인하지 못했다.
 
 ## 검증 한계
+
+- 게임 밖의 복사 안내는 `ui/lab_import_banner.rs`에서 표시한다. `ImageCopied`부터 저장 후 닫기까지의 안내 상태는 `app/coordinator/lab.rs` 단위 테스트로, 단계별 배치와 버튼 입력은 GPUI 테스트로 확인한다. TLC는 배너 창과 전경 전환에 따른 표시 여부를 검사하지 않는다.
 
 - `ReceiveSave`는 저장 시각보다 나중에 읽은 외부 검색어 목록을 먼저 반영했더라도 저장한 목록으로 덮어쓴다. `SearchDelivery`는 이 순서를 허용한다. 현재 `crates/app/src/app/coordinator/menu/mod.rs:253-256`도 `SearchSaved`를 받으면 시각을 비교하지 않고 저장한 목록을 적용한다.
 - `crates/app/tests/race_stress/lab.rs`는 `watch_copied_image`로 게임 이탈과 복귀를 재현한다. 가져오기 토큰이 바뀐 뒤 이전 저장 실패와 가이드 갱신이 도착할 때 알림별 만료 시각은 GPUI의 가상 시계로 확인한다. TLC에서는 실제 타이머를 돌리지 않는다.

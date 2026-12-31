@@ -30,15 +30,15 @@ use crate::{
         MenuInput, OverlayInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
-            ALARM_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, NOTEPAD_IN_CLIENT, Panel, PanelMap,
-            PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
-            saved_in_client,
+            ALARM_IN_CLIENT, CHEATSHEET_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN,
+            NOTEPAD_IN_CLIENT, Panel, PanelMap, PanelVisibilityInput, notepad_page_rects,
+            notes_limits, panel_visibility, saved_in_client,
         },
     },
     copy::feature,
     session::UiNotice,
     ui::{
-        acquire_popup::{AcquireWindow, PopupPosition},
+        acquire_popup::{ACQUIRE_ON_SCREEN, AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
         drag_handle::HandleEvent,
         map_info::MapInfoPlacement,
@@ -74,6 +74,64 @@ struct Placed {
 }
 
 impl Coordinator {
+    fn drag_snapshot(&self) -> Option<(PhysicalRect, PrimaryButtons)> {
+        let current = self.attached.as_ref()?;
+        Some((
+            current.rect,
+            current.hook.as_ref()?.shared_stats().primary_buttons(),
+        ))
+    }
+
+    pub(super) fn close_movable_overlays(&mut self, cx: &mut AsyncApp) {
+        self.close_cheatsheet(cx);
+        self.close_current_alarm(cx);
+        if let Some((client, buttons)) = self.drag_snapshot() {
+            self.finish_movers_at(cx, client, buttons);
+        }
+        self.close_acquire(cx);
+    }
+
+    pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if self.overlays.cheatsheet.is_some() {
+            self.close_cheatsheet_at(cx, self.drag_snapshot());
+        }
+    }
+
+    fn close_cheatsheet_at(
+        &mut self,
+        cx: &mut AsyncApp,
+        input: Option<(PhysicalRect, PrimaryButtons)>,
+    ) {
+        let released = input.and_then(|(client, buttons)| {
+            self.overlays
+                .cheatsheet
+                .as_mut()?
+                .poll_drag(Some(client), None, buttons)
+        });
+        if let Some(tab) = self.overlays.close_cheatsheet(cx) {
+            self.qol.last_cheatsheet_tab = tab;
+            self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
+        }
+        self.save_drag_release(cx, CHEATSHEET_IN_CLIENT, released);
+    }
+
+    pub(super) fn close_current_alarm(&mut self, cx: &mut AsyncApp) {
+        if let Some(mut alarm) = self.overlays.alarm.take() {
+            let released = self
+                .drag_snapshot()
+                .and_then(|(client, buttons)| alarm.poll_drag(cx, Some(client), None, buttons));
+            self.save_drag_release(cx, ALARM_IN_CLIENT, released);
+            alarm.close(cx);
+        }
+    }
+
+    pub(super) fn save_acquire_drag(&mut self, cx: &AsyncApp, popup: &mut AcquireWindow) {
+        let released = self
+            .drag_snapshot()
+            .and_then(|(client, buttons)| popup.poll_release(client, buttons));
+        self.save_drag_release(cx, ACQUIRE_ON_SCREEN, released);
+    }
+
     pub(super) fn sync_presets(&mut self, cx: &mut AsyncApp) {
         if let (Some((popup, _)), Some((raw, _))) =
             (&mut self.overlays.map_info, &self.overlays.last_map_info)
@@ -208,6 +266,11 @@ impl Coordinator {
                 .with_presets(chips, revision)
                 .with_betrayal_ranks(ranks),
             current.rect,
+            saved_in_client(
+                &self.app_state.saved.value,
+                CHEATSHEET_IN_CLIENT,
+                current.rect,
+            ),
             current.scale,
             generation,
             move |window_id, event| {
@@ -230,16 +293,34 @@ impl Coordinator {
 
     /// 끌어 옮길 수 있는 창의 손잡이를 확인한다. 가이드 창을 다시 놓아야 하면 true.
     pub(super) fn poll_movers(&mut self, cx: &mut AsyncApp) -> bool {
-        let shown =
-            self.shown.guide || self.shown.notepad || self.overlays.alarm.as_ref().is_some();
-        let current = self
-            .attached
-            .as_ref()
-            .filter(|current| shown && current.in_foreground());
-        let (cursor, buttons) = current
-            .map(|a| Drag::input(a.hook.as_deref()))
-            .unwrap_or_default();
-        self.poll_movers_at(cx, current.map(|a| a.rect), cursor, buttons)
+        let shown = self.shown.guide
+            || self.shown.notepad
+            || self.overlays.alarm.is_some()
+            || self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .is_some_and(CheatSheetWindow::dragging);
+        if let Some(current) = self.attached.as_ref().filter(|_| shown) {
+            if current.in_foreground() {
+                let (cursor, buttons) = Drag::input(current.hook.as_deref());
+                return self.poll_movers_at(cx, Some(current.rect), cursor, buttons);
+            }
+            if let Some((client, buttons)) = self.drag_snapshot() {
+                return self.finish_movers_at(cx, client, buttons);
+            }
+        }
+        self.poll_movers_at(cx, None, None, PrimaryButtons::default())
+    }
+
+    fn finish_movers_at(
+        &mut self,
+        cx: &mut AsyncApp,
+        client: PhysicalRect,
+        mut buttons: PrimaryButtons,
+    ) -> bool {
+        buttons.held = None;
+        self.poll_movers_at(cx, Some(client), None, buttons)
     }
 
     fn poll_movers_at(
@@ -296,14 +377,19 @@ impl Coordinator {
             .as_mut()
             .and_then(|alarm| alarm.poll_drag(cx, client, cursor, buttons));
 
+        let cheatsheet_saved = self
+            .overlays
+            .cheatsheet
+            .as_mut()
+            .and_then(|sheet| sheet.poll_drag(client, cursor, buttons));
+
         for (key, rect) in [
             (GUIDE_IN_CLIENT, guide_saved),
             (NOTEPAD_IN_CLIENT, notepad_saved),
             (ALARM_IN_CLIENT, alarm_saved),
+            (CHEATSHEET_IN_CLIENT, cheatsheet_saved),
         ] {
-            if rect.is_some() {
-                self.save_window_rect(cx, key, rect);
-            }
+            self.save_drag_release(cx, key, rect);
         }
         guide_moved
     }
@@ -316,6 +402,12 @@ impl Coordinator {
             Panel::Notepad,
             self.shown.guide,
         ))
+    }
+
+    fn save_drag_release(&mut self, cx: &AsyncApp, key: &str, released: Option<PhysicalRect>) {
+        if let Some(rect) = released {
+            self.save_window_rect(cx, key, Some(rect));
+        }
     }
 
     fn save_window_rect(&mut self, cx: &AsyncApp, key: &str, rect: Option<PhysicalRect>) {
@@ -469,6 +561,50 @@ impl Coordinator {
         })
     }
 
+    async fn sync_lab_import_banner(&mut self, cx: &mut AsyncApp, foreground: bool) {
+        use crate::ui::lab_import_banner::LabImportBannerWindow;
+
+        let Some((current, stage)) = self.attached.as_ref().zip(self.lab.guide()) else {
+            self.overlays.close_lab_import_banner(cx);
+            return;
+        };
+        if foreground || current.in_foreground() {
+            self.lab.clear_saved_guide();
+            self.overlays.close_lab_import_banner(cx);
+            return;
+        }
+        #[cfg(windows)]
+        let active = exile_platform::diag::foreground_window();
+        #[cfg(not(windows))]
+        let active = None;
+        let monitor = active
+            .and_then(|hwnd| window::monitor_rect(hwnd).ok())
+            .or_else(|| window::monitor_rect(current.game.hwnd).ok())
+            .unwrap_or(current.rect);
+        if let Some(banner) = &mut self.overlays.lab_import_banner {
+            if !banner.sync(cx, monitor, stage) {
+                self.overlays.close_lab_import_banner(cx);
+            }
+            return;
+        }
+        let tx = self.menu_tx.clone();
+        match LabImportBannerWindow::open(
+            cx,
+            monitor,
+            active.map_or(current.scale, game::dpi_scale),
+            stage,
+            || !current.in_foreground(),
+            move |id| {
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::DismissLabImportBanner(id)));
+            },
+        )
+        .await
+        {
+            Ok(banner) => self.overlays.lab_import_banner = banner,
+            Err(error) => log::warn!("미궁 가져오기 안내를 열지 못했습니다: {error:#}"),
+        }
+    }
+
     pub(super) async fn sync_panels(
         &mut self,
         cx: &mut AsyncApp,
@@ -497,6 +633,7 @@ impl Coordinator {
                     model.session.gem_pob_help_available(),
                 )
             });
+        self.sync_lab_import_banner(cx, foreground).await;
         let mut held = crate::ui::widgets::KeyHolds::default();
         if foreground && let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             held.menu = hook.escape_pressed_at();
@@ -831,11 +968,14 @@ impl Coordinator {
                 );
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+                popup.sync_input(cx, current.hook.as_deref(), quick_note);
                 raise_notices |= popup.place(
-                    cx,
-                    current.hook.as_deref(),
-                    quick_note,
                     current.rect,
+                    saved_in_client(
+                        &self.app_state.saved.value,
+                        CHEATSHEET_IN_CLIENT,
+                        current.rect,
+                    ),
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
                     || current.in_foreground(),
                 );
@@ -1206,6 +1346,160 @@ fn front_windows_keep_wheel_over_paged_note() {
     })
     .collect::<Vec<_>>();
     assert_eq!(leaks, vec![]);
+}
+
+#[cfg(windows)]
+#[test]
+fn cheatsheet_restores_a_release_between_polls_after_reopening() {
+    use super::user_window_tests::coordinator;
+    use crate::overlay::TestHwnd;
+    use exile_platform::hook::PrimaryPress;
+
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let mut cx = app.to_async();
+    let client = PhysicalRect {
+        x: 40,
+        y: 30,
+        width: 1200,
+        height: 800,
+    };
+    let open = |app: &mut gpui::TestAppContext, c: &mut Coordinator, client| {
+        let native = TestHwnd::hidden();
+        window::adopt(
+            native.hwnd(),
+            WindowMode::Passive,
+            Some(SurfaceKind::CheatSheet),
+        )
+        .unwrap();
+        let mut sheet = CheatSheetWindow::test_open(app, native.hwnd());
+        let saved = saved_in_client(&c.app_state.saved.value, CHEATSHEET_IN_CLIENT, client);
+        assert!(sheet.place(client, saved, 14, || true));
+        c.overlays.cheatsheet = Some(sheet);
+        native
+    };
+    let first = open(&mut app, &mut c, client);
+    let initial = window::outer_rect(first.hwnd()).unwrap();
+    let press = PrimaryPress {
+        point: PhysicalPoint {
+            x: initial.x + 20,
+            y: initial.y + 10,
+        },
+        time: 1,
+    };
+    c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+    let mut buttons = PrimaryButtons::default();
+    buttons.held = Some(press);
+    buttons.release(PhysicalPoint {
+        x: client.x + 120,
+        y: client.y + 60,
+    });
+    c.close_cheatsheet_at(&mut cx, Some((client, buttons)));
+
+    let moved = PhysicalRect {
+        x: 100,
+        y: 80,
+        ..client
+    };
+    let mut current = open(&mut app, &mut c, moved);
+    let restored = window::outer_rect(current.hwnd()).unwrap();
+    assert_eq!((restored.x, restored.y), (moved.x + 100, moved.y + 50));
+
+    let press = PrimaryPress {
+        point: restored.center(),
+        time: 2,
+    };
+    let drop = PhysicalPoint {
+        x: press.point.x + 25,
+        ..press.point
+    };
+    for cancelled in [false, true] {
+        c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+        buttons.held = Some(press);
+        c.poll_movers_at(&mut cx, Some(moved), Some(drop), buttons);
+        if cancelled {
+            buttons = PrimaryButtons::default();
+        }
+        c.close_cheatsheet_at(&mut cx, Some((moved, buttons)));
+        current = open(&mut app, &mut c, moved);
+        assert_eq!(window::outer_rect(current.hwnd()).unwrap(), restored);
+    }
+
+    for time in [3, 4] {
+        let press = PrimaryPress { time, ..press };
+        c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+        buttons.held = Some(press);
+        buttons.release(drop);
+    }
+    c.close_cheatsheet_at(&mut cx, Some((moved, buttons)));
+    current = open(&mut app, &mut c, moved);
+    assert_eq!(
+        window::outer_rect(current.hwnd()).unwrap().x,
+        restored.x + 50
+    );
+
+    let press = PrimaryPress { time: 5, ..press };
+    c.overlays.cheatsheet.as_mut().unwrap().start_drag(press);
+    buttons.held = Some(press);
+    buttons.release(drop);
+    c.poll_movers_at(&mut cx, Some(moved), Some(press.point), buttons);
+    c.close_cheatsheet(&mut cx);
+    current = open(&mut app, &mut c, moved);
+    assert_eq!(
+        window::outer_rect(current.hwnd()).unwrap().x,
+        restored.x + 75
+    );
+    c.close_cheatsheet(&mut cx);
+}
+
+#[cfg(windows)]
+#[test]
+fn losing_focus_keeps_completed_moves_but_cancels_the_held_press() {
+    use super::user_window_tests::coordinator;
+    use exile_platform::hook::PrimaryPress;
+
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let client = PhysicalRect {
+        x: -1200,
+        y: 30,
+        width: 1200,
+        height: 800,
+    };
+    let rect = PhysicalRect {
+        x: -1100,
+        y: 80,
+        width: 320,
+        height: 200,
+    };
+    c.guide_mover = WindowMover::always_clickable(Rc::default());
+    c.windows.guide_placement = Some(rect);
+    c.shown.guide = true;
+    let mut buttons = PrimaryButtons::default();
+    for time in 1..=3 {
+        let press = PrimaryPress {
+            point: rect.center(),
+            time,
+        };
+        c.guide_mover.start(press, Some(rect));
+        buttons.held = Some(press);
+        if time < 3 {
+            buttons.release(PhysicalPoint {
+                x: press.point.x + 20,
+                ..press.point
+            });
+        }
+    }
+    assert!(c.finish_movers_at(&mut app.to_async(), client, buttons));
+    assert!(!c.guide_mover.dragging());
+    let saved = saved_in_client(&c.app_state.saved.value, GUIDE_IN_CLIENT, client).unwrap();
+    assert_eq!(
+        saved,
+        PhysicalRect {
+            x: rect.x + 40,
+            ..rect
+        }
+    );
 }
 
 #[cfg(windows)]

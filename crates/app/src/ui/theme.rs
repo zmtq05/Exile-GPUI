@@ -409,6 +409,13 @@ impl Theme {
         }
     }
 
+    pub(crate) fn opaque(self) -> Theme {
+        Self {
+            overlay_opacity: 100,
+            ..self
+        }
+    }
+
     pub(crate) fn font(&self) -> gpui::Font {
         static TABULAR_DIGITS: std::sync::LazyLock<gpui::FontFeatures> =
             std::sync::LazyLock::new(|| {

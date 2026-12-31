@@ -38,6 +38,8 @@ use std::{
     rc::Rc,
 };
 
+pub(crate) const ACQUIRE_ON_SCREEN: &str = "acquire_popup";
+
 pub fn popup_rect(
     client: PhysicalRect,
     width: u32,
@@ -369,7 +371,7 @@ impl PopupPosition<'_> {
             .saved
             .value
             .window_rects
-            .get("acquire_popup")
+            .get(ACQUIRE_ON_SCREEN)
             .cloned()
             .map(Into::into);
         let mut rect = popup_rect(client, size.0, size.1, saved);
@@ -386,7 +388,7 @@ impl PopupPosition<'_> {
                 self.saved
                     .value
                     .window_rects
-                    .insert("acquire_popup".into(), rect.into());
+                    .insert(ACQUIRE_ON_SCREEN.into(), rect.into());
                 if self.saved.writable
                     && let Some(queue) = self.queue.borrow().as_ref()
                 {
@@ -543,6 +545,18 @@ impl AcquireWindow {
     pub fn dragging(&self) -> bool {
         self.drag.active()
     }
+    pub(crate) fn poll_release(
+        &mut self,
+        client: PhysicalRect,
+        buttons: PrimaryButtons,
+    ) -> Option<PhysicalRect> {
+        let (moved, true) = self.drag.sample(client, None, buttons)? else {
+            return None;
+        };
+        let (width, height) = self.measured.get();
+        Some(popup_rect(client, width, height, Some(moved)))
+    }
+
     fn set_visible(&self, visible: bool) -> bool {
         let hwnd = self.window.hwnd();
         if visible {
@@ -749,12 +763,11 @@ mod tests {
             buttons,
         );
         assert_eq!((dropped.x, dropped.y), (-800, 50));
-        assert!(drag.active());
+        assert!(!drag.active());
         assert_eq!(
             position.layout(client, (160, 80), &mut drag, None, buttons),
             dropped
         );
-        assert!(!drag.active());
         assert_eq!(latest, Some(1), "the release is the first save request");
         queue.borrow_mut().take().unwrap().shutdown();
         let done = rx.try_recv().unwrap();
