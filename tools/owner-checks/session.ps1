@@ -90,7 +90,7 @@ function Get-CheckReportText($Session) {
             else { '통과' }
     }
     $report = foreach ($line in $Session.Template) {
-        $line = $line -replace '\]\((development|usage)\.md#', ('](' + $Session.DocPrefix + '$1.md#')
+        $line = $line -replace '\]\((manual)\.md#', ('](' + $Session.DocPrefix + '$1.md#')
         if ($line -eq '|  |  |') {
             "| $($Session.Date) | $($Session.AppCommit) |"
         } elseif ($line -match '^\| ([^|]+) \|' -and $results.ContainsKey(($Matches[1] -replace '`'))) {
@@ -131,7 +131,7 @@ function Open-CheckSession {
         [ValidatePattern('\A(unknown|local|[a-f0-9]{4,64})\z')][string]$AppCommit = 'unknown'
     )
     $ErrorActionPreference = 'Stop'
-    $template = Get-Content -LiteralPath (Join-Path $Root 'docs/owner-checks-todo.md')
+    $template = Get-Content -LiteralPath (Join-Path $Root 'docs/testing/owner-checks-todo.md')
     $rows = foreach ($line in $template) {
         if ($line -match '^\| ([^|]+) \|.*\| (?:\[미검증\] )?\|$') { $Matches[1] -replace '`' }
     }
@@ -157,7 +157,7 @@ function Open-CheckSession {
         }
     })
     $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
-    $docs = [IO.Path]::GetRelativePath($dir, (Join-Path $Root 'docs')).Replace('\','/')
+    $docs = [IO.Path]::GetRelativePath($dir, (Join-Path $Root 'docs/testing')).Replace('\','/')
     $session = [pscustomobject]@{
         StatePath = Join-Path $dir 'session.json'
         ReportPath = Join-Path $dir 'owner-checks-todo.md'

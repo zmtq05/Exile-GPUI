@@ -1,4 +1,4 @@
-"""Replay the pinned Linux benchmarks from docs/perf-baseline.md.
+"""Replay the pinned Linux benchmarks from docs/testing/performance.md.
 
 Select any of CACHE + SCHEMA, ESSENCES, MAPS and PREVIOUS in the environment.
 Use DIRECT=1 for direct Node execution including routes. The default uses npm.

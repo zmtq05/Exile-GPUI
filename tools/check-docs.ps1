@@ -221,72 +221,7 @@ function Get-CodeMatch {
 }
 
 # Check 4: Facts restated in docs must match the code that owns them
-$usageRel = 'docs/usage.md'
-$usageText = Read-RepoText $usageRel
-
-# 4a. Every tray menu label in crates/app/src/tray.rs is listed in docs/usage.md
-$trayRel = 'crates/app/src/tray.rs'
-$trayText = Read-RepoText $trayRel
-$copyRel = 'crates/app/src/copy.rs'
-$copyText = Read-RepoText $copyRel
-$namesRel = 'crates/core/src/names.rs'
-$namesText = Read-RepoText $namesRel
-$sources = @{
-    action = Get-CodeMatch $copyRel $copyText '(?ms)^pub\(crate\) mod action\s*\{(.*?)^\}' 'mod action'
-    feature = (Get-CodeMatch $copyRel $copyText '(?ms)^pub\(crate\) mod feature\s*\{(.*?)^\}' 'mod feature') + $namesText
-}
-
-function Test-TrayMenu([string]$TrayText, [string]$Row) {
-    $items = [regex]::Matches($TrayText, '(?<!let\s+status_item\s*=\s*)\bmenu\.item\s*\(\s*("[^"]*"|[^,]+),')
-    $count = Get-CodeMatch $trayRel $TrayText 'struct MenuIds(?:<[^>]+>)?\(\[[^;]+;\s*(\d+)\]' 'MenuIds count'
-    if ($items.Count -ne $count) {
-        Add-CheckError "${trayRel}: expected $count menu constructors, found $($items.Count)"
-    }
-    $labels = foreach ($item in $items) {
-        $arg = $item.Groups[1].Value.Trim()
-        if ($arg -cmatch '^"([^"]+)"$') {
-            $Matches[1]
-        } elseif ($arg -cmatch '^(action|feature)::(\w+)$') {
-            $source = $sources[$Matches[1]]
-            $pattern = '(?m)^\s*(?:pub const {0}:\s*&str\s*=|{0}\s*=\s*\w+:)\s*"([^"]+)"' -f $Matches[2]
-            Get-CodeMatch $trayRel $source $pattern $arg
-        } else {
-            Add-CheckError "${trayRel}: unresolved tray label '$arg'"
-        }
-    }
-    # 구분선 설명 뒤의 예시나 '설정 폴더 열기'의 일부가 별도 메뉴로 인정되지 않게 한다.
-    $documented = ($Row -split '\s+\(·', 2)[0] -split '[,·().]' | ForEach-Object { $_.Trim() -creplace '^PoE2\s+', '' }
-    foreach ($label in $labels) {
-        if ($label -and $documented -cnotcontains $label) {
-            Add-CheckError "${usageRel}: tray menu row is missing '$label' from $trayRel"
-        }
-    }
-}
-$trayRow = Get-CodeMatch $usageRel $usageText '(?m)^\|\s*알림 영역\(트레이\) 메뉴\s*\|([^\r\n|]+)\|' 'tray menu row'
-if ($trayRow) { Test-TrayMenu $trayText $trayRow }
-
-# 4b. Hold times in the usage table match the ESC constant and Timing defaults
-$dispatchRel = 'crates/platform/src/hook/dispatch.rs'
-$dispatchText = Read-RepoText $dispatchRel
-$settingsRel = 'crates/core/src/settings/mod.rs'
-$settingsText = Read-RepoText $settingsRel
-$holdFacts = @(
-    @{ Value = (Get-CodeMatch $settingsRel $settingsText 'impl Default for Timing\s*\{[^}]*?\bguide_hint_hold_ms:\s*(\d+)' 'Timing default guide_hint_hold_ms'); Format = '`Tab` (길게, 기본 {0}ms)' },
-    @{ Value = (Get-CodeMatch $dispatchRel $dispatchText 'const ESC_HOLD_MS: u32 = (\d+);' 'ESC_HOLD_MS'); Format = '길게({0}ms): 퀵메뉴' }
-)
-$longPress = Get-CodeMatch $settingsRel $settingsText 'impl Default for Timing[\s\S]*?long_press_ms:\s*(\d+)' 'Timing default long_press_ms'
-if ($longPress) {
-    $holdFacts += @{ Value = ([int]$longPress / 1000).ToString([System.Globalization.CultureInfo]::InvariantCulture); Format = '(길게, 기본 {0}초)' }
-}
-foreach ($fact in $holdFacts) {
-    if ($null -eq $fact.Value) { continue }
-    $expected = [string]::Format($fact.Format, $fact.Value)
-    if (-not $usageText.Contains($expected)) {
-        Add-CheckError "${usageRel}: expected '$expected' to match the code value"
-    }
-}
-
-# 4c. The PoE2 hint notice names the same upstream commit that hints.rs downloads from
+# 4a. The PoE2 hint notice names the same upstream commit that hints.rs downloads from
 $hintsRel = 'crates/datapack-build/src/hints.rs'
 $hintsSha = Get-CodeMatch $hintsRel (Read-RepoText $hintsRel) 'Lailloken/Exile-UI/([0-9a-f]{40})/' 'upstream Exile-UI commit in RAW_BASE'
 $hintsNoticeRel = 'tools/datapack/hints/poe2/NOTICE-Exile-UI-hints.txt'
@@ -295,7 +230,7 @@ if ($hintsSha -and $hintsNoticeSha -and $hintsSha -ne $hintsNoticeSha) {
     Add-CheckError "${hintsNoticeRel}: reference commit $hintsNoticeSha does not match $hintsRel ($hintsSha)"
 }
 
-# 4d. Toolchain channel in living docs
+# 4b. Toolchain channel in living docs
 $toolchainRel = 'rust-toolchain.toml'
 $channel = Get-CodeMatch $toolchainRel (Read-RepoText $toolchainRel) '(?m)^channel\s*=\s*"([^"]+)"' 'toolchain channel'
 if ($channel) {
@@ -310,45 +245,6 @@ if ($channel) {
     }
 }
 
-# 4e. 캠페인 초기화의 누름 시간과 조작 위치
-$timerSection = Get-CodeMatch $usageRel $usageText '(?ms)^### 캠페인 타이머\r?\n(.*?)(?=^##|\z)' '캠페인 타이머'
-$holdRel = 'crates/app/src/ui/widgets/hold_confirm.rs'
-$holdMs = Get-CodeMatch $holdRel (Read-RepoText $holdRel) 'const HOLD_DURATION: Duration = Duration::from_millis\((\d+)\)' 'HOLD_DURATION'
-$seconds = ([int]$holdMs / 1000).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-if ($timerSection -match '퀵메뉴[^.\r\n]*(타이머|초기화)' -or
-    $timerSection -notmatch "(?<![\d.])$([regex]::Escape($seconds))초") {
-    Add-CheckError "${usageRel}: 퀵메뉴의 초기화 안내를 지우고 타이머 버튼의 우클릭 ${seconds}초 조작을 안내하세요."
-}
-
-$hotkeyRel = 'crates/core/src/settings/hotkey.rs'
-$hotkeyText = Read-RepoText $hotkeyRel
-function Test-OptionalHotkeys([string]$HotkeyText, [string]$Row) {
-    $impl = Get-CodeMatch $hotkeyRel $HotkeyText '(?ms)^impl Default for Hotkeys\s*\{(.*?)^\}' 'impl Default for Hotkeys'
-    if (-not $impl) { return }
-    $fields = Get-CodeMatch $hotkeyRel $impl '(?m)^[ \t]+(?:Hotkeys|Self)\s*\{([^{}]+)\}' 'Hotkeys default fields'
-    if (-not $fields) { return }
-    $optional = [regex]::Matches($fields, '(?m)^\s*(\w+)\s*:\s*None\s*(?:,|$)')
-    if (-not $optional.Count) {
-        Add-CheckError "${hotkeyRel}: no None fields found in Hotkeys::default"
-        return
-    }
-
-    $list = Get-CodeMatch $usageRel $Row '`\[hotkeys\]`에서\s+(`\w+`(?:,\s*`\w+`)*)(?:을|를)\s' '선택 단축키 목록'
-    if (-not $list) { return }
-    $remaining = [System.Collections.Generic.HashSet[string]]::new()
-    foreach ($field in $optional) { [void]$remaining.Add($field.Groups[1].Value) }
-    foreach ($key in ($list.Replace('`', '') -split ',\s*')) {
-        if (-not $remaining.Remove($key)) {
-            Add-CheckError "${usageRel}: unexpected or duplicate optional hotkey '$key'"
-        }
-    }
-    foreach ($key in $remaining) {
-        Add-CheckError "${usageRel}: missing optional hotkey '$key' from $hotkeyRel"
-    }
-}
-$optionalRow = Get-CodeMatch $usageRel $usageText '(?m)^\|\s*선택 단축키 \(기본 미지정\)\s*\|([^\r\n|]+)\|' '선택 단축키'
-if ($optionalRow) { Test-OptionalHotkeys $hotkeyText $optionalRow }
-
 # Check 5: SSoT document bloat and sprawl guards
 foreach ($forbiddenDir in @('docs\archive', 'docs\plans')) {
     $forbiddenPath = Join-Path $repoRoot $forbiddenDir
@@ -357,23 +253,28 @@ foreach ($forbiddenDir in @('docs\archive', 'docs\plans')) {
     }
 }
 
-$allowedDocsRootFiles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-$allowedDocsRootList = @('development.md', 'guide-glossary.md', 'notices.md', 'owner-checks-todo.md', 'dot-review-publisher.md', 'perf-baseline.md', 'usage.md')
-foreach ($name in $allowedDocsRootList) {
-    [void]$allowedDocsRootFiles.Add($name)
+# 사용자 문서는 docs/user에, 개발 문서는 하는 일에 맞는 폴더에 둔다. 새 문서는 docs/README.md 목록에도 넣는다.
+$allowedDocs = [ordered]@{
+    ''        = @('README.md')
+    'user'    = @('notices.md')
+    'develop' = @('app-files.md', 'build.md', 'guide-glossary.md', 'upstream-differences.md')
+    'testing' = @('capture-latency.md', 'manual.md', 'owner-checks-todo.md', 'performance.md', 'simulation.md', 'ui.md')
+    'release' = @('app.md', 'datapack.md')
+    'ci'      = @('dot-review-publisher.md')
 }
-if (Test-Path -LiteralPath $docsDir) {
-    foreach ($f in (Get-ChildItem -LiteralPath $docsDir -Filter '*.md' -File)) {
-        if (-not $allowedDocsRootFiles.Contains($f.Name)) {
-            Add-CheckError "SSoT guard: unexpected root doc 'docs/$($f.Name)' (allowed: $($allowedDocsRootList -join ', '))"
-        }
+foreach ($f in (Get-ChildItem -LiteralPath $docsDir -Recurse -Filter '*.md' -File)) {
+    $folder = [System.IO.Path]::GetRelativePath($docsDir, $f.DirectoryName).Replace('\', '/')
+    if ($folder -eq '.') { $folder = '' }
+    # designs의 개수와 크기는 아래에서 따로 검사한다.
+    if ($folder -ne 'designs' -and $allowedDocs[$folder] -notcontains $f.Name) {
+        Add-CheckError "SSoT guard: unexpected doc '$(ConvertTo-RepoRelative $f.FullName)' (see docs/README.md for where docs go; update tools/check-docs.ps1 to add one)"
     }
 }
 
 $sizeBudgets = [ordered]@{
     'AGENTS.md'                 = 2048
     'README.md'                 = 25600
-    'docs\owner-checks-todo.md' = 8192
+    'docs\testing\owner-checks-todo.md' = 8192
 }
 $sizeSummary = [System.Collections.Generic.List[string]]::new()
 foreach ($entry in $sizeBudgets.GetEnumerator()) {

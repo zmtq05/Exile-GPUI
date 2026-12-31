@@ -281,7 +281,7 @@ class CiPolicyTest(unittest.TestCase):
             ([".github/scripts/ci_policy.py"], {"python"}),
             (["tools/release/package.ps1"], {"python"}),
             (["tools/demo.ps1"], {"docs", "demo"}),
-            (["docs/owner-checks-todo.md"], {"docs", "links", "owner"}),
+            (["docs/testing/owner-checks-todo.md"], {"docs", "links", "owner"}),
             (["tools/owner-checks.ps1"], {"docs", "owner"}),
             (["tools/owner-checks/steps.json"], {"docs", "owner"}),
             (["tools/owner-checks/session.ps1"], {"docs", "owner"}),
@@ -293,9 +293,9 @@ class CiPolicyTest(unittest.TestCase):
             (["tools/extract/src/config.ts"], {"extract"}),
             (["crates/app/src/main.rs"], {"app"}),
             (["crates/platform/tests/unit/log_reader.rs"], {"app"}),
-            (["crates/app/src/tray.rs"], {"app", "docs", "links", "formal"}),
-            (["crates/core/src/names.rs"], {"rust", "app", "docs", "links"}),
-            (["crates/core/src/settings/hotkey.rs"], {"rust", "app", "docs", "links"}),
+            (["crates/app/src/tray.rs"], {"app", "formal"}),
+            (["crates/core/src/names.rs"], {"rust", "app"}),
+            (["crates/core/src/settings/hotkey.rs"], {"rust", "app"}),
             (["crates/core/src/timer.rs"], {"rust", "app", "formal"}),
             (["crates/core/src/stash_ninja/tab.rs"], {"rust", "app", "market"}),
             (["crates/core/src/stash_ninja/view.rs"], {"rust", "app"}),
@@ -306,7 +306,7 @@ class CiPolicyTest(unittest.TestCase):
             ([".agents/skills/gpui-test/SKILL.md"], {"docs", "links"}),
             ([".agents/skills/overlay-pipeline/SKILL.md"], {"docs", "links"}),
             ([".agents/skills/overlay-pipeline/spec/OverlayPipeline.cfg"], {"formal"}),
-            (["docs/usage.md", "tools/demo.ps1", "tools/extract/package.json"],
+            (["docs/develop/build.md", "tools/demo.ps1", "tools/extract/package.json"],
              {"docs", "links", "demo", "extract"}),
         ]:
             with self.subTest(paths=paths):
@@ -365,7 +365,7 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_changed_files(self):
         for paths, expected in [
-            ([b"docs/usage.md"], (False, False, False)),
+            ([b"docs/develop/build.md"], (False, False, False)),
             ([b"guide/route.json"], (True, False, False)),
             ([b"guide-poe2/act-6.toml"], (True, True, False)),
             ([b"guide-poe2/act-5.toml"], (True, False, False)),
@@ -373,7 +373,7 @@ class CiPolicyTest(unittest.TestCase):
             ([b"crates/datapack-build/tests/fixtures/cargo_page.json"], (True, False, False)),
             ([b"tools/extract/src/tables.ts"], (False, False, True)),
             ([b"tools/extract/vendor/db.json"], (True, True, True)),
-            ([b"crates/app/src/app.rs", b"docs/usage.md"], (False, True, False)),
+            ([b"crates/app/src/app.rs", b"docs/develop/build.md"], (False, True, False)),
             ([b"guide/x", b"crates/core/src/lib.rs"], (True, True, False)),
             ([b".github/workflows/ci.yml"], (True, True, True)),
             ([b"new-tool"], (True, True, False)),
