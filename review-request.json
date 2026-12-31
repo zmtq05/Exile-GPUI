@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "e7a35e09dfc2ab0582e57c17dfc275d1",
-  "pr_number": 456,
-  "head_sha": "7b6d03b9e49c197a83616fbc371aec5f85139b17",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7b6d03b`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/panels.rs",
-      "line": 314,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 드래그 직후 닫으면 치트시트 위치가 저장되지 않습니다**\n\n치트시트를 드래그해 버튼을 놓고 다음 위치 확인 전에 ESC를 누르면, 닫기가 먼저 처리되면서 드래그 상태가 제거됩니다. 이미 완료된 드래그의 종료 좌표도 저장되지 않아 치트시트를 다시 열면 이전 위치나 중앙에 표시됩니다."
-    }
-  ]
+  "request_id": "547a659f25d2c184f35ee5cae76bbd5d",
+  "pr_number": 453,
+  "head_sha": "3c37ba87d08df8b2b3c0e8cb6ae4ef865f76dda0",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3c37ba8`\n\n이전 수정은 유지됐습니다. 새 지적은 없습니다.",
+  "comments": []
 }
