@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "c3e7bcd9cecbc3219d2f059bc84d77f9",
-  "pr_number": 453,
-  "head_sha": "ca4dbf5f602f7740ba76224b6c69bac44aee2ea1",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ca4dbf5`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "request_id": "6b0a2bb7df184d7588650fbd44c20f88",
+  "pr_number": 454,
+  "head_sha": "a60d21b64dea55b2076f9c7514df32bfb0864fca",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a60d21b`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
   "comments": [
     {
-      "path": "crates/app/src/app/coordinator/lab.rs",
-      "line": 158,
+      "path": "crates/app/src/window_mover.rs",
+      "line": 140,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 저장 중 가져오기를 취소하면 이전 미궁 지도가 남습니다**\n\n저장 작업이 가져오기 토큰을 확인한 뒤 `Saved` 이벤트를 보내기 전에 배너를 닫으면, 취소 후에도 파일 저장이 완료될 수 있습니다. 이후 `Saved` 이벤트가 무시되므로 새 지도 파일이 저장됐는데도 다음 재로드까지 이전 지도나 빈 화면이 표시됩니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 드래그 직후 다시 클릭하면 마지막 이동 위치가 사라집니다**\n\n버튼을 놓고 다음 창 위치 갱신 전에 같은 드래그 손잡이를 다시 누르면, 두 번째 드래그 시작이 첫 번째 드래그 상태를 덮어씁니다. 이미 기록된 첫 번째 버튼 해제 좌표를 적용하지 못하므로 두 번째 클릭에서 마우스를 움직이지 않아도 창이 첫 번째 드래그의 실제 종료 위치에 정착하지 않습니다."
     }
   ]
 }
