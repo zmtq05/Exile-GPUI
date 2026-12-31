@@ -1,5 +1,6 @@
 use crate::ui::widgets::Pressable as _;
 use exile_core::settings::OverlayKind;
+use exile_core::state::SLOT_COUNT;
 use gpui::{
     ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, SharedString,
     Subscription, Window, div, point, prelude::*, px,
@@ -20,7 +21,6 @@ const ADD_POB: &str = "PoB 붙여넣어 슬롯 추가";
 const ADDING: &str = "붙여넣는 중…";
 const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
-const SLOTS: usize = 9;
 
 const WIDTH: f32 = 300.;
 const ROW_PADDING_Y: f32 = 5.;
@@ -111,7 +111,7 @@ impl Render for GuideSelect {
         let mut rows = session.guide_slot_summaries();
         rows.retain(|row| row.occupied);
         rows.sort_by_key(|row| session.slot_rank(row.number));
-        let full = rows.len() >= SLOTS;
+        let full = rows.len() >= usize::from(SLOT_COUNT);
         let occupied_slots: Vec<_> = rows.iter().map(|row| row.number).collect();
         if self.occupied_slots != occupied_slots {
             self.reset_scroll();
@@ -129,7 +129,7 @@ impl Render for GuideSelect {
             feature::SLOT_SELECT,
             widgets::CloseAction::new("guide-close", send(GuideSelectEvent::Close)),
         )
-        .subtitle(format!("{}/{SLOTS}", rows.len()));
+        .subtitle(format!("{}/{SLOT_COUNT}", rows.len()));
         if session.guide_paused() {
             close = close.trailing(
                 widgets::ledger_tag("가이드 일시정지", theme.colors.warning_text, theme, scale)
