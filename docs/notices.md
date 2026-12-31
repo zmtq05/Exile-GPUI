@@ -27,7 +27,7 @@ Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [L
 
 ## README 화면 그림
 
-`docs/images/`의 그림은 앱의 UI 갤러리로 그렸습니다. `image-guide.png`는 데이터 팩에 있는 [Exile-UI](https://github.com/Lailloken/Exile-UI) 이미지 가이드(MIT)를 표시한 화면이며, 배경은 **Grinding Gear Games(GGG)** 게임 화면입니다.
+`docs/images/`의 그림은 앱의 UI 갤러리로 그렸습니다. `image-guide.jpg`는 데이터 팩에 있는 [Exile-UI](https://github.com/Lailloken/Exile-UI) 이미지 가이드(MIT)를 표시한 화면이며, 배경은 **Grinding Gear Games(GGG)** 게임 화면입니다.
 
 ## 제3자 크레이트 고지
 
