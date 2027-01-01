@@ -49,15 +49,9 @@ for skill in "$@"; do
     fi
 done
 
-pin=tools/check-formal-models.sh
+source tools/tlc/prepare.sh
+prepare_tlc "$work"
 jar="$work/tla2tools.jar"
-if [[ -n ${TLA2TOOLS:-} ]]; then
-    cp -- "$TLA2TOOLS" "$jar"
-else
-    curl --proto '=https' --fail --silent --show-error --location --retry 3 \
-        --connect-timeout 10 --max-time 60 -o "$jar" "$(sed -n 's/^url=//p' "$pin")"
-fi
-printf '%s  %s\n' "$(sed -n 's/^sha256=//p' "$pin")" "$jar" | sha256sum --strict --check >/dev/null
 
 if [[ $mode == --mutations || $mode == --boundaries ]]; then
     "$python" - "$work" "$mode" "$@" <<'PY'
@@ -68,6 +62,9 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 
+sys.path.insert(0, "tools/formal-traces")
+from trace_config import active_rules
+
 work = Path(sys.argv[1]).resolve()
 mode, *skills = sys.argv[2:]
 clean = "Model checking completed. No error has been found."
@@ -76,18 +73,6 @@ expected = {
     "action": ("PROPERTY", 13, "Action property {} is violated."),
     "temporal": ("PROPERTY", 13, "Temporal properties were violated."),
 }
-
-def active_rules(config):
-    section = None
-    for line in config.splitlines():
-        items = line.partition("\\*")[0].split()
-        if not items:
-            continue
-        if items[0].isupper():
-            section = items.pop(0)
-        if section in {"INVARIANT", "INVARIANTS", "PROPERTY", "PROPERTIES"}:
-            for name in items:
-                yield ("INVARIANT" if section.startswith("INV") else "PROPERTY", name)
 
 def check(source, model, config, label, code, diagnostic, wrapper=None):
     with TemporaryDirectory(dir=work) as tmp:
@@ -98,8 +83,7 @@ def check(source, model, config, label, code, diagnostic, wrapper=None):
             source.write_text(wrapper)
         (path / "test.cfg").write_text(config + "\n")
         run = subprocess.run(
-            ["java", "-Xmx512m", "-XX:+UseParallelGC", f"-Djava.io.tmpdir={tmp}",
-             "-cp", work / "tla2tools.jar", "tlc2.TLC", "-workers", "1", "-fp", "0",
+            ["java", f"-Djava.io.tmpdir={tmp}", "-cp", work / "tla2tools.jar", "@../tlc.args",
              "-config", "test.cfg", source.name],
             cwd=path, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
@@ -201,6 +185,12 @@ import sys
 import tomllib
 
 skill, negative, plan, module = sys.argv[1:]
+sys.path.insert(0, str(Path(plan).parents[1]))
+from trace_config import missing_trace_properties
+
+config = Path(module + ".cfg").read_text()
+if missing := missing_trace_properties(config):
+    sys.exit(f"{skill}: missing trace properties: {', '.join(sorted(missing))}")
 cases = json.loads(Path(f"../{skill}.json").read_text())
 if len(cases) < 5 or not all(cases.values()):
     sys.exit(f"{skill}: missing scenarios or empty trace")
@@ -304,8 +294,7 @@ if negative == "true":
         checks.append(rf'    /\ ((traceName = {tla(case)} /\ traceIndex = {step}) =>')
         checks.append(rf'         ~ENABLED Observe([RustEvent EXCEPT !.after = {tla(changed)}]))')
     Path("TraceControls.tla").write_text("\n".join([*checks, "====", ""]))
-    Path("TraceControls.cfg").write_text(Path(module + ".cfg").read_text() +
-                                         "\nINVARIANT ControlsRejected\n")
+    Path("TraceControls.cfg").write_text(config + "\nINVARIANT ControlsRejected\n")
 
     with Path("invalid-at").open("w", newline="\n") as pending:
         for number, (case, step, changed) in enumerate(probes):
@@ -320,8 +309,8 @@ PY
         replay() {
             local module=$1 meta
             meta=$(mktemp -d ./tlc-meta.XXXXXXXX) || return 1
-            java -Xmx512m -XX:+UseParallelGC -Djava.io.tmpdir="$PWD" -cp "$jar" \
-                tlc2.TLC -workers 1 -fp 0 -metadir "$meta" -config "$module.cfg" "$module.tla" 2>&1 | tr -d '\r' >tlc.log
+            java -Djava.io.tmpdir="$PWD" -cp "$jar" @../tlc.args \
+                -metadir "$meta" -config "$module.cfg" "$module.tla" 2>&1 | tr -d '\r' >tlc.log
         }
         checked=$name
         if "$negative"; then checked=TraceControls; fi
@@ -377,7 +366,6 @@ awk '{ scenarios += $1; events += $2; fields += $3 }
     "$work"/*/counts
 
 if [[ $mode == --check ]]; then
-    cargo build --locked -p datapack-build --bin datapack-build
     cd "$root/log-campaign-map"
-    TLA2TOOLS="$jar" "$python" -m unittest -v test_map_log test_replay_map_log test_trace_controls
+    TLA2TOOLS="$jar" EXILE_TRACE_CHECK=1 "$python" -m unittest -v test_map_log test_replay_map_log test_trace_controls
 fi

@@ -62,16 +62,19 @@ def trials(window):
 
 
 def setup(work):
-    pin = (ROOT / "tools/check-formal-models.sh").read_text(encoding="utf-8")
-    digest = re.search(r"^sha256=([0-9a-f]{64})$", pin, re.M)
+    tools = ROOT / "tools/tlc"
+    try:
+        digest, _ = (tools / "tla2tools.pin").read_text(encoding="ascii").split()
+    except ValueError as error:
+        raise Invalid("invalid tla2tools.pin") from error
     source = Path(os.environ.get("TLA2TOOLS", ROOT / "target/formal-checks/tla2tools.jar"))
     require(source.is_file(), "set TLA2TOOLS to the pinned local jar (offline replay)")
     jar = work / "tla2tools.jar"
     shutil.copyfile(source, jar)
     with jar.open("rb") as f:
-        require(digest and hashlib.file_digest(f, "sha256").hexdigest() == digest[1],
+        require(hashlib.file_digest(f, "sha256").hexdigest() == digest,
                 "TLC jar checksum mismatch")
-    for source in (ROOT / ".agents/skills/log-campaign-map/spec/LogCampaignMap.tla",
+    for source in (tools / "tlc.args", ROOT / ".agents/skills/log-campaign-map/spec/LogCampaignMap.tla",
                    HERE / "MapLogTrace.tla", HERE / "MapLogTrace.cfg"):
         shutil.copyfile(source, work / source.name)
 
@@ -95,8 +98,7 @@ def run_tlc(work, windows):
         + "\n====\n", encoding="ascii")
     with tempfile.TemporaryDirectory(dir=work) as meta:
         result = subprocess.run(
-            ["java", "-Xmx512m", "-XX:+UseParallelGC", f"-Djava.io.tmpdir={work}",
-             "-cp", "tla2tools.jar", "tlc2.TLC", "-workers", "1", "-fp", "0",
+            ["java", f"-Djava.io.tmpdir={work}", "-cp", "tla2tools.jar", "@tlc.args",
              "-metadir", meta, "-config", "MapLogTrace.cfg", "MapLogTrace.tla"],
             cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )

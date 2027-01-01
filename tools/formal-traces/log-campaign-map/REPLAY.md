@@ -4,7 +4,7 @@
 
 ## 실행
 
-저장소 루트에서 Python 3.11 이상과 Java 21을 사용한다. `TLA2TOOLS`에 로컬 JAR 경로를 지정한다. 지정하지 않으면 `target/formal-checks/tla2tools.jar`를 찾는다. [모델 검사 스크립트](../../check-formal-models.sh)의 SHA-256과 일치해야 한다. 재생 중에는 다운로드하거나 Cargo를 실행하지 않는다. 원본 로그와 팩의 이름 표도 필요 없다.
+저장소 루트에서 Python 3.11 이상과 Java 21을 사용한다. `TLA2TOOLS`에 로컬 JAR 경로를 지정한다. 지정하지 않으면 `target/formal-checks/tla2tools.jar`를 찾는다. JAR의 SHA-256은 [모델 검사에 쓰는 값](../../tlc/tla2tools.pin)과 일치해야 한다. 재생 중에는 다운로드하거나 Cargo를 실행하지 않는다. 원본 로그와 팩의 이름 표도 필요 없다.
 
 세 규칙을 모두 포함한 [합성 JSON](synthetic-v1.json)으로 먼저 실행한다. 다른 보고서는 `report`에 그 경로를 지정한다.
 

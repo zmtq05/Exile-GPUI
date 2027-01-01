@@ -1,9 +1,13 @@
+from functools import cache
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import replay_map_log as replay
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -35,19 +39,36 @@ def names_file(areas):
     return json.dumps(data, ensure_ascii=False).encode()
 
 
+@cache
+def datapack_binary():
+    command = ["cargo", "build", "--locked", "-p", "datapack-build",
+               "--bin", "datapack-build", "--message-format=json-render-diagnostics"]
+    if os.environ.get("EXILE_TRACE_CHECK") != "1":
+        command.append("--offline")
+    build = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, check=True)
+    binary, = [
+        artifact["executable"] for line in build.stdout.splitlines()
+        if (artifact := json.loads(line)).get("executable")
+        and artifact["target"]["name"] == "datapack-build"
+    ]
+    return binary
+
+
+class ReplayPinTest(unittest.TestCase):
+    def test_malformed_pin_reports_the_pin_file(self):
+        report = Path(__file__).with_name("synthetic-v1.json")
+        with (
+            patch("sys.argv", ["replay_map_log.py", str(report)]),
+            patch.object(Path, "read_text", return_value="digest-only"),
+            self.assertRaisesRegex(SystemExit, r"invalid tla2tools\.pin"),
+        ):
+            replay.main()
+
+
 class CliTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        build = subprocess.run(
-            ["cargo", "build", "--locked", "--offline", "-p", "datapack-build",
-             "--bin", "datapack-build", "--message-format=json-render-diagnostics"],
-            cwd=ROOT, stdout=subprocess.PIPE, check=True,
-        )
-        cls.binary, = [
-            artifact["executable"] for line in build.stdout.splitlines()
-            if (artifact := json.loads(line)).get("executable")
-            and artifact["target"]["name"] == "datapack-build"
-        ]
+        cls.binary = datapack_binary()
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
