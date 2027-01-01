@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry};
-use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -14,6 +13,7 @@ use super::items::{BaseEntry, Items};
 use super::meta::{DATAPACK_FORMAT, Meta};
 use super::names::Names;
 use super::rewards::QuestRewards;
+use super::table_files;
 use super::tree_index::{Orbits, TreeChanges, TreeIndex};
 use super::vendor::VendorRewards;
 use crate::game::Game;
@@ -319,10 +319,7 @@ fn read_json<T: DeserializeOwned>(dir: &Path, meta: &Meta, relative: &str) -> Re
     let file = dir.join(relative);
     let text = read_text(&file)?;
     if let Some(expected) = meta.files.get(relative) {
-        let mut actual = String::with_capacity(64);
-        for byte in Sha256::digest(text.as_bytes()) {
-            write!(actual, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
-        }
+        let actual = crate::sha256_hex(Sha256::digest(text.as_bytes()));
         if !super::meta::hash_matches(expected, &actual) {
             return Err(LoadError::Invalid {
                 file,
@@ -403,21 +400,21 @@ impl DataPack {
         })?;
         let (names, quest_rewards, gems, items): (Names, _, Gems, Items) =
             thread::scope(|scope| {
-                let load_items = || read_object(dir, &meta, "game/items.json");
+                let load_items = || read_object(dir, &meta, table_files::ITEMS);
                 let items_task = (meta.game == Game::Poe2
                     && meta.format_version >= 3
                     && thread::available_parallelism().is_ok_and(|cpus| cpus.get() > 1))
                 .then(|| thread::Builder::new().spawn_scoped(scope, load_items).ok())
                 .flatten();
-                let names = read_object(dir, &meta, "game/names.json")?;
+                let names = read_object(dir, &meta, table_files::NAMES)?;
                 let quest_rewards = match meta.game {
-                    Game::Poe1 => read_object(dir, &meta, "game/quest_rewards.json")?,
+                    Game::Poe1 => read_object(dir, &meta, table_files::QUEST_REWARDS)?,
                     Game::Poe2 => QuestRewards::default(),
                 };
                 #[derive(serde::Deserialize)]
                 #[serde(transparent)]
                 struct GemTable(#[serde(deserialize_with = "super::named_table")] Gems);
-                let GemTable(gems) = read_json(dir, &meta, "game/gems.json")?;
+                let GemTable(gems) = read_json(dir, &meta, table_files::GEMS)?;
                 let items = match items_task {
                     Some(task) => task
                         .join()
@@ -427,14 +424,14 @@ impl DataPack {
                 };
                 Ok::<_, LoadError>((names, quest_rewards, gems, items))
             })?;
-        let regex_ko = read_optional(dir, &meta, "game/regex_ko.json")?.unwrap_or_default();
-        let gem_tiers = if meta.game == Game::Poe2 && meta.files.contains_key("game/gem_tiers.json")
-        {
-            read_json(dir, &meta, "game/gem_tiers.json")?
-        } else {
-            BTreeMap::new()
-        };
-        let passive_names = read_optional(dir, &meta, "game/passives.json")?.unwrap_or_default();
+        let regex_ko = read_optional(dir, &meta, table_files::REGEX_KO)?.unwrap_or_default();
+        let gem_tiers =
+            if meta.game == Game::Poe2 && meta.files.contains_key(table_files::GEM_TIERS) {
+                read_json(dir, &meta, table_files::GEM_TIERS)?
+            } else {
+                BTreeMap::new()
+            };
+        let passive_names = read_optional(dir, &meta, table_files::PASSIVES)?.unwrap_or_default();
 
         if meta.game == Game::Poe1 {
             let guide = dir.join("guide");
@@ -445,7 +442,7 @@ impl DataPack {
         }
 
         let vendor = if meta.game == Game::Poe1 {
-            read_optional(dir, &meta, "vendor/vendor_rewards.ko.json")?
+            read_optional(dir, &meta, table_files::VENDOR_JSON)?
         } else {
             None
         };

@@ -241,17 +241,13 @@ pub fn load_stock(game: Game, path: &Path) -> (Vec<u32>, StockLoadStatus) {
 }
 
 fn backup_corrupt_stock(path: &Path, backup: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-
     if fs::read(backup).is_ok_and(|saved| saved == bytes) {
         return Ok(());
     }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
-    let mut temp = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
+    let temp = crate::state::store::stage_bytes_in(parent.unwrap_or(Path::new(".")), bytes)?;
     temp.persist_noclobber(backup)
         .map_err(|error| error.error)?;
     Ok(())

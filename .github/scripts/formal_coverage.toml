@@ -50,7 +50,7 @@ app = [
     "restart", "app/mod", "app/startup", "app/pack_startup", "pack_loader", "datapack_update",
     "app_update", "download", "dirs",
 ]
-core = ["datapack/install", "app_release"]
+core = ["datapack/install", "app_release", "archive"]
 platform = ["process", "instance"]
 
 [verify-coordinator-lifecycle]

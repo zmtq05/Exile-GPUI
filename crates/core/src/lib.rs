@@ -1,6 +1,7 @@
 pub mod acquire;
 pub mod anoints;
 pub mod app_release;
+mod archive;
 pub mod chat_macros;
 pub mod cheatsheets;
 pub mod colored_text;
@@ -53,6 +54,16 @@ pub mod xp;
 pub use settings::*;
 
 use std::path::PathBuf;
+
+pub fn sha256_hex(digest: impl Into<[u8; 32]>) -> String {
+    use std::fmt::Write as _;
+
+    let mut hash = String::with_capacity(64);
+    for byte in digest.into() {
+        write!(hash, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
+    }
+    hash
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {

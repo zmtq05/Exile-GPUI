@@ -7,8 +7,7 @@
 
 use std::{
     collections::BTreeSet,
-    fmt, fs,
-    io::{self, Write},
+    fmt, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -16,7 +15,10 @@ use super::sources::{SourceDirs, backup_target, lock_copies, resolve_all};
 use super::view::act_number;
 use super::{Guide, GuideFile, check, parse_file};
 use crate::datapack::DataPack;
-use crate::state::{guide_copies::GuideCopies, store::update_atomic};
+use crate::state::{
+    guide_copies::GuideCopies,
+    store::{stage_bytes_in, update_atomic},
+};
 use crate::{Diagnostic, Severity};
 
 /// 내보낸 텍스트에서 각 막 파일 앞에 붙는 구분 줄의 시작.
@@ -338,9 +340,7 @@ fn backup(dir: &Path, name: &str, stamp: &str) -> Result<Option<PathBuf>, Import
 
 fn write_atomic(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(text.as_ref())?;
-    temp.as_file().sync_all()?;
+    let temp = stage_bytes_in(dir, text.as_ref())?;
     temp.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
