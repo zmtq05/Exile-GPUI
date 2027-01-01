@@ -160,6 +160,24 @@ pub(crate) fn level_frame(
     })
 }
 
+/// 더하려는 것과 같은 줄을 밝힌다. 테두리를 줄 밖에 겹쳐 그려 줄의 크기와 글의 자리가 그대로다.
+pub(crate) fn same_entry_frame(row: Div, same: bool, theme: &Theme, scale: f32) -> Div {
+    row.relative().when(same, |row| {
+        row.child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(-theme.px(6., scale))
+                .right(-theme.px(6., scale))
+                .rounded(theme.radius(Radius::Control, scale))
+                .border(border_width(scale))
+                .border_color(super::notice_look(NoticeLevel::Warning, theme).settings_border)
+                .debug_selector(|| "same-entry".into()),
+        )
+    })
+}
+
 /// 색 견본. 검은색도 보이게 테두리를 둔다.
 pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
     div()

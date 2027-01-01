@@ -1,8 +1,9 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use exile_core::{
-    chat_macros::ChatGroup,
+    chat_macros::{ChatGroup, normalize_command},
     game::Game,
+    rune_ninja::AutocorrectRule,
     settings::{
         FieldError, Hotkey, HotkeyConflict, HotkeyTarget, Hotkeys, SettingKey, SettingKey::*,
         Settings,
@@ -14,7 +15,10 @@ use super::{
     super::{Commit, SettingsStore, SettingsWindow, TextInput, TextInputEvent},
     HOLD_TIMES, OTHER_NUMBERS, PATHS, TIMINGS,
 };
-use crate::ui::pending_settings::{PendingSettings, PendingValue};
+use crate::ui::{
+    pending_settings::{PendingSettings, PendingValue},
+    text_input::FieldNote,
+};
 
 /// 목록에 한 줄을 더하는 입력 칸.
 #[derive(Clone, Copy)]
@@ -86,9 +90,28 @@ struct PathProbe {
     ready: bool,
 }
 
+fn rune_rule_note(text: &str) -> Option<FieldNote> {
+    (!text.is_empty() && AutocorrectRule::parse(text).is_none())
+        .then(|| FieldNote::error("원문=>치환문 형식"))
+}
+
+/// 줄바꿈과 NUL은 눈에 보이지 않으므로 까닭을 글로 적는다.
+fn command_note(text: &str) -> Option<FieldNote> {
+    (!text.trim().is_empty() && normalize_command(text).is_err())
+        .then(|| FieldNote::error("쓸 수 없는 문자가 있습니다"))
+}
+
 impl EditInput {
     fn new(key: SettingKey, text: String, numeric: bool, cx: &mut Context<SettingsWindow>) -> Self {
-        let entity = cx.new(|cx| TextInput::new(text, cx).with_stepper_style(numeric));
+        let note: fn(&str) -> Option<FieldNote> = match key {
+            RuneNinjaAutocorrect => rune_rule_note,
+            _ => |_| None,
+        };
+        let entity = cx.new(|cx| {
+            TextInput::new(text, cx)
+                .with_stepper_style(numeric)
+                .with_note(note)
+        });
         let committed = entity.read(cx).text().to_owned();
         let observer = cx.observe(&entity, move |view, entity, cx| {
             let text = entity.read(cx);
@@ -202,7 +225,7 @@ impl ChatGroupInputs {
                 cx.notify();
             }
         });
-        let draft_entity = cx.new(|cx| TextInput::new("", cx));
+        let draft_entity = cx.new(|cx| TextInput::new("", cx).with_note(command_note));
         let draft_observer = cx.observe(&draft_entity, |view, entity, cx| {
             let draft = entity.read(cx);
             if draft.text().is_empty() && !draft.is_composing() {

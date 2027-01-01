@@ -3,31 +3,19 @@ use gpui::{prelude::*, *};
 
 use super::{
     page_hold::{PageHoldButton, hold_button},
-    qol::{enter_button, note_input, page_button, save_notes},
+    qol::{enter_button, page_button, save_notes},
     undo::deleted_line,
 };
 use crate::{
-    copy::action,
+    copy::{action, notice},
+    session::NoticeLevel,
     ui::{
         notepad::{QolModel, unix_now},
-        text_input::{TextInput, TextInputEvent},
+        text_input::{FieldNote, TextInput, TextInputEvent},
         theme::Theme,
         widgets::{self, ButtonKind, HoldConfirm, HoldOwner, Pressable as _},
     },
 };
-
-/// 저장할 수 없어 되돌려보낸 타이머 입력.
-struct TimerError {
-    /// 고쳐야 할 입력 칸. 칸을 고쳐서 풀 수 없는 이유면 `None`이다.
-    field: Option<TimerField>,
-    text: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TimerField {
-    Name,
-    Time,
-}
 
 /// 방금 지운 타이머. 다음에 지우거나 화면을 떠날 때까지 되돌릴 수 있다.
 struct DeletedTimer {
@@ -43,7 +31,8 @@ pub(super) struct TimerList {
     model: Entity<QolModel>,
     name_input: Entity<TextInput>,
     time_input: Entity<TextInput>,
-    refused: Option<TimerError>,
+    /// 시간을 비운 채 추가를 눌렀다. 시간을 적거나 화면을 떠날 때까지 칸을 두른다.
+    time_missing: bool,
     /// 알람 파일에 저장하지 못한 이유.
     error: Option<String>,
     deleted: Option<DeletedTimer>,
@@ -62,8 +51,8 @@ impl TimerList {
     };
 
     pub(super) fn new(model: Entity<QolModel>, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| TextInput::new("", cx));
-        let time_input = cx.new(|cx| TextInput::new("", cx));
+        let name_input = cx.new(|cx| TextInput::new("", cx).with_note(name_note));
+        let time_input = cx.new(|cx| TextInput::new("", cx).with_note(time_note));
         let subscriptions = [
             cx.observe(&model, |_, _, cx| cx.notify()),
             cx.subscribe(&name_input, |this, _, event, cx| match event {
@@ -74,14 +63,16 @@ impl TimerList {
             }),
             // 마지막 입력을 지우면 닫기 경고도 사라져야 한다.
             cx.observe(&name_input, |_, _, cx| cx.notify()),
-            // 읽은 시간 미리보기가 입력 글자를 따른다.
-            cx.observe(&time_input, |_, _, cx| cx.notify()),
+            cx.observe(&time_input, |this, input, cx| {
+                this.time_missing &= blank(&input, cx);
+                cx.notify();
+            }),
         ];
         Self {
             model,
             name_input,
             time_input,
-            refused: None,
+            time_missing: false,
             error: None,
             deleted: None,
             reset_hold: Default::default(),
@@ -98,16 +89,15 @@ impl TimerList {
         [&self.name_input, &self.time_input]
     }
 
-    /// 입력을 고치라는 말, 그다음 저장하지 못한 이유.
-    pub(super) fn errors(&self) -> impl Iterator<Item = &str> {
-        let refused = self.refused.as_ref().map(|error| error.text.as_str());
-        refused.into_iter().chain(self.error.as_deref())
+    /// 저장하지 못한 이유. 입력을 고치라는 말은 입력 칸과 목록에 보인다.
+    pub(super) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
-    /// 화면을 떠나면 되돌릴 줄과 입력 오류를 버린다.
+    /// 화면을 떠나면 되돌릴 줄과 빈 시간 표시를 버린다.
     pub(super) fn leave(&mut self) {
         self.cancel_hold();
-        self.refused = None;
+        self.time_missing = false;
         self.deleted = None;
     }
 
@@ -115,9 +105,38 @@ impl TimerList {
         self.reset_hold.clear();
     }
 
-    fn refuse(&mut self, field: Option<TimerField>, text: String, cx: &mut Context<Self>) {
-        self.refused = Some(TimerError { field, text });
-        cx.notify();
+    /// 적은 것과 같은, 이름 없는 타이머의 자리.
+    fn same_timer(&self, cx: &App) -> Option<usize> {
+        let (name, secs) = self.draft(cx)?;
+        self.model
+            .read(cx)
+            .notes
+            .timers
+            .iter()
+            .position(|timer| name.is_empty() && timer.name.is_empty() && timer.total_secs == secs)
+    }
+
+    /// 적은 이름과 시간. 이름이 길거나 시간을 읽지 못하면 `None`이다.
+    fn draft(&self, cx: &App) -> Option<(String, u64)> {
+        let name = self.name_input.read(cx).text();
+        // 잘라 저장하면 앞부분이 같은 다른 이름을 덮으므로 긴 이름은 받지 않는다.
+        if name_note(name).is_some() {
+            return None;
+        }
+        let secs = notepad::parse_alarm_time(self.time_input.read(cx).text())?;
+        Some((notepad::timer_name(name.trim()), secs))
+    }
+
+    fn is_full(&self, cx: &App) -> bool {
+        self.model.read(cx).notes.timers.len() >= notepad::MAX_SAVED_TIMERS
+    }
+
+    /// 저장할 타이머. 이름이 같은 타이머는 시간을 바꾸므로 가득 차도 저장한다.
+    fn addable(&self, cx: &App) -> Option<(String, u64)> {
+        let (name, secs) = self.draft(cx)?;
+        let timers = &self.model.read(cx).notes.timers;
+        let updates = !name.is_empty() && timers.iter().any(|timer| timer.name == name);
+        (updates || !self.is_full(cx) && self.same_timer(cx).is_none()).then_some((name, secs))
     }
 
     pub(super) fn add(&mut self, cx: &mut Context<Self>) {
@@ -129,39 +148,14 @@ impl TimerList {
         {
             return;
         }
-        let typed = self.name_input.read(cx).text().trim();
-        // 잘라 저장하면 앞부분이 같은 다른 이름을 덮으므로 긴 이름은 받지 않는다.
-        if typed.chars().count() > notepad::MAX_TIMER_NAME_CHARS {
-            let text = format!(
-                "타이머 이름은 {}자까지 쓸 수 있습니다.",
-                notepad::MAX_TIMER_NAME_CHARS
-            );
-            return self.refuse(Some(TimerField::Name), text, cx);
+        if blank(&self.time_input, cx) {
+            self.time_missing = true;
+            cx.notify();
+            return;
         }
-        let name = notepad::timer_name(typed);
-        let Some(secs) = notepad::parse_alarm_time(self.time_input.read(cx).text()) else {
-            let text = "시간은 5(분), 1시간 30분, 45초, 5:00, 1:30:00처럼 12시간까지 입력하세요.";
-            return self.refuse(Some(TimerField::Time), text.into(), cx);
+        let Some((name, secs)) = self.addable(cx) else {
+            return;
         };
-        let notes = &self.model.read(cx).notes;
-        if name.is_empty()
-            && notes
-                .timers
-                .iter()
-                .any(|timer| timer.name.is_empty() && timer.total_secs == secs)
-        {
-            let text = "같은 시간의 타이머가 이미 있습니다.";
-            return self.refuse(Some(TimerField::Time), text.into(), cx);
-        }
-        let updates_existing = !name.is_empty() && notes.timers.iter().any(|t| t.name == name);
-        if notes.timers.len() >= notepad::MAX_SAVED_TIMERS && !updates_existing {
-            let text = format!(
-                "타이머는 {}개까지 저장합니다. 하나를 지운 뒤 추가하세요.",
-                notepad::MAX_SAVED_TIMERS
-            );
-            return self.refuse(None, text, cx);
-        }
-        self.refused = None;
         if self.edit(cx, |notes| {
             notes.save_timer(&name, secs);
         }) {
@@ -261,7 +255,8 @@ impl TimerList {
                     }
                 }),
             );
-        widgets::settings_card_row(theme, scale).child(
+        let same = self.same_timer(cx) == Some(index);
+        let line = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()
                 .items_center()
@@ -274,7 +269,8 @@ impl TimerList {
                         .child(notepad::duration_label(timer.total_secs)),
                 )
                 .child(trash),
-        )
+        );
+        widgets::same_entry_frame(line, same, theme, scale)
     }
 
     fn undo_delete(&mut self, cx: &mut Context<Self>) {
@@ -328,8 +324,20 @@ impl Render for TimerList {
             let line = widgets::settings_card_row(theme, scale).child(line);
             rows.insert(deleted.index.min(rows.len()), line);
         }
-        let read = notepad::parse_alarm_time(self.time_input.read(cx).text());
-        let refused = self.refused.as_ref().and_then(|error| error.field);
+        // 적던 것이 있으면 지울 수 있게 잠그지 않는다.
+        let full = self.is_full(cx);
+        let drafting = self
+            .inputs()
+            .into_iter()
+            .any(|input| !input.read(cx).text().is_empty());
+        let locked = full && !drafting;
+        let same = self.same_timer(cx).is_some();
+        let can_add = !locked && (blank(&self.time_input, cx) || self.addable(cx).is_some());
+        let time_level = if self.time_missing {
+            Some(NoticeLevel::Error)
+        } else {
+            (same || full && self.draft(cx).is_some() && !can_add).then_some(NoticeLevel::Warning)
+        };
         // 누를 때 포커스를 잃으면 붙여넣기가 취소되고 뗄 때 이전 값이 저장된다.
         let guard_paste = cx.listener(|this, event: &MouseDownEvent, window, cx| {
             if event.button == MouseButton::Left
@@ -348,38 +356,42 @@ impl Render for TimerList {
             .gap(theme.px(6., scale))
             .pt(theme.px(6., scale))
             .pb(theme.px(4., scale))
-            .child(widgets::invalid_frame(
-                note_input(
-                    "qol-timer-name-input",
+            .child(
+                widgets::input_field(
                     &self.name_input,
-                    Some("이름 (선택)"),
-                    scale,
-                    cx,
-                ),
-                refused == Some(TimerField::Name),
-                theme,
-                scale,
-            ))
-            .children(read_time("timer-time", read, theme))
-            .child(widgets::invalid_frame(
-                note_input(
-                    "qol-timer-time-input",
-                    &self.time_input,
-                    Some("5분, 1:30"),
+                    Some(if locked {
+                        notice::TIMERS_FULL
+                    } else {
+                        "이름 (선택)"
+                    }),
+                    !locked,
                     scale,
                     cx,
                 )
+                .debug_selector(|| "qol-timer-name-input".into()),
+            )
+            .child(
+                widgets::level_frame(
+                    widgets::input_field(
+                        &self.time_input,
+                        (!locked).then_some("5분, 1:30"),
+                        !locked,
+                        scale,
+                        cx,
+                    ),
+                    time_level,
+                    theme,
+                    scale,
+                )
                 .flex_none()
-                .w(theme.px(150., scale)),
-                refused == Some(TimerField::Time),
-                theme,
-                scale,
-            ))
+                .w(theme.px(180., scale))
+                .debug_selector(|| "qol-timer-time-input".into()),
+            )
             .child(
                 enter_button(
                     "qol-add-timer",
                     action::ADD,
-                    ButtonKind::Normal,
+                    ButtonKind::Normal.enabled(can_add),
                     scale,
                     cx,
                     Self::add,
@@ -414,14 +426,24 @@ impl Render for TimerList {
 #[path = "../../../tests/race_stress/alarm.rs"]
 mod race_stress;
 
-/// 입력칸 옆에 보이는, 앱이 읽은 시간.
-fn read_time(id: &'static str, secs: Option<u64>, theme: &Theme) -> Option<Div> {
-    let label = format!("= {}", notepad::duration_label(secs?));
-    Some(
-        div()
-            .flex_shrink_0()
-            .text_color(theme.colors.muted_text)
-            .debug_selector(|| format!("qol-{id}-read:{label}"))
-            .child(label),
-    )
+fn blank(input: &Entity<TextInput>, cx: &App) -> bool {
+    input.read(cx).text().trim().is_empty()
+}
+
+fn name_note(text: &str) -> Option<FieldNote> {
+    FieldNote::over_limit(text.trim(), notepad::MAX_TIMER_NAME_CHARS)
+}
+
+/// 앱이 읽은 시간이나, 읽지 못한 글을 고칠 예시.
+fn time_note(text: &str) -> Option<FieldNote> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(match notepad::parse_alarm_time(text) {
+        Some(secs) => FieldNote {
+            text: notepad::duration_label(secs).into(),
+            error: false,
+        },
+        None => FieldNote::error("예: 5분, 1:30"),
+    })
 }

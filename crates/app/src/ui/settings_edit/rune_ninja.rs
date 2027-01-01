@@ -311,7 +311,7 @@ impl SettingsWindow {
         let key = RuneNinjaAutocorrect;
         let draft = self.edit_input(key).unwrap().read(cx);
         let valid = AutocorrectRule::parse(draft.text()).is_some();
-        let add = self.field_row_with_message(
+        let add = self.field_row(
             key,
             None,
             row()
@@ -332,15 +332,6 @@ impl SettingsWindow {
                     scale,
                     cx,
                 )),
-            (enabled && !draft.is_composing() && !valid && !draft.text().is_empty()).then(|| {
-                widgets::settings_field_message(
-                    "rune-autocorrect-error",
-                    crate::session::NoticeLevel::Error,
-                    "원문=>치환문 형식으로 입력하세요.",
-                    theme,
-                    scale,
-                )
-            }),
             scale,
             cx,
         );

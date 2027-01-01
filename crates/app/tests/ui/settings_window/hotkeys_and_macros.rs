@@ -1172,13 +1172,14 @@ fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
     opened.cx.run_until_parked_with_frame();
     const ADD_DISABLED: &str = "settings-chat-group-1-cmd-add-disabled";
+    const BAD_CHARACTER: &str = "input-note:쓸 수 없는 문자가 있습니다";
     assert!(opened.shows(ADD_DISABLED));
-    assert!(!opened.shows("settings-chat-group-1-cmd-error"));
+    assert!(!opened.shows(BAD_CHARACTER));
     let rows_below = opened.cx.debug_bounds("settings-chat-group-add");
     assert!(rows_below.is_some());
     opened.click(CMD_INPUT);
     opened.cx.simulate_input("/a\u{2028}b");
-    assert!(opened.shows("settings-chat-group-1-cmd-error"));
+    assert!(opened.shows(BAD_CHARACTER));
     assert_eq!(
         opened.cx.debug_bounds("settings-chat-group-add"),
         rows_below
@@ -1186,18 +1187,21 @@ fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     opened.cx.simulate_input("   ");
     assert!(opened.shows(ADD_DISABLED));
-    assert!(!opened.shows("settings-chat-group-1-cmd-error"));
+    assert!(!opened.shows(BAD_CHARACTER));
 
     opened.cx.simulate_input("/nine");
     opened.click(CMD_ADD);
     assert!(opened.shows("settings-chat-group-1-cmd-8:/nine"));
+    // 가득 차면 칸을 잠그고 까닭을 칸 안에 적는다.
+    const FULL: &str = "read-only:명령 9개를 모두 채웠습니다";
+    assert!(opened.shows(FULL));
     opened.click(CMD_INPUT);
     opened.cx.simulate_input("/ten");
     assert!(opened.shows(ADD_DISABLED));
-    assert!(opened.shows("settings-chat-group-1-cmd-error"));
     opened.click(ADD_DISABLED);
     assert!(!opened.shows("settings-chat-group-1-cmd-9:/ten"));
-    assert!(opened.shows("settings-chat-group-1-cmd-value:/ten"));
+    opened.click("settings-chat-group-1-cmd-8-delete");
+    assert!(!opened.shows(FULL));
 }
 
 #[test]

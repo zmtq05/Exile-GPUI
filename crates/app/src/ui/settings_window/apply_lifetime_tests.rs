@@ -3734,13 +3734,13 @@ fn quick_note_keeps_all_200_characters_and_leaves_longer_input_editable() {
     cx.run_frame();
     let unchanged = (Some(note), oversized);
     assert_eq!(state(cx), unchanged);
-    assert!(cx.debug_bounds("qol-quick-note-too-long").is_some());
+    assert!(cx.debug_bounds("input-note:201/200").is_some());
     click(cx, "qol-show-quick-note");
     assert_eq!(state(cx), unchanged);
     click(cx, "qol-quick-note-input");
     cx.simulate_keystrokes("end backspace");
     cx.run_frame();
-    assert!(cx.debug_bounds("qol-quick-note-too-long").is_none());
+    assert!(cx.debug_bounds("input-note:201/200").is_none());
     click(cx, "qol-show-quick-note");
     assert_eq!(state(cx), (Some(next), String::new()));
 }

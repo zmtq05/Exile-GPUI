@@ -374,6 +374,7 @@ fn tray_quit_warns_before_discarding_a_map_note() {
     app.update(|cx| {
         cx.set_global(crate::ui::map_tracker::MapDisplay {
             enabled: true,
+            notes_writable: true,
             ..Default::default()
         })
     });

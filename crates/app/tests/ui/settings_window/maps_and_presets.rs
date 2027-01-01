@@ -261,15 +261,24 @@ fn a_deleted_map_note_returns_to_its_place_with_its_run_count() {
 fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
     use exile_app::ui::map_tracker::{MapDisplay, MapNoteAction};
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
-    opened.cx.update(|_, cx| {
-        cx.set_global(MapDisplay {
-            enabled: true,
-            ..Default::default()
-        })
-    });
-    opened.cx.run_until_parked_with_frame();
+    let read_only = |opened: &mut Opened| {
+        opened.cx.update(|_, cx| {
+            cx.set_global(MapDisplay {
+                enabled: true,
+                ..Default::default()
+            })
+        });
+        opened.cx.run_until_parked_with_frame();
+    };
+    const LOCKED: &str = "read-only:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
+    read_only(&mut opened);
+    assert!(opened.shows(LOCKED));
+    publish_notes(&mut opened, vec![], vec![]);
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("3#보스");
+    // 적던 글이 있으면 지울 수 있게 칸을 열어 둔다.
+    read_only(&mut opened);
+    assert!(!opened.shows(LOCKED));
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-map-note-add");
     assert!(map_note_events(&opened).is_empty());
@@ -296,12 +305,12 @@ fn duplicate_map_note_preserves_the_draft_and_existing_count() {
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-map-note-add");
     assert!(map_note_events(&opened).is_empty());
-    assert!(
-        opened
-            .cx
-            .debug_bounds("settings-map-note-duplicate")
-            .is_some()
-    );
+    let row = opened
+        .cx
+        .debug_bounds("settings-map-note-remove:보스")
+        .unwrap();
+    let same = opened.cx.debug_bounds("same-entry").unwrap();
+    assert!(same.contains(&row.center()));
     publish_notes(&mut opened, Vec::new(), Vec::new());
     opened.click("settings-map-note-add");
     assert_eq!(map_note_events(&opened).len(), 1);
@@ -320,9 +329,10 @@ fn full_map_notes_keep_new_text_and_reject_duplicates() {
             runs_left: None,
         })
         .collect();
-    publish_notes(&mut opened, notes.clone(), Vec::new());
+    publish_notes(&mut opened, notes[1..].to_vec(), Vec::new());
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("새 메모");
+    publish_notes(&mut opened, notes.clone(), Vec::new());
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-map-note-add");
     assert!(map_note_events(&opened).is_empty());
@@ -337,6 +347,7 @@ fn full_map_notes_keep_new_text_and_reject_duplicates() {
     );
 
     publish_notes(&mut opened, notes, Vec::new());
+    assert!(opened.shows("read-only:메모 8개를 모두 채웠습니다"));
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("3#메모0");
     opened.click("settings-map-note-add");

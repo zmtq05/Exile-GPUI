@@ -12,8 +12,8 @@ use gpui::{
     DispatchPhase, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ScrollHandle, Size, Style, Subscription, TextRun, TextStyle, UTF16Selection, UnderlineStyle,
-    Window, div, fill, point, prelude::*, px, relative, size,
+    ScrollHandle, SharedString, Size, Style, Subscription, TextRun, TextStyle, UTF16Selection,
+    UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::text_rows::TextRows;
@@ -294,6 +294,29 @@ pub struct TextInput {
     style: InputStyle,
     background: Option<u32>,
     multiline: Option<Multiline>,
+    note: fn(&str) -> Option<FieldNote>,
+}
+
+/// 입력 칸 안 오른쪽 끝에 적는 짧은 말. 틀린 값이면 칸을 빨갛게 두른다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FieldNote {
+    pub(super) text: SharedString,
+    pub(super) error: bool,
+}
+
+impl FieldNote {
+    pub(super) fn error(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            error: true,
+        }
+    }
+
+    /// 글자 수 제한을 넘었을 때만 `201/200`처럼 적는다.
+    pub(super) fn over_limit(text: &str, max: usize) -> Option<Self> {
+        let count = text.chars().count();
+        (count > max).then(|| Self::error(format!("{count}/{max}")))
+    }
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -327,7 +350,19 @@ impl TextInput {
             style: InputStyle::Field,
             background: None,
             multiline: None,
+            note: |_| None,
         }
+    }
+
+    /// 글을 읽어 칸 안 오른쪽 끝에 적을 말을 정한다. 한 줄 입력에만 쓴다.
+    pub(super) fn with_note(mut self, note: fn(&str) -> Option<FieldNote>) -> Self {
+        self.note = note;
+        self
+    }
+
+    /// 지금 글에 붙는 말. 조합이 끝나지 않은 글은 틀렸다고 하지 않는다.
+    pub(super) fn note(&self) -> Option<FieldNote> {
+        (self.note)(self.text()).filter(|note| !note.error || !self.is_composing())
     }
 
     /// Enter로 줄을 나누는 입력. `with_max_chars`는 한 줄의 글자 수를 제한한다.
@@ -416,7 +451,12 @@ impl TextInput {
             .min_w_0()
             .text_color(theme.colors.muted_text)
             .when(self.style.centered(), |field| field.text_center())
-            .child(div().truncate().child(label.to_owned()))
+            .child(
+                div()
+                    .truncate()
+                    .debug_selector(|| format!("read-only:{label}"))
+                    .child(label.to_owned()),
+            )
     }
 
     pub fn text(&self) -> &str {
@@ -1421,7 +1461,35 @@ impl Render for TextInput {
             .map(|field| {
                 let text = TextElement { input: cx.entity() };
                 let Some(multiline) = &self.multiline else {
-                    return field.child(text);
+                    let Some(note) = self.note() else {
+                        return field.child(text);
+                    };
+                    return field.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.px(6., scale))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(gpui::relative(0.4))
+                                    .overflow_hidden()
+                                    .child(text),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                                    .text_color(if note.error {
+                                        theme.colors.danger_text
+                                    } else {
+                                        theme.colors.muted_text
+                                    })
+                                    .debug_selector(|| format!("input-note:{}", note.text))
+                                    .child(note.text.clone()),
+                            ),
+                    );
                 };
                 let line_height = window.line_height();
                 field

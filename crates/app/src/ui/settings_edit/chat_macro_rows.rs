@@ -103,37 +103,23 @@ impl SettingsWindow {
         let command = normalize_command(draft_text);
         let at_limit = group.commands.len() >= MAX_CHAT_COMMANDS;
         let can_add_cmd = ready && command.is_ok() && !at_limit;
-        let cmd_error = if at_limit {
-            Some("묶음당 명령은 최대 9개입니다")
-        } else if !draft.is_composing() && !draft_text.trim().is_empty() {
-            command.err()
-        } else {
-            None
-        };
         let has_hidden_poe2 = !self.poe1
             && group
                 .commands
                 .iter()
                 .any(|cmd| !command_available(cmd, Game::Poe2));
 
-        let command_message = cmd_error
-            .map(|message| (NoticeLevel::Error, message, "cmd-error"))
-            .or(has_hidden_poe2.then_some((
+        let command_message = has_hidden_poe2.then(|| {
+            let selector = format!("settings-chat-group-{group_index}-poe2-note");
+            widgets::settings_field_message(
+                SharedString::from(selector.clone()),
                 NoticeLevel::Info,
                 "PoE2에서는 /hideout과 /guild 외의 빠른 이동 목적지는 숨겨집니다",
-                "poe2-note",
-            )))
-            .map(|(level, message, name)| {
-                let selector = format!("settings-chat-group-{group_index}-{name}");
-                widgets::settings_field_message(
-                    SharedString::from(selector.clone()),
-                    level,
-                    message,
-                    theme,
-                    scale,
-                )
-                .debug_selector(move || selector)
-            });
+                theme,
+                scale,
+            )
+            .debug_selector(move || selector)
+        });
 
         let drag_label = chat_group_title(group_index, group);
         let group_drag = DraggedRow::new("settings-chat-group", group_index, drag_label);
@@ -291,17 +277,13 @@ impl SettingsWindow {
                                 format!("settings-chat-group-{group_index}-cmd-input")
                             })
                             .child(
-                                widgets::invalid_frame(
-                                    widgets::input_field(
-                                        &inputs.command_draft,
-                                        Some("/명령"),
-                                        ready,
-                                        scale,
-                                        cx,
-                                    ),
-                                    cmd_error.is_some(),
-                                    theme,
+                                widgets::limited_input_field(
+                                    &inputs.command_draft,
+                                    Some("/명령"),
+                                    at_limit.then_some(crate::copy::notice::COMMANDS_FULL),
+                                    ready,
                                     scale,
+                                    cx,
                                 )
                                 .when(ready, |field| {
                                     field.debug_selector({

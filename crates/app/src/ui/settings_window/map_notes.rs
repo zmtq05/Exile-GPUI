@@ -13,7 +13,7 @@ use super::{
     qol::{enter_button, page_button},
     undo::deleted_line,
 };
-use crate::copy::action;
+use crate::copy::{action, notice};
 use crate::session::NoticeLevel;
 use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
@@ -199,6 +199,9 @@ impl Render for MapNotes {
         };
         let warning =
             |text: &'static str| widgets::settings_notice(NoticeLevel::Warning, text, theme, scale);
+        let draft = enabled
+            .then(|| MapNote::parse(self.add_input.read(cx).text()))
+            .flatten();
         let mut notes: Vec<Div> = snapshot
             .notes
             .iter()
@@ -207,7 +210,8 @@ impl Render for MapNotes {
                 let id = format!("settings-map-note-remove:{}", note.text);
                 let selector = id.clone();
                 let deleted = note.clone();
-                widgets::settings_single_row(theme, scale)
+                let same = draft.as_ref().is_some_and(|draft| draft.text == note.text);
+                let line = widgets::settings_single_row(theme, scale)
                     .child(div().min_w_0().truncate().child(note_label(note)))
                     .child(
                         widgets::trash_button(enabled, theme, scale)
@@ -222,7 +226,8 @@ impl Render for MapNotes {
                                     cx.notify();
                                 }),
                             ),
-                    )
+                    );
+                widgets::same_entry_frame(line, same, theme, scale)
             })
             .collect();
         if let Some((index, note)) = self
@@ -335,23 +340,38 @@ impl Render for MapNotes {
                     ))
                 }
             });
-        let duplicate = MapNote::parse(self.add_input.read(cx).text()).is_some_and(|note| {
+        let duplicate = draft.as_ref().is_some_and(|draft| {
             snapshot
                 .notes
                 .iter()
-                .any(|existing| existing.text == note.text)
+                .any(|existing| existing.text == draft.text)
         });
+        let blocked = if !display.notes_writable {
+            Some(notice::MAP_NOTES_READ_ONLY)
+        } else if snapshot.notes.len() >= MAX_MAP_NOTES {
+            Some(notice::MAP_NOTES_FULL)
+        } else {
+            None
+        };
         let add = row()
             .id("settings-map-note-add-row")
             .anchor_scroll(add_anchor)
-            .child(self.input(
-                "settings-map-note-input",
-                &self.add_input,
-                Some("예: 3#보스 처치"),
-                enabled,
-                scale,
-                cx,
-            ))
+            .child(
+                widgets::level_frame(
+                    widgets::limited_input_field(
+                        &self.add_input,
+                        Some("예: 3#보스 처치"),
+                        blocked,
+                        enabled,
+                        scale,
+                        cx,
+                    ),
+                    duplicate.then_some(NoticeLevel::Warning),
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "settings-map-note-input".into()),
+            )
             .child(with_help(
                 enter_button(
                     "settings-map-note-add",
@@ -368,27 +388,7 @@ impl Render for MapNotes {
             [widgets::settings_card_row(theme, scale)
                 .gap(theme.px(6., scale))
                 .children(notes)
-                .child(add)
-                .when(enabled && display.notes_writable && duplicate, |row| {
-                    row.child(
-                        warning("같은 메모가 있습니다. 다른 내용을 입력하세요.")
-                            .debug_selector(|| "settings-map-note-duplicate".into()),
-                    )
-                })
-                .when(
-                    enabled
-                        && display.notes_writable
-                        && !duplicate
-                        && snapshot.notes.len() >= MAX_MAP_NOTES,
-                    |row| {
-                        row.child(warning(
-                            "메모가 가득 찼습니다. 기존 메모를 지운 뒤 추가하세요.",
-                        ))
-                    },
-                )
-                .when(enabled && !display.notes_writable, |row| {
-                    row.child(warning(crate::copy::notice::MAP_NOTES_READ_ONLY))
-                })]
+                .child(add)]
             .into_iter()
             .chain((!recent.is_empty() || detached.is_some()).then(|| {
                 widgets::settings_card_row(theme, scale)
