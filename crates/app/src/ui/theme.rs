@@ -594,6 +594,10 @@ pub fn px(physical: f32, scale: f32) -> gpui::Pixels {
     gpui::px(exile_core::geometry::physical_to_logical(physical, scale))
 }
 
+pub(crate) fn ceil_px(base: u32, font_size: u8) -> u32 {
+    (base * u32::from(font_size)).div_ceil(FONT_SIZE as u32)
+}
+
 /// 글자 크기를 따르는 길이 하나가 화면에서 차지하는 물리 px. GPUI는 길이마다 정수 px로 맞춘 뒤
 /// (.5는 내림) 쌓으므로, 창 크기는 합을 올리지 말고 이 값을 더해 구한다.
 pub(super) fn whole_px(base: f32, font_size: u8) -> u32 {
@@ -633,6 +637,15 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::{DisplaySettings, OverlayKind, Theme};
+
+    #[test]
+    fn window_dimensions_round_up_while_layout_lengths_snap_to_pixels() {
+        assert_eq!(super::ceil_px(360, 14), 360);
+        assert_eq!(super::ceil_px(360, 16), 412);
+        assert_eq!(super::whole_px(360., 16), 411);
+        assert_eq!(super::ceil_px(7, 15), 8);
+        assert_eq!(super::whole_px(7., 15), 7);
+    }
 
     #[test]
     fn overlay_background_uses_its_override_or_global_opacity() {

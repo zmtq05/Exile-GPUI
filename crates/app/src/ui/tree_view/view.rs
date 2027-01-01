@@ -391,7 +391,7 @@ impl Render for TreeHeaderView {
             .bg(theme.background())
             .rounded(theme.radius(theme::Radius::Card, scale))
             .text_size(theme.px(theme::FONT_SIZE, scale))
-            .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
+            .line_height(theme.px(theme::LINE_HEIGHT, scale))
             .text_color(theme.colors.text)
             .whitespace_nowrap()
             .children(

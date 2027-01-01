@@ -12,13 +12,13 @@ use gpui::{
 };
 
 pub fn menu_width(font_size: u8, client_width: u32) -> u32 {
-    (360 * u32::from(font_size)).div_ceil(14).min(client_width)
+    theme::ceil_px(360, font_size).min(client_width)
 }
 
 const ROW_HEIGHT: f32 = 34.;
 const CONTEXT_HEIGHT: f32 = 40.;
-const CONTEXT_MARGIN_TOP: f32 = 12.;
-const CONTEXT_MARGIN_BOTTOM: f32 = 8.;
+const CONTEXT_MARGIN_TOP: f32 = 12. - theme::PANEL_PADDING_Y;
+const CONTEXT_MARGIN_BOTTOM: f32 = 8. + theme::PANEL_PADDING_Y;
 const HINTS_HEIGHT: f32 = 34.;
 const HEADER_HEIGHT: f32 = 20.;
 const SEPARATOR_HEIGHT: f32 = 9.;
@@ -227,21 +227,24 @@ fn tools_start(rows: &[MenuRow]) -> Option<usize> {
     }
 }
 
+fn hints_height(rows: &[MenuRow]) -> Option<f32> {
+    rows.iter()
+        .any(|row| matches!(row, MenuRow::Item { .. }))
+        .then_some(HINTS_HEIGHT)
+}
+
 fn content_height(rows: &[MenuRow], font_size: u8) -> u32 {
     let whole = |base: f32| theme::whole_px(base, font_size);
-    let has_items = rows.iter().any(|row| matches!(row, MenuRow::Item { .. }));
-    2 * theme::BORDER_WIDTH as u32
-        + whole(theme::OVERLAY_HEADER_HEIGHT)
-        + 2 * whole(theme::PANEL_PADDING_Y)
-        + whole(CONTEXT_MARGIN_TOP - theme::PANEL_PADDING_Y)
+    widgets::titled_panel_height(font_size, theme::PANEL_PADDING_Y)
+        + whole(CONTEXT_MARGIN_TOP)
         + whole(CONTEXT_HEIGHT)
-        + whole(CONTEXT_MARGIN_BOTTOM + theme::PANEL_PADDING_Y)
+        + whole(CONTEXT_MARGIN_BOTTOM)
         + rows.iter().map(|row| whole(row.base_height())).sum::<u32>()
-        + if has_items { whole(HINTS_HEIGHT) } else { 0 }
+        + hints_height(rows).map_or(0, whole)
 }
 
 pub fn window_height(rows: &[MenuRow], font_size: u8) -> u32 {
-    content_height(rows, font_size).min((480 * u32::from(font_size)).div_ceil(14))
+    content_height(rows, font_size).min(theme::ceil_px(480, font_size))
 }
 
 impl Render for SearchMenu {
@@ -270,12 +273,12 @@ impl Render for SearchMenu {
                 .debug_selector(move || format!("search-row-label-{index}"))
                 .child(single_line(text))
         };
-        let header = || {
+        let header = |height: Pixels| {
             div()
                 .flex()
                 .items_end()
                 .flex_shrink_0()
-                .h(theme.px(HEADER_HEIGHT, scale))
+                .h(height)
                 .px(theme.px(6., scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .line_height(theme.px(15., scale))
@@ -284,9 +287,10 @@ impl Render for SearchMenu {
         };
         let opening_id = self.opening_id;
         let render_row = |(index, row): (usize, &MenuRow)| {
+            let height = theme.px(row.base_height(), scale);
             let (category, name, action) = match row {
                 MenuRow::Header(name) => {
-                    return header()
+                    return header(height)
                         .debug_selector(move || format!("search-header-{index}"))
                         .child(label(index, name))
                         .into_any_element();
@@ -296,7 +300,7 @@ impl Render for SearchMenu {
                         .flex()
                         .items_center()
                         .flex_shrink_0()
-                        .h(theme.px(SEPARATOR_HEIGHT, scale))
+                        .h(height)
                         .child(widgets::divider(theme, scale))
                         .into_any_element();
                 }
@@ -338,7 +342,7 @@ impl Render for SearchMenu {
             };
             widgets::list_row(false, theme, scale)
                 .flex_shrink_0()
-                .h(theme.px(ROW_HEIGHT, scale))
+                .h(height)
                 .px(theme.px(10., scale))
                 .gap(theme.px(if narrow { 5. } else { 12. }, scale))
                 .debug_selector(move || format!("search-row-{index}"))
@@ -393,8 +397,8 @@ impl Render for SearchMenu {
             .items_center()
             .gap(theme.px(10., scale))
             .mx(theme.px(4., scale))
-            .mt(theme.px(CONTEXT_MARGIN_TOP - theme::PANEL_PADDING_Y, scale))
-            .mb(theme.px(CONTEXT_MARGIN_BOTTOM + theme::PANEL_PADDING_Y, scale))
+            .mt(theme.px(CONTEXT_MARGIN_TOP, scale))
+            .mb(theme.px(CONTEXT_MARGIN_BOTTOM, scale))
             .h(theme.px(CONTEXT_HEIGHT, scale))
             .px(theme.px(12., scale))
             .border_b(theme::border_width(scale))
@@ -413,26 +417,26 @@ impl Render for SearchMenu {
                     .text_color(theme.colors.text)
                     .child(self.context.title.clone()),
             );
-        let has_items = self
-            .rows
-            .iter()
-            .any(|row| matches!(row, MenuRow::Item { .. }));
-        let mut pairs: Vec<(&[HintInput<'_>], _)> = Vec::new();
-        if has_items {
-            pairs.push((&[HintInput::Mouse(MousePart::Left)], "붙여넣기"));
-        }
-        if self.context.wheel_hint {
-            pairs.push((&[HintInput::Mouse(MousePart::Wheel)], "순환"));
-        }
-        let hints = widgets::OverlayFooter::row(theme, scale, |footer| {
-            footer
-                .py_0()
-                .h(theme.px(HINTS_HEIGHT, scale))
-                .px(theme.px(if narrow { 6. } else { 14. }, scale))
-                .child(
-                    widgets::input_hint(None, &pairs, theme, scale)
-                        .debug_selector(|| "search-menu-hint".into()),
-                )
+        let hints = hints_height(&self.rows).map(|height| {
+            let pairs: &[(&[HintInput<'_>], _)] = &[
+                (&[HintInput::Mouse(MousePart::Left)], "붙여넣기"),
+                (&[HintInput::Mouse(MousePart::Wheel)], "순환"),
+            ];
+            let pairs = if self.context.wheel_hint {
+                pairs
+            } else {
+                &pairs[..1]
+            };
+            widgets::OverlayFooter::row(theme, scale, |footer| {
+                footer
+                    .py_0()
+                    .h(theme.px(height, scale))
+                    .px(theme.px(if narrow { 6. } else { 14. }, scale))
+                    .child(
+                        widgets::input_hint(None, pairs, theme, scale)
+                            .debug_selector(|| "search-menu-hint".into()),
+                    )
+            })
         });
         let list = div()
             // Scope row IDs to discard their pending mouse-down state after repaint.
@@ -463,7 +467,7 @@ impl Render for SearchMenu {
         widgets::overlay_panel(
             chrome,
             widgets::OverlayBody::Scroll(scroll_body),
-            has_items.then_some(hints),
+            hints,
             theme,
             scale,
         )

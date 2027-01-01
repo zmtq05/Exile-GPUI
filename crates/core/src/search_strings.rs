@@ -74,6 +74,18 @@ const TEMPLATE_PLACEHOLDER: &str = "템플릿에는 {n}이 정확히 한 번 있
 const NUL_IN_TEMPLATE: &str = "템플릿에 NUL 문자를 쓸 수 없습니다";
 const INVALID_NUMBER_RANGE: &str = "숫자 범위는 min <= start <= max여야 합니다";
 
+fn invalid_empty_strings<'a>(mut values: impl ExactSizeIterator<Item = &'a str>) -> bool {
+    match values.len() {
+        0 => true,
+        1 => false,
+        _ => values.any(str::is_empty),
+    }
+}
+
+fn contains_nul(value: &str) -> bool {
+    value.contains('\0')
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchStrings {
     pub lists: Vec<List>,
@@ -426,12 +438,10 @@ impl SearchStrings {
                 let body = match (entry.strings, entry.template) {
                     (Some(strings), None) => {
                         let values = strings.get_ref();
-                        if values.is_empty()
-                            || (values.len() > 1 && values.iter().any(|v| v.get_ref().is_empty()))
-                        {
+                        if invalid_empty_strings(values.iter().map(|v| v.get_ref().as_str())) {
                             return Err(error(strings.span().start, EMPTY_STRINGS));
                         }
-                        if let Some(value) = values.iter().find(|v| v.get_ref().contains('\0')) {
+                        if let Some(value) = values.iter().find(|v| contains_nul(v.get_ref())) {
                             return Err(error(value.span().start, NUL_IN_STRINGS));
                         }
                         if let Some(n) = entry.n {
@@ -448,7 +458,7 @@ impl SearchStrings {
                     (None, Some(template)) => {
                         NumberTemplate::split(template.get_ref())
                             .map_err(|message| error(template.span().start, message))?;
-                        if template.get_ref().contains('\0') {
+                        if contains_nul(template.get_ref()) {
                             return Err(error(template.span().start, NUL_IN_TEMPLATE));
                         }
                         let n = entry.n.ok_or_else(|| {
@@ -611,17 +621,16 @@ impl SearchStrings {
                                 .filter(|&row| bad(&strings[row]))
                                 .collect()
                         };
-                        if strings.is_empty()
-                            || (strings.len() > 1 && strings.iter().any(String::is_empty))
-                        {
+                        if invalid_empty_strings(strings.iter().map(String::as_str)) {
                             error_in(rows(str::is_empty), EMPTY_STRINGS);
                         }
-                        let nul = rows(|value| value.contains('\0'));
+                        let nul = rows(contains_nul);
                         if !nul.is_empty() {
                             error_in(nul, NUL_IN_STRINGS);
                         }
                         let mut first_rows = HashMap::new();
                         let mut longest = 0;
+                        let mut long = Vec::new();
                         for (index, value) in strings.iter().enumerate() {
                             if value.is_empty() {
                                 continue;
@@ -630,7 +639,11 @@ impl SearchStrings {
                             let message = if value.trim().is_empty() {
                                 format!("문자열 #{row}: 공백만 있어 붙여넣을 때 건너뜁니다")
                             } else {
-                                longest = longest.max(value.chars().count());
+                                let chars = value.chars().count();
+                                longest = longest.max(chars);
+                                if chars > MAX_STRING_CHARS {
+                                    long.push(index);
+                                }
                                 if strings.len() == 1 {
                                     continue;
                                 }
@@ -648,9 +661,6 @@ impl SearchStrings {
                                 warning: true,
                             });
                         }
-                        let long = rows(|value| {
-                            !value.trim().is_empty() && value.chars().count() > MAX_STRING_CHARS
-                        });
                         (longest, long)
                     }
                     EntryBody::Template { template, n } => {
@@ -658,7 +668,7 @@ impl SearchStrings {
                         if let Err(message) = parts {
                             error_in(vec![0], message);
                         }
-                        if template.contains('\0') {
+                        if contains_nul(template) {
                             error_in(vec![0], NUL_IN_TEMPLATE);
                         }
                         if !n.contains_start() {

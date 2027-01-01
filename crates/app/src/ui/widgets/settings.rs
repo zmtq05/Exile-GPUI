@@ -48,24 +48,14 @@ fn settings_control_look(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let button = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
+    let button = kind
+        .button_base(theme, scale)
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(10., scale))
-        .rounded(theme.radius(Radius::Control, scale))
         .when_some(kind.border(Surface::Settings, theme), |button, color| {
             button.border(border_width(scale)).border_color(color)
         })
-        .font_weight(if kind == ButtonKind::Primary {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .whitespace_nowrap()
         .child(content);
     look.apply(button)
 }
@@ -225,6 +215,19 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
         )
 }
 
+fn icon_button_base(enabled: bool, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_color(if enabled {
+            theme.colors.muted_text
+        } else {
+            theme.colors.line_strong
+        })
+}
+
 pub(crate) fn settings_stepper_button(
     increase: bool,
     enabled: bool,
@@ -233,19 +236,10 @@ pub(crate) fn settings_stepper_button(
 ) -> Div {
     // 글자 크기를 연속으로 바꿔도 버튼 중심이 반 픽셀씩 밀리지 않도록 짝수 물리 픽셀로 맞춘다.
     let even = |base: f32| px(2. * whole_px(base * 0.5, theme.font_size) as f32, scale);
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
+    icon_button_base(enabled, theme)
         .w(even(34.))
         .h(even(24.))
         .rounded(theme.radius(Radius::Key, scale))
-        .text_color(if enabled {
-            theme.colors.muted_text
-        } else {
-            theme.colors.line_strong
-        })
         .when(enabled, |button| {
             button
                 .cursor_pointer()
@@ -480,18 +474,9 @@ fn row_icon_button(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
+    icon_button_base(enabled, theme)
         .size(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(theme.radius(Radius::Control, scale))
-        .text_color(if enabled {
-            theme.colors.muted_text
-        } else {
-            theme.colors.line_strong
-        })
         .when(enabled, |button| {
             button.hover(|style| style.bg(hover.0).text_color(hover.1))
         })

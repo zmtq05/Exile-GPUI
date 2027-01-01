@@ -655,6 +655,21 @@ impl ButtonKind {
         !matches!(self, Self::Disabled | Self::Inert)
     }
 
+    pub(super) fn button_base(self, theme: &Theme, scale: f32) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .rounded(theme.radius(Radius::Control, scale))
+            .font_weight(if self == Self::Primary {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .whitespace_nowrap()
+    }
+
     pub(super) fn border(self, surface: Surface, theme: &Theme) -> Option<Rgba> {
         match self {
             Self::Normal | Self::Danger => Some(theme.colors.line_strong),
@@ -774,21 +789,11 @@ fn styled_button(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let el = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
+    let el = kind
+        .button_base(theme, scale)
         .h(theme.px(BUTTON_HEIGHT, scale))
         .px(theme.px(BUTTON_PADDING_X, scale))
-        .rounded(theme.radius(Radius::Control, scale))
         .text_size(theme.px(TEXT_SUB, scale))
-        .font_weight(if kind == ButtonKind::Primary {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .whitespace_nowrap()
         .child(label.into());
     look.apply(el)
 }
@@ -1395,6 +1400,43 @@ mod tests {
                     assert_eq!(tab.style().border_widths, expected.style().border_widths);
                     assert_eq!(tab.style().border_color, Some(color.into()));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_icon_buttons_share_the_disabled_color() {
+        use super::super::{copy_button, settings_stepper_button, trash_button};
+        let theme = theme(100);
+        for (enabled, color) in [
+            (true, theme.colors.muted_text),
+            (false, theme.colors.line_strong),
+        ] {
+            for mut control in [
+                settings_stepper_button(true, enabled, &theme, 1.),
+                trash_button(enabled, &theme, 1.),
+                copy_button(false, enabled, &theme, 1.),
+            ] {
+                assert_eq!(control.style().text.color, Some(color.into()));
+            }
+        }
+    }
+
+    #[test]
+    fn primary_buttons_alone_use_semibold_on_both_surfaces() {
+        let theme = theme(100);
+        for (kind, weight) in [
+            (ButtonKind::Primary, FontWeight::SEMIBOLD),
+            (ButtonKind::Normal, FontWeight::MEDIUM),
+            (ButtonKind::On, FontWeight::MEDIUM),
+            (ButtonKind::Disabled, FontWeight::MEDIUM),
+        ] {
+            for mut control in [
+                button("A", kind, &theme, 1.),
+                tile_button("A", kind, &theme, 1.),
+                super::super::settings_control("A", kind, &theme, 1.),
+            ] {
+                assert_eq!(control.style().text.font_weight, Some(weight), "{kind:?}");
             }
         }
     }

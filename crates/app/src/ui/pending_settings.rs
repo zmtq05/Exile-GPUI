@@ -63,27 +63,14 @@ impl PendingSettings {
     }
 
     pub fn set(&mut self, key: SettingKey, value: PendingValue) {
-        if let PendingValue::Text(text) = &value
-            && self.path(key).is_some_and(|path| path != text)
-        {
-            self.errors
-                .retain(|error| error.key != Some(key) || !error.warning);
-        }
-        if matches!(
-            key,
-            SettingKey::RuneNinjaColorHigh
-                | SettingKey::RuneNinjaColorStack
-                | SettingKey::RuneNinjaColorUnknown
-                | SettingKey::StashNinjaTextColor
-                | SettingKey::StashNinjaBackgroundColor
-                | SettingKey::StashNinjaBookmarkTextColor
-                | SettingKey::StashNinjaBookmarkBackgroundColor
-        ) && let PendingValue::Text(text) = &value
-            && !text.is_empty()
-            && exile_core::rune_ninja::parse_hex_rgb(text).is_none()
-        {
-            self.set_invalid_text(key, "색은 6자리 16진수여야 합니다".into());
-            return;
+        if let PendingValue::Text(text) = &value {
+            if self.path(key).is_some_and(|path| path != text) {
+                self.clear_path_warning(key);
+            }
+            if let Some(message) = key.theme_color_error(text) {
+                self.set_invalid_text(key, message.into());
+                return;
+            }
         }
         let pending = Arc::make_mut(&mut self.draft.to);
         key.assign(pending, value);
@@ -93,11 +80,11 @@ impl PendingSettings {
             events.hideout = true;
             events.infamous = true;
             events.graftblood = true;
-            if ![1, 2, 3].iter().any(|&tier| events.tier(tier)) {
+            if !events.any_hideout_tier() {
                 events.hideout_t1 = true;
             }
         }
-        if events.hideout && !events.hideout_t1 && !events.hideout_t2 && !events.hideout_t3 {
+        if events.hideout && !events.any_hideout_tier() {
             if key == SettingKey::MapEventHideout {
                 events.hideout_t1 = true;
             } else if matches!(
@@ -132,37 +119,12 @@ impl PendingSettings {
     }
 
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {
-        use exile_core::settings::{
-            LOOKAHEAD_STEPS_RANGE, MAP_EVENT_NOTICE_SECS_RANGE, MAP_ROLL_THRESHOLD_RANGE,
-            SettingKey::*,
-        };
         let Ok(value) = text.trim().parse() else {
             self.set_invalid_text(key, "숫자를 입력하세요".into());
             return;
         };
-        if let Some(message) = key.price_font_size_error(value) {
+        if let Some(message) = key.number_text_error(value) {
             self.set_invalid_text(key, message);
-            return;
-        }
-        let range = if key == LookaheadSteps {
-            Some(LOOKAHEAD_STEPS_RANGE)
-        } else if key == MapEventNoticeSecs {
-            Some(MAP_EVENT_NOTICE_SECS_RANGE)
-        } else if matches!(
-            key,
-            MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
-        ) {
-            Some(MAP_ROLL_THRESHOLD_RANGE)
-        } else {
-            None
-        };
-        if let Some(range) = range
-            && !range.contains(&value)
-        {
-            self.set_invalid_text(
-                key,
-                format!("{}~{} 사이여야 합니다", range.start(), range.end()),
-            );
             return;
         }
         self.set(key, PendingValue::Number(value));
@@ -218,8 +180,7 @@ impl PendingSettings {
         if path.is_empty() || self.path(key) != Some(path) {
             return;
         }
-        self.errors
-            .retain(|error| error.key != Some(key) || !error.warning);
+        self.clear_path_warning(key);
         if !exists {
             self.errors.push(FieldError {
                 key: Some(key),
@@ -227,6 +188,21 @@ impl PendingSettings {
                 warning: true,
             });
         }
+    }
+
+    fn clear_path_warning(&mut self, key: SettingKey) {
+        self.errors
+            .retain(|error| error.key != Some(key) || !error.warning);
+    }
+
+    fn revalidate_after_reset(&mut self, before: &Settings) {
+        self.errors.retain(|error| {
+            error.warning
+                && error
+                    .key
+                    .is_some_and(|key| key.same(before, &self.draft.to))
+        });
+        self.revalidate(None);
     }
 
     fn revalidate(&mut self, last_edited: Option<SettingKey>) {
@@ -293,13 +269,7 @@ impl PendingSettings {
                     |key| self.invalid_text.iter().any(|(invalid, _)| *invalid == key),
                 );
             }
-            self.errors.retain(|error| {
-                !error.warning
-                    || error
-                        .key
-                        .is_none_or(|key| key.same(&before, &self.draft.to))
-            });
-            self.revalidate(None);
+            self.revalidate_after_reset(&before);
         }
     }
 
@@ -309,24 +279,9 @@ impl PendingSettings {
     }
 
     pub fn revert(&mut self) {
-        self.errors.retain(|error| match error.key {
-            Some(SettingKey::GameDir) => {
-                self.draft.to.paths.game_dir == self.draft.seen.paths.game_dir
-            }
-            Some(SettingKey::LogFile) => {
-                self.draft.to.paths.log_file == self.draft.seen.paths.log_file
-            }
-            Some(SettingKey::DatapackDir) => {
-                self.draft.to.paths.datapack_dir == self.draft.seen.paths.datapack_dir
-            }
-            Some(SettingKey::GuideDir) => {
-                self.draft.to.paths.guide_dir == self.draft.seen.paths.guide_dir
-            }
-            _ => false,
-        });
-        self.draft.to.clone_from(&self.draft.seen);
+        let before = std::mem::replace(&mut self.draft.to, self.draft.seen.clone());
         self.invalid_text.clear();
-        self.revalidate(None);
+        self.revalidate_after_reset(&before);
     }
 
     pub fn changed_count(&self) -> usize {

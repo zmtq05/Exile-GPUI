@@ -40,7 +40,7 @@ use super::{
     },
     hotkey_record::gpui_key_name,
     text_input::{TextInput, TextInputEvent},
-    theme::Theme,
+    theme::{self, Theme},
     widgets::{self, ButtonKind},
 };
 
@@ -1134,7 +1134,7 @@ impl SettingsWindow {
     }
 
     pub fn content_size(font_size: u8) -> (u32, u32) {
-        let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+        let scaled = |base: u32| theme::ceil_px(base, font_size);
         (scaled(780), scaled(680))
     }
 

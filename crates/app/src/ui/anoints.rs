@@ -899,7 +899,7 @@ const STRIP_HEIGHT: u32 = 62;
 
 /// 창고와 소지품 사이를 위아래로 채운다. 사이가 글자 크기에 견줘 좁으면 소지품 쪽으로 넓힌다.
 fn anoints_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
-    let em = |width: u32| (width * u32::from(font_size)).div_ceil(14);
+    let em = |width: u32| theme::ceil_px(width, font_size);
     let stash = exile_core::stash_ninja::panel_width(client.height as i32) as u32;
     let width = client
         .width

@@ -831,7 +831,7 @@ pub(crate) struct MapInfoWindow {
 }
 
 fn max_height(font_size: u8) -> u32 {
-    (480 * u32::from(font_size)).div_ceil(14)
+    theme::ceil_px(480, font_size)
 }
 
 impl MapInfoWindow {

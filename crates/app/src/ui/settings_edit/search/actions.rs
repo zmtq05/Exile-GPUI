@@ -111,9 +111,15 @@ impl SettingsWindow {
             Edit::MoveEntry(list, from, to) => editor.move_other_entry(list, from, to, cx),
             Edit::ToggleEnabled(index) => editor.toggle_enabled(index),
             Edit::DuplicateList(index) => editor.duplicate_list(index, cx),
-            Edit::DeleteList(index) => editor.delete_list(index),
-            Edit::List(action) => editor.change_lists(action),
-            Edit::Entry(action) => editor.change_entries(action),
+            Edit::DeleteList(index) => editor.change_lists(RowAction::Delete(index)),
+            Edit::List(action) => {
+                editor.ready.reorder = RowGroup::List;
+                editor.change_lists(action)
+            }
+            Edit::Entry(action) => {
+                editor.ready.reorder = RowGroup::Entry;
+                editor.change_entries(action)
+            }
             Edit::String(action) => editor.change_strings(action, window, cx),
             Edit::DeleteString(index, row) => {
                 // 다시 그리기 전에는 다음 줄이 같은 번호를 쓸 수 있다.
@@ -329,52 +335,35 @@ impl DraftEditor<'_> {
         Some(false)
     }
 
-    fn delete_list(&mut self, index: usize) -> Option<bool> {
-        let list = self
-            .ready
-            .draft
-            .lists
-            .get(index)
-            .filter(|list| list.id != UNIVERSAL_ID)?;
-        self.ready.collapsed.remove(&list.id);
-        *self.deleted_row = None;
-        if change_rows(
-            &mut self.ready.draft.lists,
-            &mut self.ready.selected_list,
-            RowAction::Delete(index),
-        ) {
-            reset_scroll(self.editor_scroll);
-            self.ready.selected_entry = None;
-            self.ready.selected_string = None;
-            Some(true)
-        } else {
-            Some(false)
-        }
-    }
-
     fn change_lists(&mut self, action: RowAction) -> Option<bool> {
-        self.ready.reorder = RowGroup::List;
-        if let RowAction::Move(from, to) = action {
+        if let RowAction::Delete(index) = action {
+            let list = self
+                .ready
+                .draft
+                .lists
+                .get(index)
+                .filter(|list| list.id != UNIVERSAL_ID)?;
+            self.ready.collapsed.remove(&list.id);
+            *self.deleted_row = None;
+        } else if let RowAction::Move(from, to) = action {
             shift_deleted_string(self.deleted_row, |place| {
                 place.list = moved_index(place.list, from, to);
             });
         }
-        if change_rows(
+        let changed = change_rows(
             &mut self.ready.draft.lists,
             &mut self.ready.selected_list,
             action,
-        ) {
+        );
+        if changed {
             reset_scroll(self.editor_scroll);
             self.ready.selected_entry = None;
             self.ready.selected_string = None;
-            Some(true)
-        } else {
-            Some(false)
         }
+        Some(changed)
     }
 
     fn change_entries(&mut self, action: RowAction) -> Option<bool> {
-        self.ready.reorder = RowGroup::Entry;
         let mut selected = self.ready.selected_entry;
         if let RowAction::Move(from, to) = action {
             shift_deleted_string(self.deleted_row, |place| {
@@ -431,20 +420,16 @@ impl DraftEditor<'_> {
                 }
             }
             RowAction::Select(index) => {
-                if let Some(field) = self
-                    .strings_ui
-                    .get(index)
-                    .filter(|field| field.read_only.is_none())
-                {
-                    window.focus(&field.entity.read(cx).focus_handle(cx), cx);
+                if let Some(field) = self.strings_ui.get(index) {
+                    if field.read_only.is_some() {
+                        window.focus(self.focus_handle, cx);
+                    } else {
+                        window.focus(&field.entity.read(cx).focus_handle(cx), cx);
+                    }
                 }
             }
         }
         self.ready.selected_string = selected;
-        if matches!(action, RowAction::Select(index) if self.strings_ui.get(index).is_some_and(|field| field.read_only.is_some()))
-        {
-            window.focus(self.focus_handle, cx);
-        }
         Some(false)
     }
 
@@ -569,19 +554,10 @@ impl DraftEditor<'_> {
 
     fn delete_entry(&mut self, list_index: usize, index: usize) -> Option<bool> {
         *self.deleted_row = None;
-        let list = self.ready.draft.lists.get_mut(list_index)?;
         if self.ready.selected_list == Some(list_index) {
-            if change_rows(
-                &mut list.entries,
-                &mut self.ready.selected_entry,
-                RowAction::Delete(index),
-            ) {
-                self.ready.selected_string = None;
-                Some(true)
-            } else {
-                Some(false)
-            }
+            self.change_entries(RowAction::Delete(index))
         } else {
+            let list = self.ready.draft.lists.get_mut(list_index)?;
             if index < list.entries.len() {
                 list.entries.remove(index);
             }

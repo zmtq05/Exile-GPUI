@@ -1492,7 +1492,7 @@ pub struct MapTrackerWindow {
 }
 
 pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
-    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let scaled = |base: u32| theme::ceil_px(base, font_size);
     let margin = scaled(12);
     let padding = margin.saturating_mul(2);
     let width = scaled(432).min(client.width.saturating_sub(padding));

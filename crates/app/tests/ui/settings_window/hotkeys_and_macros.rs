@@ -1855,15 +1855,23 @@ fn the_quick_menu_box_shows_the_esc_hold_until_a_key_replaces_it() {
 #[test]
 fn a_chat_group_records_and_clears_its_key_in_place() {
     for section in [SettingsSection::ChatMacros, SettingsSection::Hotkeys] {
-        let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, section);
+        let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, section);
+        let saved = || Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut expected = saved().chat_macros.groups;
         record(&mut opened, "settings-chat-group-1-key", "f3");
         assert!(opened.shows("settings-recording-conflict:이전 단계"));
+        assert_eq!(saved().chat_macros.groups, expected);
         opened.cx.simulate_keystrokes("f8");
+        opened.cx.run_until_parked_with_frame();
         assert!(!opened.shows("settings-recording"));
         assert!(opened.shows("settings-chat-group-1-key-value:F8"));
+        expected[1].key = Some(Hotkey::parse("F8").unwrap());
+        assert_eq!(saved().chat_macros.groups, expected);
         opened.click("settings-chat-group-1-clear");
         assert!(!opened.shows("settings-recording"));
         assert!(opened.shows("settings-chat-group-1-key-value:(없음)"));
+        expected[1].key = None;
+        assert_eq!(saved().chat_macros.groups, expected);
     }
 }
 

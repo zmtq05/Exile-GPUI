@@ -1,10 +1,5 @@
-use std::ops::RangeInclusive;
-
 use exile_core::game::Game;
-use exile_core::settings::{
-    COPY_WAIT_MS_RANGE, Feature, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
-    SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
-};
+use exile_core::settings::{Feature, SettingKey};
 use gpui::{
     Context, Div, SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, size,
 };
@@ -60,7 +55,6 @@ const GAME_EXE_NAMES_LABEL: &str = "실행 파일";
 struct NumberField {
     key: SettingKey,
     label: &'static str,
-    range: RangeInclusive<u32>,
     step: i32,
 }
 
@@ -68,19 +62,16 @@ const HOLD_TIMES: [NumberField; 3] = [
     NumberField {
         key: OmniLongPressMs,
         label: "스마트키 길게 누르기 (ms)",
-        range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: GuideHintHoldMs,
         label: "퀵뷰 (ms)",
-        range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: LongPressMs,
         label: "단계 키 길게 누르기 (ms)",
-        range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
 ];
@@ -89,19 +80,16 @@ const TIMINGS: [NumberField; 3] = [
     NumberField {
         key: CopyWaitMs,
         label: "복사 대기 (ms)",
-        range: COPY_WAIT_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: PasteDelayMs,
         label: "붙여넣기 간격 (ms)",
-        range: PASTE_DELAY_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: WheelThrottleMs,
         label: "휠 간격 (ms)",
-        range: WHEEL_THROTTLE_MS_RANGE,
         step: 10,
     },
 ];
@@ -109,13 +97,11 @@ const TIMINGS: [NumberField; 3] = [
 const LOOKAHEAD: NumberField = NumberField {
     key: LookaheadSteps,
     label: "자동 진행 확인 범위",
-    range: LOOKAHEAD_STEPS_RANGE,
     step: 1,
 };
 const CAPTURE_TOLERANCE: NumberField = NumberField {
     key: Tolerance,
     label: "감지 오차 (0~255)",
-    range: TOLERANCE_RANGE,
     step: 1,
 };
 
@@ -123,39 +109,33 @@ const MAP_THRESHOLDS: [NumberField; 3] = [
     NumberField {
         key: MapInfoMinQuantity,
         label: "수량",
-        range: exile_core::settings::MAP_ROLL_THRESHOLD_RANGE,
         step: 5,
     },
     NumberField {
         key: MapInfoMinRarity,
         label: "희귀도",
-        range: exile_core::settings::MAP_ROLL_THRESHOLD_RANGE,
         step: 5,
     },
     NumberField {
         key: MapInfoMinPackSize,
         label: "무리 규모",
-        range: exile_core::settings::MAP_ROLL_THRESHOLD_RANGE,
         step: 5,
     },
 ];
 const RUNE_FONT: NumberField = NumberField {
     key: RuneNinjaFontSize,
     label: "가격 글자 크기 (px)",
-    range: exile_core::settings::RUNE_NINJA_FONT_SIZE_RANGE,
     step: 1,
 };
 /// 0이면 앱 글자 크기를 따른다. 단추로 0에서 올리면 8이 된다.
 const STASH_FONT: NumberField = NumberField {
     key: StashNinjaFontSize,
     label: "글자 크기 (px, 0이면 앱 글자 크기)",
-    range: exile_core::settings::STASH_NINJA_FONT_SIZE_RANGE,
     step: 1,
 };
 const MAP_EVENT_SECS: NumberField = NumberField {
     key: MapEventNoticeSecs,
     label: "알림 표시 시간 (초)",
-    range: exile_core::settings::MAP_EVENT_NOTICE_SECS_RANGE,
     step: 1,
 };
 const OTHER_NUMBERS: [NumberField; 8] = {
@@ -397,6 +377,13 @@ pub(super) fn issue(theme: &Theme, message: SharedString, warning: bool) -> Div 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_number_field_has_stepper_bounds() {
+        for field in HOLD_TIMES.into_iter().chain(TIMINGS).chain(OTHER_NUMBERS) {
+            assert!(field.key.stepper_range().is_some(), "{:?}", field.key);
+        }
+    }
 
     #[test]
     fn warning_issue_uses_warning_text_color() {
