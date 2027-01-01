@@ -760,7 +760,7 @@ impl Render for MapInfoView {
                 )
                 .when(self.has_item_links, |footer| {
                     footer.child(
-                        widgets::button("아이템 링크", ButtonKind::Normal, theme, scale)
+                        widgets::button(feature::ITEM_LINK, ButtonKind::Normal, theme, scale)
                             .debug_selector(|| "map-info-item-links".into())
                             .pressable(
                                 "map-info-item-links",
