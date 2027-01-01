@@ -18,7 +18,8 @@ use crate::{
     guide::{sources::file_hash, view::act_number},
     patch::PatchVersion,
     paths::{
-        datapack_dir_name, is_link_or_reparse, previous_datapack_dir_name, staged_datapack_dir_name,
+        datapack_dir_name, is_dos_device, is_link_or_reparse, previous_datapack_dir_name,
+        staged_datapack_dir_name,
     },
 };
 
@@ -609,24 +610,10 @@ fn safe_component(part: &str) -> bool {
     {
         return false;
     }
-    let stem = part
-        .split('.')
-        .next()
-        .unwrap_or(part)
-        .trim_end_matches(' ')
-        .to_ascii_uppercase();
-    !matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) && !stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"))
-        .is_some_and(|suffix| {
-            matches!(
-                suffix,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
+    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
+    !is_dos_device(stem)
+        && !stem.eq_ignore_ascii_case("CONIN$")
+        && !stem.eq_ignore_ascii_case("CONOUT$")
 }
 
 fn verify_files(
@@ -909,6 +896,9 @@ mod tests {
             "other/file",
             "datapack/guide/../escape",
             "datapack/guide/NUL.txt",
+            "datapack/guide/coNin$.txt",
+            "datapack/guide/ConOut$ .txt",
+            "datapack/guide/Lpt².txt",
             "datapack/guide/extra:stream",
             "datapack/GAME/names.json",
         ] {

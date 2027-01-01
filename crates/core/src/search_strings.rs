@@ -12,7 +12,7 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml_edit::{Array, Value};
 
-use crate::{Diagnostic, DiagnosticKind, datapack::Names, game::Game, line_col};
+use crate::{Diagnostic, datapack::Names, game::Game, paths::is_dos_device};
 
 pub const MAX_STRING_CHARS: usize = 250;
 pub const MAX_NEW_LIST_ID_CHARS: usize = 64;
@@ -279,19 +279,6 @@ struct RawCondition {
     previous: Option<Spanned<Vec<String>>>,
 }
 
-fn diagnostic(file: &Path, text: &str, offset: usize, message: String) -> Diagnostic {
-    let (line, column) = line_col(text, offset);
-    Diagnostic {
-        file: file.to_path_buf(),
-        line,
-        column,
-        severity: DiagnosticKind::Parse.severity(),
-        kind: DiagnosticKind::Parse,
-        message,
-        suggestions: Vec::new(),
-    }
-}
-
 fn usable_file_name(id: &str) -> bool {
     if id.is_empty()
         || id.ends_with(['.', ' '])
@@ -302,19 +289,7 @@ fn usable_file_name(id: &str) -> bool {
         return false;
     }
     let stem = id.split('.').next().unwrap_or(id).trim_end_matches(' ');
-    if ["CON", "PRN", "AUX", "NUL"]
-        .iter()
-        .any(|name| stem.eq_ignore_ascii_case(name))
-    {
-        return false;
-    }
-    !stem.split_at_checked(3).is_some_and(|(prefix, suffix)| {
-        (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
-            && matches!(
-                suffix,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-    })
+    !is_dos_device(stem)
 }
 
 #[test]
@@ -374,15 +349,9 @@ pub fn string_page_indices(strings: &[String]) -> impl DoubleEndedIterator<Item 
 
 impl SearchStrings {
     pub fn parse(file: &Path, text: &str) -> Result<SearchStrings, Diagnostic> {
-        let raw: RawSearchStrings = toml::from_str(text).map_err(|e: toml::de::Error| {
-            diagnostic(
-                file,
-                text,
-                e.span().map_or(0, |span| span.start),
-                e.message().to_owned(),
-            )
-        })?;
-        let error = |offset, message: &str| diagnostic(file, text, offset, message.to_owned());
+        let raw: RawSearchStrings =
+            toml::from_str(text).map_err(|error| Diagnostic::from_toml(file, text, error))?;
+        let error = |offset, message: &str| Diagnostic::parse_at(file, text, offset, message);
         let mut ids = HashSet::with_capacity(raw.list.len());
         for list in &raw.list {
             let id_offset = list.id.span().start;
