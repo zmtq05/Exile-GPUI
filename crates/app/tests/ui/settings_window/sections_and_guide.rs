@@ -2362,7 +2362,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     assert!(o.shows("settings-color-color_high-default-current"));
     o.click("settings-color-color_stack-55CCFF");
     o.click("settings-color-color_unknown-other");
-    for invalid in ["zz", "#1122334"] {
+    for invalid in ["zz", "#1122334", "#112233                          x"] {
         o.cx.simulate_input(invalid);
         o.cx.simulate_keystrokes("enter");
         o.cx.run_until_parked_with_frame();
