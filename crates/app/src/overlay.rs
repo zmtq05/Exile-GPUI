@@ -35,7 +35,7 @@ pub fn guide_rect(
 ) -> PhysicalRect {
     let top = i64::from(client.y);
     let bottom = top + i64::from(client.height);
-    let default_width = (440 * u32::from(font_size)).div_ceil(14);
+    let default_width = theme::ceil_px(440, font_size);
     let width = if content_width == 0 {
         default_width
     } else {
@@ -180,7 +180,7 @@ pub fn item_tooltip_rect(
     cursor: Option<PhysicalPoint>,
 ) -> PhysicalRect {
     const GAP: i32 = 16;
-    let width = (400 * u32::from(font_size)).div_ceil(14).min(client.width);
+    let width = theme::ceil_px(400, font_size).min(client.width);
     if let Some(cursor) = cursor {
         let at = |x: i32| {
             clamp_into(
@@ -229,7 +229,7 @@ pub fn item_tooltip_rect(
 pub(crate) fn gem_cut_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
     let height = u64::from(client.height);
     let edge = i64::from(client.width / 2) - (height * 535).div_ceil(1000) as i64;
-    let width = (360 * u32::from(font_size)).div_ceil(14).min(client.width);
+    let width = theme::ceil_px(360, font_size).min(client.width);
     let top = (height * 9 / 80) as u32;
     PhysicalRect {
         x: client
@@ -237,9 +237,7 @@ pub(crate) fn gem_cut_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect 
             .saturating_add_unsigned((edge - i64::from(width)).max(0) as u32),
         y: client.y.saturating_add_unsigned(top),
         width,
-        height: (440 * u32::from(font_size))
-            .div_ceil(14)
-            .min(client.height - top),
+        height: theme::ceil_px(440, font_size).min(client.height - top),
     }
 }
 
@@ -259,7 +257,7 @@ pub(crate) fn tree_drag_rect(
     }
 }
 
-const TREE_HEADER_HEIGHT: f32 = 26.0;
+const TREE_HEADER_HEIGHT: u32 = 26;
 pub(crate) const TREE_CANVAS_MARGIN: f32 = 2.0;
 
 pub(crate) fn tree_header_rect(
@@ -278,7 +276,7 @@ pub(crate) fn tree_header_rect(
 }
 
 pub(crate) fn tree_header_height(font_size: u8) -> u32 {
-    (TREE_HEADER_HEIGHT * (f32::from(font_size) / 14.0)).ceil() as u32
+    theme::ceil_px(TREE_HEADER_HEIGHT, font_size)
 }
 
 pub(crate) fn tree_physical_scale(client_height: u32, tree_scale: u8) -> f32 {

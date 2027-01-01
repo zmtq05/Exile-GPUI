@@ -536,6 +536,12 @@ fn build_scroll_body(scroll: OverlayScroll, theme: &Theme, scale: f32) -> Div {
     wrapper
 }
 
+pub(crate) fn titled_panel_height(font_size: u8, padding_y: f32) -> u32 {
+    2 * BORDER_WIDTH as u32
+        + whole_px(OVERLAY_HEADER_HEIGHT, font_size)
+        + 2 * whole_px(padding_y, font_size)
+}
+
 pub(crate) fn overlay_panel(
     close: impl Into<OverlayClose>,
     body: OverlayBody,

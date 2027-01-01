@@ -22,10 +22,10 @@ const ADDING: &str = "붙여넣는 중…";
 const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
 
-const WIDTH: f32 = 300.;
+const WIDTH: u32 = 300;
+const LIST_PADDING_Y: f32 = 4.;
 const ROW_PADDING_Y: f32 = 5.;
 const ROW_GAP: f32 = 2.;
-const TITLE_LINE: f32 = theme::FONT_SIZE * 1.35;
 const SUB_LINE: f32 = 15.;
 
 fn pause_hint(session: &Session) -> &'static str {
@@ -39,7 +39,7 @@ fn pause_hint(session: &Session) -> &'static str {
 pub fn physical_size(font_size: u8, rows: usize, paused: bool) -> (u32, u32) {
     let whole = |base: f32| theme::whole_px(base, font_size);
     let border = theme::BORDER_WIDTH as u32;
-    let row = 2 * whole(ROW_PADDING_Y) + whole(TITLE_LINE) + whole(SUB_LINE);
+    let row = 2 * whole(ROW_PADDING_Y) + whole(theme::LINE_HEIGHT) + whole(SUB_LINE);
     let list_height = if rows == 0 {
         2 * whole(16.) + whole(theme::LINE_HEIGHT)
     } else {
@@ -51,9 +51,7 @@ pub fn physical_size(font_size: u8, rows: usize, paused: bool) -> (u32, u32) {
         0
     };
     // 창 테두리, 제목 줄, 목록 위아래 여백, 아래 안내와 단추 칸.
-    let height = 2 * border
-        + whole(theme::OVERLAY_HEADER_HEIGHT)
-        + 2 * whole(4.)
+    let height = widgets::titled_panel_height(font_size, LIST_PADDING_Y)
         + list_height
         + border
         + whole(6.)
@@ -61,7 +59,7 @@ pub fn physical_size(font_size: u8, rows: usize, paused: bool) -> (u32, u32) {
         + 2 * whole(theme::BUTTON_HEIGHT)
         + whole(ROW_GAP)
         + whole(8.);
-    let width = (WIDTH * f32::from(font_size) / theme::FONT_SIZE).ceil() as u32;
+    let width = theme::ceil_px(WIDTH, font_size);
     (width, height)
 }
 
@@ -168,7 +166,7 @@ impl Render for GuideSelect {
                 "guide-select",
                 widgets::OverlayScrollbar::InGutter,
             )
-            .padding(8., 4., 4.),
+            .padding(8., LIST_PADDING_Y, LIST_PADDING_Y),
         );
         let enabled = !importing && !full;
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
@@ -285,8 +283,8 @@ fn slot_row(
         .flex()
         .items_center()
         .gap(theme.px(8., scale))
-        .h(theme.px(TITLE_LINE, scale))
-        .line_height(theme.px(TITLE_LINE, scale))
+        .h(theme.px(theme::LINE_HEIGHT, scale))
+        .line_height(theme.px(theme::LINE_HEIGHT, scale))
         .child(
             div()
                 .min_w_0()

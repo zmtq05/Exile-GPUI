@@ -1610,8 +1610,8 @@ fn cheat_sheet_rect(
     saved: Option<PhysicalRect>,
     font_size: u8,
 ) -> PhysicalRect {
-    let width = (760 * u32::from(font_size)).div_ceil(14).min(client.width);
-    let height = (540 * u32::from(font_size)).div_ceil(14).min(client.height);
+    let width = theme::ceil_px(760, font_size).min(client.width);
+    let height = theme::ceil_px(540, font_size).min(client.height);
     if let Some(saved) = saved {
         return clamp_into(
             PhysicalRect {

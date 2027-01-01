@@ -31,7 +31,7 @@ use crate::{
 const MAX_WIDTH: u32 = 480;
 
 pub fn max_width(font_size: u8) -> u32 {
-    (MAX_WIDTH * u32::from(font_size)).div_ceil(14)
+    theme::ceil_px(MAX_WIDTH, font_size)
 }
 const CURSOR_GAP: i32 = 8;
 const STACK_GAP: i32 = 8;

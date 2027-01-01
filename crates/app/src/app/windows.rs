@@ -30,7 +30,7 @@ use crate::{
         guide_select::{self, GuideSelect},
         map_info::MapInfoWindow,
         notepad::{QUICK_DRAFT_WIDTH, QUICK_NOTE_PADDING, QuickPanel},
-        theme::FontSizes,
+        theme::{self, FontSizes},
         toast::NoticeWindows,
         tree_view::TreeTarget,
     },
@@ -115,7 +115,7 @@ pub(super) fn notes_limits(
     guide: PhysicalRect,
     font_size: u8,
 ) -> PhysicalSize {
-    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let scaled = |base: u32| theme::ceil_px(base, font_size);
     let above = i64::from(guide.y) - i64::from(client.y);
     let below = i64::from(client.y) + i64::from(client.height)
         - i64::from(guide.y)
@@ -192,7 +192,7 @@ pub(super) fn debug_rect(
     height: u32,
     font_size: u8,
 ) -> PhysicalRect {
-    let width = (640 * u32::from(font_size)).div_ceil(14);
+    let width = theme::ceil_px(640, font_size);
     let saved = state.window_rects.get("debug").cloned().map(Into::into);
     let rect = saved.unwrap_or(PhysicalRect {
         x: (i64::from(client.x) + i64::from(client.width) - i64::from(width) - 24)
@@ -288,7 +288,7 @@ pub(super) fn quick_note_rect(
     panel: &QuickPanel,
     font_size: u8,
 ) -> PhysicalRect {
-    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let scaled = |base: u32| theme::ceil_px(base, font_size);
     let base = match panel {
         QuickPanel::Typing => QUICK_DRAFT_WIDTH,
         QuickPanel::Note(note) => {
@@ -322,7 +322,7 @@ fn notepad_row_and_padding(font_size: u8, scale: f32) -> (f64, f64) {
     // 고정 GPUI처럼 f32로 계산한다. 여백과 줄 높이는 장치 픽셀로 반올림(절반은 0 쪽)하고,
     // 줄마다 잰 글자 높이는 장치 픽셀로 올림하므로 줄 높이가 한 픽셀 커질 수 있다.
     let device = |base: f32| {
-        let logical = base * f32::from(font_size) / crate::ui::theme::FONT_SIZE / scale;
+        let logical = base * f32::from(font_size) / theme::FONT_SIZE / scale;
         ((logical * scale).abs() - 0.5).ceil()
     };
     let row = f64::from((device(20.) / scale * scale).ceil());
@@ -340,7 +340,7 @@ fn notepad_rect(
     scale: f32,
 ) -> PhysicalRect {
     let (row, pad) = notepad_row_and_padding(font_size, scale);
-    let width = (300 * u32::from(font_size)).div_ceil(14);
+    let width = theme::ceil_px(300, font_size);
     let height = (2. * pad + row * rows as f64) as u32;
     if let Some(PhysicalRect { x, y, .. }) = moved {
         return clamp_into(

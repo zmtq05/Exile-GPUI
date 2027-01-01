@@ -1377,7 +1377,7 @@ pub(crate) struct AlarmWindow {
 
 /// `moved`가 있으면 그 왼쪽 위에, 없으면 게임 창 위쪽 가운데에 둔다.
 fn alarm_rect(client: PhysicalRect, moved: Option<PhysicalRect>, font_size: u8) -> PhysicalRect {
-    let width = (420 * u32::from(font_size)).div_ceil(14);
+    let width = theme::ceil_px(420, font_size);
     let (x, y) = moved.map_or_else(
         || {
             (
@@ -1394,7 +1394,7 @@ fn alarm_rect(client: PhysicalRect, moved: Option<PhysicalRect>, font_size: u8) 
             x,
             y,
             width,
-            height: (360 * u32::from(font_size)).div_ceil(14),
+            height: theme::ceil_px(360, font_size),
         },
         client,
     )

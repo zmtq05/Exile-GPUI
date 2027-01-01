@@ -109,6 +109,31 @@ const ICON_GAP: f32 = 2.;
 const ICON_PADDING: f32 = 4.;
 const ICON_SIZE: f32 = 28.;
 
+struct WrappedRow {
+    first: f32,
+    line: f32,
+}
+
+const MOD_ROW: WrappedRow = WrappedRow {
+    first: STAT_ROW_HEIGHT,
+    line: MOD_LINE_HEIGHT,
+};
+const NOTE_ROW: WrappedRow = WrappedRow {
+    first: ROW_HEIGHT,
+    line: theme::LINE_HEIGHT,
+};
+
+impl WrappedRow {
+    fn line_height(&self, font_size: u8) -> u32 {
+        theme::whole_px(self.line, font_size)
+    }
+
+    fn height(&self, rows: usize, extra: usize, font_size: u8) -> u32 {
+        rows as u32 * theme::whole_px(self.first, font_size)
+            + extra as u32 * self.line_height(font_size)
+    }
+}
+
 impl ItemMenuWindow {
     pub(crate) const LINK_TITLE: &str = crate::copy::feature::ITEM_LINK;
     pub(crate) const INFO_TITLE: &str = crate::copy::feature::ITEM_INFO;
@@ -218,10 +243,6 @@ impl ItemMenuWindow {
             .physical_size(font_size, client_width)
     }
 
-    fn width_for(base: u32, font_size: u8, client_width: u32) -> u32 {
-        (base * u32::from(font_size)).div_ceil(14).min(client_width)
-    }
-
     pub fn height(
         stats: usize,
         mods: usize,
@@ -233,23 +254,21 @@ impl ItemMenuWindow {
     ) -> u32 {
         let whole = |base: f32| theme::whole_px(base, font_size);
         let border = theme::BORDER_WIDTH as u32;
-        // 아래에 구분선이 붙는 칸의 높이.
-        let divided = |count: usize, row_height: f32| {
+        let divider = |count: usize| {
             if count == 0 {
                 0
             } else {
-                count as u32 * whole(row_height) + 2 * whole(STAT_GAP) + border
+                2 * whole(STAT_GAP) + border
             }
         };
-        2 * border
-            + whole(theme::OVERLAY_HEADER_HEIGHT)
-            + 2 * whole(theme::PANEL_PADDING_Y)
-            + divided(stats, STAT_ROW_HEIGHT)
-            + divided(mods, STAT_ROW_HEIGHT)
-            + divided(notes, ROW_HEIGHT)
+        widgets::titled_panel_height(font_size, theme::PANEL_PADDING_Y)
+            + stats as u32 * whole(STAT_ROW_HEIGHT)
+            + divider(stats)
+            + MOD_ROW.height(mods, wrapped_mod_lines, font_size)
+            + divider(mods)
+            + NOTE_ROW.height(notes, wrapped_lines, font_size)
+            + divider(notes)
             + rows as u32 * whole(ROW_HEIGHT)
-            + wrapped_lines as u32 * whole(theme::LINE_HEIGHT)
-            + wrapped_mod_lines as u32 * whole(MOD_LINE_HEIGHT)
     }
 }
 
@@ -288,7 +307,7 @@ pub enum MenuLayout {
 
 impl MenuLayout {
     fn rows_width(mods: usize, font_size: u8, client_width: u32) -> u32 {
-        ItemMenuWindow::width_for(if mods == 0 { 240 } else { 380 }, font_size, client_width)
+        theme::ceil_px(if mods == 0 { 240 } else { 380 }, font_size).min(client_width)
     }
 
     pub fn physical_size(self, font_size: u8, client_width: u32) -> (u32, u32) {
@@ -354,22 +373,16 @@ impl Render for ItemMenuWindow {
         };
         // 여러 줄짜리 칸의 높이는 [`ItemMenuWindow::height`]처럼 한 줄씩 정수 px로 맞춰 더한다.
         let font_size = theme.font_size;
-        let lines_height = |row: f32, line: f32, extra: usize| {
-            let height =
-                theme::whole_px(row, font_size) + extra as u32 * theme::whole_px(line, font_size);
-            theme::px(height as f32, scale)
+        let lines_height = |row: &WrappedRow, lines: usize| {
+            theme::px(row.height(1, lines - 1, font_size) as f32, scale)
         };
-        let line_height = |line: f32| theme::px(theme::whole_px(line, font_size) as f32, scale);
+        let line_height = |row: &WrappedRow| theme::px(row.line_height(font_size) as f32, scale);
         let mods = (!self.mods.is_empty()).then(|| {
             block("item-mods").children(self.mods.iter().zip(&self.mod_lines).enumerate().map(
                 |(index, (row, lines))| {
                     div()
                         .debug_selector(move || format!("item-mod-{index}"))
-                        .h(lines_height(
-                            STAT_ROW_HEIGHT,
-                            MOD_LINE_HEIGHT,
-                            lines.len() - 1,
-                        ))
+                        .h(lines_height(&MOD_ROW, lines.len()))
                         .flex_shrink_0()
                         .flex()
                         .items_start()
@@ -377,7 +390,7 @@ impl Render for ItemMenuWindow {
                         .gap(theme.px(MOD_GAP, scale))
                         .px(theme.px(ROW_PADDING_X, scale))
                         .text_size(theme.px(theme::TEXT_SUB, scale))
-                        .line_height(line_height(MOD_LINE_HEIGHT))
+                        .line_height(line_height(&MOD_ROW))
                         .child(
                             div()
                                 .w(theme.px(MOD_BADGE_WIDTH, scale))
@@ -470,18 +483,14 @@ impl Render for ItemMenuWindow {
         let notes = self.note_lines.iter().enumerate().map(|(index, lines)| {
             div()
                 .debug_selector(move || format!("item-note-{index}"))
-                .h(lines_height(
-                    ROW_HEIGHT,
-                    theme::LINE_HEIGHT,
-                    lines.len() - 1,
-                ))
+                .h(lines_height(&NOTE_ROW, lines.len()))
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .justify_center()
                 .px(theme.px(ROW_PADDING_X, scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
-                .line_height(line_height(theme::LINE_HEIGHT))
+                .line_height(line_height(&NOTE_ROW))
                 .text_color(theme.colors.info_text)
                 .children(lines.iter().enumerate().map(move |(line_index, line)| {
                     div()
@@ -756,6 +765,13 @@ mod tests {
         };
         let extra = STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH;
         assert_eq!(height(1), height(0) + extra.ceil() as u32);
+    }
+
+    #[test]
+    fn wrapped_rows_round_each_line_before_adding() {
+        let height = |notes, mods| ItemMenuWindow::height(0, 2, 2, 0, notes, mods, 15);
+        assert_eq!(height(3, 0) - height(0, 0), 3 * 20);
+        assert_eq!(height(0, 4) - height(0, 0), 4 * 17);
     }
 
     #[test]

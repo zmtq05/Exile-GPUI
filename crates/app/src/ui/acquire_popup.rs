@@ -197,9 +197,7 @@ impl Render for AcquireView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Acquire);
-        let width = (240 * u32::from(theme.font_size))
-            .div_ceil(14)
-            .min(self.client_width);
+        let width = theme::ceil_px(240, theme.font_size).min(self.client_width);
         let id = self.purchase.generation;
         let checked = self.labels.iter().filter(|row| row.checked).count();
         let total = self.labels.len();

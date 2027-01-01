@@ -2246,6 +2246,7 @@ fn search_menu_window_shows_the_last_row_without_scrolling() {
             ],
             "search-row-3",
             "search-row-6",
+            true,
         ),
         (
             vec![
@@ -2256,11 +2257,12 @@ fn search_menu_window_shows_the_last_row_without_scrolling() {
             ],
             "search-row-3",
             "search-row-3",
+            false,
         ),
     ];
     let mut failures = Vec::new();
     for (font_size, scale) in crate::font_scale_sweep() {
-        for (rows, last_listed, last) in &cases {
+        for (rows, last_listed, last, show_hints) in &cases {
             let mut app = TestAppContext::single();
             app.update(|cx| {
                 cx.set_global(exile_app::ui::theme::Theme::new(
@@ -2278,6 +2280,7 @@ fn search_menu_window_shows_the_last_row_without_scrolling() {
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(width / scale), px(height / scale)));
             cx.run_until_parked_with_frame();
+            assert_eq!(cx.debug_bounds("search-menu-hint").is_some(), *show_hints);
             let view = cx.debug_bounds("search-menu-scrollbar").unwrap();
             let listed = cx.debug_bounds(last_listed).unwrap();
             let last = cx.debug_bounds(last).unwrap();
