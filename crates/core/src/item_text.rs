@@ -85,6 +85,24 @@ pub(crate) fn starts_with_ignore_ascii_case(line: &str, prefix: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
+/// PoE2는 미확인 표시 뒤에 등급을 붙이기도 한다.
+pub(crate) fn is_unidentified(line: &str, label: &str) -> bool {
+    let status = line
+        .strip_suffix(')')
+        .and_then(|s| s.split_once(" ("))
+        .filter(|(_, tier)| !tier.is_empty() && !tier.contains(['(', ')']))
+        .map_or(line, |(status, _)| status);
+    status == label || status.eq_ignore_ascii_case("unidentified")
+}
+
+pub(crate) fn is_item_status(line: &str) -> bool {
+    is_unidentified(line, "미확인")
+        || matches!(line, "타락" | "복제됨" | "분열됨")
+        || line.eq_ignore_ascii_case("corrupted")
+        || line.eq_ignore_ascii_case("mirrored")
+        || line.eq_ignore_ascii_case("split")
+}
+
 fn is_stash_note(line: &str) -> bool {
     let line = line.trim_start();
     line.starts_with("메모:") || starts_with_ignore_ascii_case(line, "Note:")
@@ -226,7 +244,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let mut sockets = 0;
     let mut map_reward = None;
     for line in clip.lines() {
-        unidentified |= unidentified_label == Some(line);
+        unidentified |= unidentified_label.is_some_and(|label| is_unidentified(line, label));
         if item_level.is_none() {
             item_level = item_level_label
                 .and_then(|label| label_value(line, label))

@@ -582,8 +582,22 @@ fn korean_infamous_mercenary_needs_a_house_title_and_a_first_greeting() {
 }
 
 #[test]
+fn kakao_infamous_speakers_require_a_greeting() {
+    for speaker in [
+        "트라셀 - 아자디의 가학자",
+        "드라즈고르 - 케이타의 집행자",
+        "타타니아 - 사이악산 태생",
+    ] {
+        let line = format!("[합성] {speaker}: 진격해라. 난 준비됐다.");
+        assert_eq!(parse_line(&line), Some(LogEvent::InfamousMercenary));
+    }
+}
+
+#[test]
 fn hiveblood_warnings_are_read_with_and_without_markup() {
     for text in [
+        "<brequelwarning>{장착한 기생체가 거의 가득 참!}",
+        "<brequelwarning>{장착 중인 기생체가 가득 찼으므로 피를 더 획득할 수 없습니다.}",
         "저장된 벌레집 피가 거의 한도에 도달했습니다!",
         "<brequelwarning>{저장된 벌레집 피가 거의 한도에 도달했습니다!}",
         "벌레집 피를 더 저장할 수 없습니다! 기원의 나무로 가서 벌레집 피를 소모하십시오.",
@@ -604,4 +618,5 @@ fn hiveblood_warnings_are_read_with_and_without_markup() {
         );
     }
     assert_eq!(parse_line("[합성] : 총 벌레집 피: 100"), None);
+    assert_eq!(parse_line("[합성] : <brequelwarning>{다른 안내}"), None);
 }

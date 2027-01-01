@@ -279,8 +279,8 @@ fn damage_ranges(value: &str) -> impl Iterator<Item = DamageRange> + '_ {
 }
 
 /// PoE1 3.25부터 퀄리티는 물리 피해와 로컬 방어 수치에 곱연산이다.
-/// 하베스트 인챈트는 퀄리티가 이 수치 대신 다른 효과를 올리게 한다. 카카오 문구를 확인하지 못했으므로,
-/// 읽은 퀄리티 줄 말고 퀄리티를 말하는 줄이 하나라도 있으면 계산하지 않는다.
+/// 하베스트 인챈트는 퀄리티로 방어력 대신 번개 저항 등을 올린다.
+/// 속성 칸 밖에도 퀄리티 문구가 있으면 Q20을 계산하지 않는다.
 fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f64> {
     match pack.meta.game {
         Game::Poe1 => {}
@@ -422,15 +422,19 @@ fn parse_mod_header(line: &str) -> Option<ItemMod> {
         .split_once('"')
         .and_then(|(_, rest)| rest.split_once('"'))
         .map(|(name, _)| name.to_owned());
-    let tier = ["(등급: ", "(Tier: ", "(Rank: "].iter().find_map(|label| {
-        let (_, rest) = inner.split_once(label)?;
-        rest.split_once(')')?.0.trim().parse().ok()
-    });
+    let tier = ["(등급: ", "(단계: ", "(Tier: ", "(Rank: "]
+        .iter()
+        .find_map(|label| {
+            let (_, rest) = inner.split_once(label)?;
+            rest.split_once(')')?.0.trim().parse().ok()
+        });
     Some(ItemMod {
         kind,
         name,
         tier,
-        crafted: inner.starts_with("제작된") || inner.starts_with("Crafted"),
+        crafted: ["제작된", "대가의 제작", "Crafted", "Master Crafted"]
+            .iter()
+            .any(|prefix| inner.starts_with(prefix)),
         desecrated: inner.starts_with("훼손된") || inner.starts_with("Desecrated"),
         lines: Vec::new(),
     })
@@ -523,21 +527,60 @@ fn range_position(value: &str, low: &str, high: &str) -> Option<u8> {
     u8::try_from(rounded / span).ok()
 }
 
-/// 고급 복사 글의 속성 부여 묶음. 머리줄이 없는 일반 복사 글이면 비어 있다.
+pub(crate) fn strip_unscalable(line: &str) -> &str {
+    line.strip_suffix(" — 변경이 불가능한 값")
+        .or_else(|| line.strip_suffix(" — Unscalable Value"))
+        .unwrap_or(line)
+}
+
+// 마지막 옵션과 영향력 표시 사이에 구분선이 없을 수 있다.
+fn is_item_trailer(line: &str) -> bool {
+    crate::item_text::is_item_status(line)
+        || matches!(
+            line,
+            "쉐이퍼 아이템"
+                | "엘더 아이템"
+                | "십자군 아이템"
+                | "대속자 아이템"
+                | "사냥꾼 아이템"
+                | "전쟁군주 아이템"
+                | "결합된 아이템"
+                | "분열된 아이템"
+                | "작열의 총주교 아이템"
+                | "세계 포식자 아이템"
+                | "Shaper Item"
+                | "Elder Item"
+                | "Crusader Item"
+                | "Redeemer Item"
+                | "Hunter Item"
+                | "Warlord Item"
+                | "Synthesised Item"
+                | "Fractured Item"
+                | "Searing Exarch Item"
+                | "Eater of Worlds Item"
+        )
+}
+
+/// PoE1 3.30과 PoE2 1.0은 Ctrl+C로도 속성 부여 머리줄을 복사한다. 머리줄이 없으면 비어 있다.
 pub fn mods(clip: &str, show_roll_positions: bool) -> Vec<ItemMod> {
     let mut mods: Vec<ItemMod> = Vec::new();
     let mut open = false;
     for line in clip.lines().map(str::trim) {
-        if line == "--------" {
+        if line == "--------" || (open && is_item_trailer(line)) {
             open = false;
         } else if let Some(header) = parse_mod_header(line) {
             mods.push(header);
             open = true;
         } else if open
             && !line.is_empty()
+            && !(line.starts_with('(') && line.ends_with(')'))
             && let Some(current) = mods.last_mut()
         {
-            append_mod_line(&mut current.lines, line, show_roll_positions);
+            append_mod_line(
+                &mut current.lines,
+                strip_unscalable(line),
+                show_roll_positions,
+            );
         }
     }
     mods

@@ -16,7 +16,7 @@ pub const HIDEOUT_SPAWN_PREFIX: &str = "Spawning discoverable Hideout";
 /// 한국어는 게임 데이터 3.30.0.9.2의 `Words`에서 악명 높은 용병에게만 붙는 칭호다.
 /// `- 아자디 가문`과 `- 바르디야 가문`은 평범한 용병의 칭호라 넣지 않는다.
 ///
-/// [미검증] 카카오 로그의 화자가 `이름 - 칭호` 꼴이라는 것은 `ClientStrings`의 `MercenaryName`으로 추정했다.
+/// 카카오 로그에서 `이름 - 칭호` 형식의 가문 표시를 1,315건 확인했다. 첫 인사 여부는 대사로 따로 판정한다.
 pub const INFAMOUS_SPEAKER_MARKS: &[&str] = &[
     ", the Cyaxan",
     ", the Keitan",
@@ -153,9 +153,11 @@ pub const MERCENARY_GREETINGS: &[&str] = &[
 /// 저장한 벌레집 피가 거의 찼거나 다 찼다는 경고. 게임 데이터 3.30.0.9.2의 `ClientStrings`에서
 /// `BrequelResourceAlmostFullWarning`과 `BrequelResourceFull`이다.
 ///
-/// 3.28에서 이식 피(Graftblood)가 벌레집 피(Hiveblood)로 바뀌어 업스트림의 `Equipped Grafts`는 이제 나오지 않는다.
-/// [미검증] 이 경고가 로그에 남는지는 게임에서 확인하지 못했다.
+/// 카카오 3.27 로그에서 기생체 경고 두 종류가 `<brequelwarning>{...}`으로 기록됐다.
+/// 3.28부터는 벌레집 피(Hiveblood)로 바뀌었다. 태그와 무관하게 경고 본문을 찾는다.
 pub const GRAFTBLOOD_MARKS: &[&str] = &[
+    "장착한 기생체가 거의 가득 참",
+    "장착 중인 기생체가 가득 찼으므로 피를 더 획득할 수 없습니다",
     "Stored Hiveblood is almost at the maximum",
     "Cannot store any more Hiveblood",
     "저장된 벌레집 피가 거의 한도에 도달했습니다",

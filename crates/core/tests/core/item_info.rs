@@ -2,7 +2,7 @@ use std::path::Path;
 
 use exile_core::datapack::{DataPack, NameEntry};
 use exile_core::game::Game;
-use exile_core::item_info::{DamageRange, StatLine, lines, parse, strip_markup};
+use exile_core::item_info::{DamageRange, StatLine, lines, mods, parse, strip_markup};
 
 const MINI: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/datapack-mini");
 
@@ -67,6 +67,137 @@ fn poe1_weapon_dps_sums_every_damage_range() {
         ]
     );
     assert!(lines(&stats, None)[0].emphasis);
+}
+
+#[test]
+fn kakao_330_master_craft_has_a_rank() {
+    for header in [
+        r#"{ 대가의 제작 접미어 속성 부여 "- 제작" (단계: 2) — 원소, 화염, 저항 }"#,
+        r#"{ Master Crafted Suffix Modifier "of Craft" (Rank: 2) — Elemental, Fire, Resistance }"#,
+    ] {
+        let clip = format!("{header}\n화염 저항 +28(21-28)%");
+        let m = &mods(&clip, false)[0];
+        assert_eq!((m.crafted, m.tier), (true, Some(2)), "{header}");
+        assert_eq!(m.lines, ["화염 저항 +28%"]);
+    }
+}
+
+#[test]
+fn kakao_330_eldritch_chest_keeps_only_mod_effects() {
+    let clip = r#"아이템 종류: 갑옷
+아이템 희귀도: 희귀
+혼란 유발의 가죽
+--------
+퀄리티: +10% (augmented)
+회피: 110 (augmented)
+--------
+퀄리티가 방어력을 증가시키지 않음 (enchant)
+퀄리티 2%당 번개 저항 +1% (enchant)
+--------
+{ 접미어 속성 부여 }
+주문 피해 억제 확률 +10%
+(억제된 명중과 상태 이상으로 받는 피해의 40%를 방지합니다.)
+{ 대가의 제작 접미어 속성 부여 "- 제작" — 원소, 번개, 카오스, 저항 }
+번개 및 카오스 저항 +15%
+작열의 총주교 아이템
+세계 포식자 아이템"#;
+    assert_eq!(q20_shown(Game::Poe1, clip), owned(&[("회피", "110")]));
+    let grouped = mods(clip, false);
+    assert_eq!(grouped[1].lines, ["번개 및 카오스 저항 +15%"]);
+    assert_eq!((grouped[1].crafted, grouped[1].tier), (true, None));
+    assert_eq!(grouped[0].lines, ["주문 피해 억제 확률 +10%"]);
+}
+
+#[test]
+fn kakao_item_trailers_end_the_last_mod() {
+    for trailer in [
+        "쉐이퍼 아이템",
+        "엘더 아이템",
+        "십자군 아이템",
+        "대속자 아이템",
+        "사냥꾼 아이템",
+        "전쟁군주 아이템",
+        "결합된 아이템",
+        "분열된 아이템",
+        "세계 포식자 아이템",
+        "Shaper Item",
+        "Elder Item",
+        "Crusader Item",
+        "Redeemer Item",
+        "Hunter Item",
+        "Warlord Item",
+        "Synthesised Item",
+        "Fractured Item",
+        "Searing Exarch Item",
+        "Eater of Worlds Item",
+        "Corrupted",
+        "복제됨",
+    ] {
+        let clip =
+            format!("{{ Prefix Modifier }}\nGrants an extra Item — Unscalable Value\n{trailer}");
+        assert_eq!(
+            mods(&clip, false)[0].lines,
+            ["Grants an extra Item"],
+            "{trailer}"
+        );
+    }
+}
+
+#[test]
+fn kakao_330_amulet_anoint_and_reminder() {
+    use exile_core::anoints::{AnointDatabase, anointed_amulet};
+    let clip = "아이템 종류: 목걸이
+아이템 희귀도: 고유
+영원한 투쟁
+오닉스 목걸이
+--------
+할당 신비한 매력 (enchant)
+--------
+{ 고유 속성 부여 }
+방어력 10% 증가
+(방어는 일반적으로 방어도, 회피, 에너지 보호막으로 구성됩니다)
+명중 시 적 처치 — 변경이 불가능한 값";
+    let mut pack = pack();
+    pack.passive_names
+        .insert("Sample".into(), "신비한 매력".into());
+    let db = AnointDatabase::parse(
+        Game::Poe1,
+        r#"{"amulets":[{"name":"Sample","oils":[1,2,3],"stats":[]}],"rings":[]}"#,
+    )
+    .unwrap();
+    let item = exile_core::item_text::parse(clip, &pack).unwrap();
+    assert_eq!(anointed_amulet(&item, clip, &pack, &db).len(), 1);
+    assert_eq!(
+        mods(clip, false)[0].lines,
+        ["방어력 10% 증가", "명중 시 적 처치"]
+    );
+}
+
+#[test]
+fn kakao_330_axe_rolls_and_three_elements() {
+    let clip = "아이템 종류: 한손 도끼
+아이템 희귀도: 희귀
+명예의 유충
+--------
+원소 피해: 18-41 (augmented), 61-123 (augmented), 14-260 (augmented)
+초당 공격 횟수: 1.50
+--------
+{ 접두어 속성 부여 }
+화염 피해 18(17-24)~41(35-41) 추가";
+    assert_eq!(parse(clip, &pack()).unwrap().elemental_dps(), Some(387.75));
+    assert_eq!(mods(clip, false)[0].lines, ["화염 피해 18~41 추가"]);
+}
+
+#[test]
+fn kakao_poe2_sword_and_fractured_armour() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let sword = "양손 검\n--------\n원소 피해: 29-41 (fire), 32-60 (cold)\n초당 공격 횟수: 1.50";
+    assert_eq!(parse(sword, &pack).unwrap().elemental_dps(), Some(121.5));
+    for armour in ["1381", "1,381"] {
+        let clip = format!("갑옷\n--------\n방어도: {armour} (augmented)\n--------\n분열된 아이템");
+        assert_eq!(parse(&clip, &pack).unwrap().armour, Some(1381));
+    }
 }
 
 #[test]

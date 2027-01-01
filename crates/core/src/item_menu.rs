@@ -1,8 +1,10 @@
 //! Link menu for a parsed item. URL paths use English pack data.
 
 use std::fmt::Write;
+use std::sync::LazyLock;
 
 use percent_encoding::utf8_percent_encode;
+use regex::Regex;
 
 use crate::datapack::{BaseEntry, DataPack};
 use crate::game::Game;
@@ -558,6 +560,54 @@ pub fn build_with_options(
     }
 }
 
+fn ultimatum_field<'a>(clip: &'a str, ko: &str, en: &str) -> Option<&'a str> {
+    clip.lines().find_map(|line| {
+        let (label, value) = line.split_once(':')?;
+        (label == ko || label.eq_ignore_ascii_case(en)).then(|| value.trim())
+    })
+}
+
+fn ultimatum_target<'a>(pack: &'a DataPack, name: &str) -> Option<&'a str> {
+    let target = pack
+        .base_by_ko(name)
+        .map(|b| b.en.as_str())
+        .or_else(|| pack.unique_en(name));
+    if target.is_some() || name.is_empty() || !name.is_ascii() {
+        return target;
+    }
+    pack.items
+        .bases
+        .values()
+        .map(|b| b.en.as_str())
+        .chain(pack.items.uniques.iter().map(|u| u.en.as_str()))
+        .find(|en| en.eq_ignore_ascii_case(name))
+}
+
+fn ultimatum_items(pack: &DataPack, sacrifice: &str, reward: &str) -> Option<MenuEntry> {
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s+x\d+개?$").unwrap());
+    if reward.contains("소모되는 화폐") || contains_ci(reward, "sacrificed currency") {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut urls = Vec::new();
+    let specific = !reward.contains("소모되는") && !contains_ci(reward, "sacrificed");
+    for value in std::iter::once(sacrifice).chain(specific.then_some(reward)) {
+        let name = COUNT.find(value).map_or(value, |m| &value[..m.start()]);
+        if let Some(target) = ultimatum_target(pack, name) {
+            let url = wiki_url(target, None, None);
+            if !urls.contains(&url) {
+                names.push(name);
+                urls.push(url);
+            }
+        }
+    }
+    (!urls.is_empty()).then(|| MenuEntry {
+        label: format!("{WIKI}{}", names.join(" / ")),
+        urls,
+        clipboard_after: None,
+    })
+}
+
 fn build_links(
     item: &ItemText,
     clip: &str,
@@ -588,6 +638,25 @@ fn build_links(
         .get(&item.class)
         .map(|c| menu_class(&c.en, base_en))
         .filter(|c| !c.is_empty());
+    if let Some(target) = base_en.filter(|b| b.eq_ignore_ascii_case("Inscribed Ultimatum"))
+        && let Some(sacrifice) = ultimatum_field(clip, "필요한 대가", "Requires Sacrifice")
+    {
+        menu.wiki(
+            target,
+            item.base.as_deref().unwrap_or(&item.name),
+            base_en,
+            class,
+            false,
+        );
+        let reward = item
+            .map_reward
+            .as_deref()
+            .or_else(|| ultimatum_field(clip, "보상", "Reward"))
+            .unwrap_or_default();
+        menu.entries
+            .extend(ultimatum_items(pack, sacrifice, reward));
+        return menu;
+    }
     if base_en.is_some_and(map_like)
         && let Some(reward) = &item.map_reward
     {
