@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "465e6f4f1e25731f0d48020e66841e24",
-  "pr_number": 480,
-  "head_sha": "5aea1da687e7448cb7a4ceb24198ee865c6b0a2d",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5aea1da`\n\n새 지적은 없습니다.",
+  "request_id": "e491162ee87a3e416744a11a036ac5c3",
+  "pr_number": 475,
+  "head_sha": "46b18b5929a39f9bc8a792f338c989b8baab8e62",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `46b18b5`\n\n이전 커서 가림 문제는 해결됐습니다. 목록 추가 창에서 빈 값이나 잘못된 값으로 Enter를 눌렀다가 취소하면 실제 항목을 추가하지 않았는데도 이전 숫자 서식 복원 정보가 사라지는 문제가 남아 있습니다. 새 지적은 없습니다. 최신 `main`과 충돌해 병합본 CI는 확인되지 않았습니다.",
   "comments": []
 }
