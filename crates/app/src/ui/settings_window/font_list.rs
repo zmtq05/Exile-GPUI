@@ -1,6 +1,7 @@
 use gpui::{Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, div, prelude::*};
 
 use super::{SettingsWindow, layers::Layer};
+use crate::copy::status;
 use crate::session::NoticeLevel;
 use crate::ui::{
     theme::{self, Theme},
@@ -127,7 +128,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let row_height = theme.px(30., scale);
         let list = if self.filtered_fonts.is_empty() {
-            widgets::empty_state("일치 없음", theme, scale)
+            widgets::empty_state(status::NO_RESULTS, theme, scale)
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {

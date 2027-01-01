@@ -13,7 +13,7 @@ use super::{
     finder_routes::{FinderLive, destination},
 };
 use crate::{
-    copy::{display, feature},
+    copy::{display, feature, status},
     ui::{
         text_input::{TextInput, TextInputEvent},
         theme::{self, Theme},
@@ -442,9 +442,8 @@ impl SettingsWindow {
             .pt(theme.px(2., scale))
             .pb(self.page_bottom_padding(has_band, theme, scale));
         if rows.is_empty() {
-            return page.child(
-                widgets::settings_secondary("맞는 설정이 없습니다", theme, scale).mx(margin),
-            );
+            return page
+                .child(widgets::settings_secondary(status::NO_RESULTS, theme, scale).mx(margin));
         }
         let close = self.settings.read(cx).running().hotkeys.toggle_settings;
         let plain_close = close

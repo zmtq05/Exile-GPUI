@@ -5,7 +5,7 @@ use exile_core::{
 use gpui::{prelude::*, *};
 
 use super::{
-    SettingsSection, SettingsWindow, TextInput, context_menu::MenuTarget,
+    SettingsSection, SettingsWindow, TextInput, color_palette::ColorUse, context_menu::MenuTarget,
     note_editor::NoteEditorEvent,
 };
 use crate::copy::{feature, menu};
@@ -16,15 +16,14 @@ use crate::ui::{
     widgets::{self, ButtonKind, Pressable as _},
 };
 
-/// 메모에서 색을 바꿀 대상. 글자색은 고른 글자, 배경색은 메모 전체다.
 #[derive(Clone, Copy)]
-pub(super) enum NoteColor {
-    Text,
-    Background,
+pub(super) enum ColorTarget {
+    Note(ColorUse),
+    Setting(SettingKey),
 }
 
-pub(super) struct NoteColorPopup {
-    target: NoteColor,
+pub(super) struct ColorPopup {
+    target: ColorTarget,
     return_focus: FocusHandle,
     position: Point<Pixels>,
     invalid: bool,
@@ -159,7 +158,7 @@ impl SettingsWindow {
                 self.open_menu(MenuTarget::NoteTab(tab), position, window, cx);
             }
             NoteEditorEvent::PickColor { target, position } => {
-                self.open_note_color_popup(target, position, window, cx);
+                self.open_color_popup(ColorTarget::Note(target), position, window, cx);
             }
         }
     }
@@ -177,7 +176,7 @@ impl SettingsWindow {
             || filled(add)
             || filled(self.quick_note.read(cx).input())
             || self.timers.read(cx).inputs().into_iter().any(filled)
-            || (self.note_color_popup.is_some() && filled(&self.note_color_input))
+            || (self.color_popup.is_some() && filled(&self.color_input))
             || self.stash.read(cx).has_invalid_range(cx)
     }
 
@@ -196,16 +195,16 @@ impl SettingsWindow {
         self.notes.read(cx).has_drafts() || self.qol.read(cx).has_unsaved()
     }
 
-    fn open_note_color_popup(
+    pub(super) fn open_color_popup(
         &mut self,
-        target: NoteColor,
+        target: ColorTarget,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.note_color_input
+        self.color_input
             .update(cx, |input, cx| input.set_text("", cx));
-        self.note_color_popup = Some(NoteColorPopup {
+        self.color_popup = Some(ColorPopup {
             target,
             return_focus: window
                 .focused(cx)
@@ -213,46 +212,50 @@ impl SettingsWindow {
             position,
             invalid: false,
         });
-        window.focus(&self.note_color_input.read(cx).focus_handle(cx), cx);
+        window.focus(&self.color_input.read(cx).focus_handle(cx), cx);
         cx.notify();
     }
 
-    pub(super) fn submit_note_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(popup) = &mut self.note_color_popup else {
+    pub(super) fn submit_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(popup) = &mut self.color_popup else {
             return;
         };
-        let Some(rgb) = notepad::parse_hex(self.note_color_input.read(cx).text().trim()) else {
+        let Some(rgb) = notepad::parse_hex(self.color_input.read(cx).text().trim()) else {
             popup.invalid = true;
             cx.notify();
             return;
         };
         let target = popup.target;
         let return_focus = popup.return_focus.clone();
-        self.note_color_popup = None;
+        self.color_popup = None;
         // 본문으로 돌아온 Enter 자동 반복이 선택한 글을 줄바꿈으로 덮지 않게 한다.
         self.consume_recorded_repeats = true;
-        self.notes
-            .update(cx, |notes, cx| notes.set_color(target, Some(rgb), cx));
+        match target {
+            ColorTarget::Note(target) => self
+                .notes
+                .update(cx, |notes, cx| notes.set_color(target, Some(rgb), cx)),
+            ColorTarget::Setting(key) => self.set_color_setting(key, Some(rgb), cx),
+        }
         window.focus(&return_focus, cx);
     }
 
-    pub(super) fn note_color_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(popup) = &mut self.note_color_popup {
+    pub(super) fn color_edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(popup) = &mut self.color_popup {
             popup.invalid = false;
             cx.notify();
         }
     }
 
-    pub(super) fn render_note_color_popup(
+    pub(super) fn render_color_popup(
         &self,
         scale: f32,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let popup = self.note_color_popup.as_ref()?;
+        let popup = self.color_popup.as_ref()?;
         let theme = cx.global::<Theme>();
-        let empty = self.note_color_input.read(cx).text().is_empty();
+        let empty = self.color_input.read(cx).text().is_empty();
         let field = widgets::input_with_placeholder(
-            self.note_color_input.clone(),
+            self.color_input.clone(),
             empty.then_some("RRGGBB"),
             theme,
             scale,
@@ -323,11 +326,7 @@ impl SettingsWindow {
         self.feature_page(
             SettingsSection::Alarm,
             [
-                div().child(widgets::settings_card_body(
-                    [self.feature_key_row(SettingKey::ToggleAlarm, scale, cx)],
-                    cx.global::<Theme>(),
-                    scale,
-                )),
+                self.feature_key_card(SettingKey::ToggleAlarm, scale, cx),
                 div().child(self.timers.clone()),
             ],
             scale,

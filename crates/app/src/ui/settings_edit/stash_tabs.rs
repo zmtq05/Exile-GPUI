@@ -428,7 +428,7 @@ impl StashTabs {
                     .debug_selector(|| "stash-config-failed".into())
                     .child(widgets::settings_notice(
                         crate::session::NoticeLevel::Error,
-                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. 파일 접근 권한을 확인하세요",
+                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. 파일 접근 권한을 확인하세요.",
                         theme,
                         scale,
                     )),

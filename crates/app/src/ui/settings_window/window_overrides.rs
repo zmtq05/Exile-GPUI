@@ -251,10 +251,7 @@ impl SettingsWindow {
         let card = if layout == Layout::Table {
             widgets::settings_card_section("글자 크기와 불투명도", rows, theme, scale)
         } else {
-            widgets::settings_box(theme, scale)
-                .px(theme.px(14., scale))
-                .py_0()
-                .children(rows)
+            widgets::settings_box(theme, scale).py_0().children(rows)
         };
         card.debug_selector(|| "settings-windows".into())
     }

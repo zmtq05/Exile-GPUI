@@ -178,17 +178,6 @@ pub(crate) fn same_entry_frame(row: Div, same: bool, theme: &Theme, scale: f32) 
     })
 }
 
-/// 색 견본. 검은색도 보이게 테두리를 둔다.
-pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
-    div()
-        .size(theme.px(20., scale))
-        .flex_shrink_0()
-        .rounded(theme.radius(Radius::Key, scale))
-        .border(border_width(scale))
-        .border_color(theme.colors.line_strong)
-        .bg(gpui::rgb(rgb))
-}
-
 pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
     let track_height = theme.px(20., scale);
     let knob_size = theme.px(14., scale);
@@ -370,7 +359,7 @@ pub(crate) fn settings_card() -> Div {
 pub(crate) fn settings_box(theme: &Theme, scale: f32) -> Div {
     settings_card()
         .flex_shrink_0()
-        .px(theme.px(12., scale))
+        .px(settings_card_inset(theme, scale))
         .pt(theme.px(4., scale))
         .pb(theme.px(10., scale))
         .rounded(theme.radius(Radius::Card, scale))
@@ -448,7 +437,6 @@ pub(crate) fn settings_card_body(
 ) -> impl IntoElement {
     settings_box(theme, scale)
         .py_0()
-        .px(settings_card_inset(theme, scale))
         .children(rows.into_iter().map(|row| row.0))
 }
 

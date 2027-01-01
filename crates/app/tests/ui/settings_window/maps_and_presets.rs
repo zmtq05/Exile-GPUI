@@ -270,7 +270,7 @@ fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
         });
         opened.cx.run_until_parked_with_frame();
     };
-    const LOCKED: &str = "read-only:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
+    const LOCKED: &str = "read-only:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다.";
     read_only(&mut opened);
     assert!(opened.shows(LOCKED));
     publish_notes(&mut opened, vec![], vec![]);
@@ -279,7 +279,7 @@ fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
     // 적던 글이 있으면 지울 수 있게 칸을 열어 둔다.
     read_only(&mut opened);
     assert!(!opened.shows(LOCKED));
-    let reason = "input-note:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
+    let reason = "input-note:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다.";
     assert!(opened.shows(reason));
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-map-note-add");
@@ -1261,6 +1261,22 @@ fn map_mod_search_composition_filters_partial_syllables_and_allows_clicks() {
     });
     assert!(opened.shows(MAP_MOD_COUNT_3));
     assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn the_button_below_the_mods_restores_the_active_preset() {
+    let (mut opened, _dir, _) = open_map_overrides();
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(4000.)));
+    opened.cx.run_until_parked_with_frame();
+    activate_window(&mut opened.cx);
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    opened.click("settings-map-mods-defaults");
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    hold_open_menu(&mut opened, "settings-map-mods-defaults", 500);
+    assert!(opened.shows(MAP_MOD_COUNT_0));
+    assert!(opened.shows("settings-map-mods-defaults-disabled"));
 }
 
 #[test]

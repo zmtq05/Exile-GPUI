@@ -359,14 +359,14 @@ fn stash_bookmark_colors_show_once_a_tab_bookmarks() {
         Ok(Some(Config::default())),
         Some((Tab::Ritual, 9)),
     );
-    assert!(opened.shows("settings-text_color"));
-    assert!(!opened.shows("settings-bookmark_text_color"));
+    assert!(opened.shows("settings-color-text_color-default"));
+    assert!(!opened.shows("settings-color-bookmark_text_color-default"));
     let mut config = Config::default();
     config.tabs.entry(Tab::Ritual).or_default().bookmarking = true;
     set_config(&mut opened, Ok(Some(config)), Some((Tab::Ritual, 9)));
     assert!(opened.shows("stash-bookmarking:true"));
-    assert!(opened.shows("settings-bookmark_text_color"));
-    assert!(opened.shows("settings-bookmark_background_color"));
+    assert!(opened.shows("settings-color-bookmark_text_color-default"));
+    assert!(opened.shows("settings-color-bookmark_background_color-default"));
 }
 
 fn set_setting_text(opened: &mut Opened, key: SettingKey, text: &str) {
@@ -384,15 +384,15 @@ fn stash_color_reset_returns_to_the_theme() {
             .stash_ninja
             .text_color
     };
-    assert!(opened.shows("settings-text_color-value:"));
-    set_setting_text(&mut opened, SettingKey::StashNinjaTextColor, "#112233");
-    opened.click("settings-text_color");
-    opened.cx.simulate_keystrokes("enter");
+    let default = "settings-color-text_color-default-current";
+    assert!(opened.shows(default));
+    opened.click("settings-color-text_color-FF9933");
     opened.settle();
-    assert_eq!(saved(), "#112233");
-    opened.click("stash-reset-text_color");
+    assert!(opened.shows("settings-color-text_color-FF9933-current"));
+    assert_eq!(saved(), "FF9933");
+    opened.click("settings-color-text_color-default");
     opened.settle();
-    assert!(opened.shows("settings-text_color-value:"));
+    assert!(opened.shows(default));
     assert!(!opened.shows("settings-apply-band"));
     assert_eq!(saved(), "");
 }
@@ -418,31 +418,8 @@ fn stash_font_reset_clears_invalid_input_and_hides_the_band() {
 fn disabling_stash_prices_drops_invalid_display_drafts() {
     let (mut opened, _dir) = open_stash();
     set_setting_text(&mut opened, SettingKey::StashNinjaFontSize, "49");
-    set_setting_text(&mut opened, SettingKey::StashNinjaTextColor, "ZZ");
     assert!(opened.shows("settings-apply-band"));
     opened.click("settings-stash_ninja-enabled");
-    assert!(!opened.shows("settings-apply-band"));
-    assert_eq!(
-        settings_edit_input(&mut opened, SettingKey::StashNinjaTextColor)
-            .read_with(&opened.cx, |input, _| input.text().to_owned()),
-        exile_core::settings::StashNinjaSettings::default().text_color
-    );
-}
-
-#[test]
-fn hiding_bookmark_colors_drops_their_invalid_drafts() {
-    let (mut opened, _dir) = open_stash();
-    let mut config = Config::default();
-    config.tabs.entry(Tab::Ritual).or_default().bookmarking = true;
-    set_config(&mut opened, Ok(Some(config)), Some((Tab::Ritual, 9)));
-    set_setting_text(&mut opened, SettingKey::StashNinjaBookmarkTextColor, "ZZ");
-    assert!(opened.shows("settings-apply-band"));
-    set_config(
-        &mut opened,
-        Ok(Some(Config::default())),
-        Some((Tab::Ritual, 9)),
-    );
-    assert!(!opened.shows("settings-bookmark_text_color"));
     assert!(!opened.shows("settings-apply-band"));
 }
 

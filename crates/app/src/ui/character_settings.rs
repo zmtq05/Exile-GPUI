@@ -859,10 +859,7 @@ impl CharacterSettings {
                 .gap(theme.px(6., scale))
                 .w_full()
                 .min_w_0()
-                .px(theme.px(12., scale))
-                .py(theme.px(10., scale))
-                .rounded(theme.radius(theme::Radius::Card, scale))
-                .bg(theme.colors.settings_box)
+                .py(theme.px(4., scale))
                 .debug_selector(|| "character-pob-card".into())
                 .child(info)
                 .when(gems.flatten().is_some(), |card| {
@@ -903,13 +900,12 @@ impl CharacterSettings {
                 .disabled(!actions_writable),
             )
         };
-        let card = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .w_full()
-            .min_w_0()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
+        let boxed = || {
+            widgets::settings_box(theme, scale)
+                .py(theme.px(theme::SETTINGS_GAP, scale))
+                .gap(theme.px(theme::SETTINGS_GAP, scale))
+        };
+        let card = boxed()
             .debug_selector(|| "character-active-guide".into())
             .child(
                 row(theme, scale).child(
@@ -991,12 +987,8 @@ impl CharacterSettings {
                             ),
                         ),
                 )
-            })
-            .child(
-                widgets::settings_title("가이드 조건", theme, scale)
-                    .mt(theme.px(theme::SETTINGS_GROUP_GAP - theme::SETTINGS_GAP, scale))
-                    .debug_selector(|| "character-conditions-section".into()),
-            )
+            });
+        let conditions = boxed()
             .when(poe1, |left| {
                 left.child(
                     control_row(theme, scale)
@@ -1004,33 +996,31 @@ impl CharacterSettings {
                         .child(div().flex_shrink_0().child("도적"))
                         .child(
                             widgets::joined_group(widgets::Surface::Settings, theme, scale)
-                                .children(
-                                    Bandit::ALL.into_iter().map(|bandit| {
-                                        let label = match bandit {
-                                            Bandit::None => "모두 처치",
-                                            Bandit::Alira => "알리라",
-                                            Bandit::Kraityn => "크레이틴",
-                                            Bandit::Oak => "오크",
-                                        };
-                                        let selected = bandit == draft.bandit;
-                                        widgets::tab_stop(
-                                            stage(
+                                .children(Bandit::ALL.into_iter().map(|bandit| {
+                                    let label = match bandit {
+                                        Bandit::None => "모두 처치",
+                                        Bandit::Alira => "알리라",
+                                        Bandit::Kraityn => "크레이틴",
+                                        Bandit::Oak => "오크",
+                                    };
+                                    let selected = bandit == draft.bandit;
+                                    widgets::tab_stop(
+                                        stage(
+                                            label,
+                                            widgets::joined_cell(
                                                 label,
-                                                widgets::joined_cell(
-                                                    label,
-                                                    selected,
-                                                    writable,
-                                                    widgets::Surface::Settings,
-                                                    theme,
-                                                    scale,
-                                                ),
-                                                Conditions { bandit, ..draft },
+                                                selected,
+                                                writable,
+                                                widgets::Surface::Settings,
+                                                theme,
+                                                scale,
                                             ),
-                                            writable,
-                                            cx,
-                                        )
-                                    }),
-                                ),
+                                            Conditions { bandit, ..draft },
+                                        ),
+                                        writable,
+                                        cx,
+                                    )
+                                })),
                         )
                         .disabled(!writable),
                 )
@@ -1098,10 +1088,13 @@ impl CharacterSettings {
             .into_iter()
             .map(|summary| self.slot_row(summary, active, generation, scale, cx))
             .chain([add, self.slot_switch_row(scale, cx)]);
-        let slots = widgets::settings_section("슬롯 목록", slots, theme, scale)
+        let slots = boxed().gap_0().children(slots);
+        let slots = widgets::settings_section("슬롯 목록", [slots], theme, scale)
             .debug_selector(|| "character-slots".into());
         let active = widgets::settings_section("활성 슬롯", [card], theme, scale)
             .debug_selector(|| "character-active-section".into());
+        let conditions = widgets::settings_section("가이드 조건", [conditions], theme, scale)
+            .debug_selector(|| "character-conditions-section".into());
         let build = session.active_pob().map(|pob| {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
                 row(theme, scale)
@@ -1227,13 +1220,17 @@ impl CharacterSettings {
                 } else {
                     "PoB 스킬 세트"
                 },
-                [choices],
+                [boxed().child(choices)],
                 theme,
                 scale,
             )
             .debug_selector(|| "character-build-section".into())
         });
-        widgets::settings_groups([slots, active].into_iter().chain(build), theme, scale)
+        widgets::settings_groups(
+            [slots, active, conditions].into_iter().chain(build),
+            theme,
+            scale,
+        )
     }
 }
 

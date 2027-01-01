@@ -769,7 +769,7 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     assert!(cx.debug_bounds(track).is_none());
     assert!(
         cx.debug_bounds(
-            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
+            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요."
         )
         .is_some()
     );
@@ -822,7 +822,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
         .update(&mut app, |view, _, _| {
             assert_eq!(
                 view.shortcut_error.as_deref(),
-                Some("폴더 열기에 실패했습니다. 다시 시도하세요")
+                Some("폴더 열기에 실패했습니다. 다시 시도하세요.")
             );
             assert!(view.shortcut_task.is_none());
         })
@@ -1811,28 +1811,6 @@ fn invalid_prefix_during_save_preserves_submitted_number() {
     std::fs::remove_file(path).unwrap();
 }
 
-#[test]
-fn invalid_prefix_color_stays_out_of_the_file() {
-    let mut app = TestAppContext::single();
-    let (path, settings, session) = setup(&mut app, "invalid-color", |_| Ok(()));
-    let handle = open_window(&mut app, &settings, &session);
-    let cx = &mut VisualTestContext::from_window(*handle, &app);
-    let key = SettingKey::RuneNinjaColorHigh;
-    let input = handle
-        .read_with(cx, |view, _| view.edit_input(key).unwrap().clone())
-        .unwrap();
-    for text in ["112233", "1122334"] {
-        input.update(cx, |input, cx| input.set_text(text, cx));
-        cx.run_until_parked();
-    }
-    cx.advance_clock(std::time::Duration::from_millis(500));
-    cx.run_until_parked();
-    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(key.text(&saved), key.text(&Settings::default()));
-    assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "1122334");
-    std::fs::remove_file(path).unwrap();
-}
-
 #[gpui::test]
 fn rc01_quit_retries_failed_settings_live_and_search_writes(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "failed-quit", |_| panic!("quit must not restart"));
@@ -2349,7 +2327,7 @@ fn explicit_pack_folder_does_not_promise_to_apply_the_staged_update(app: &mut Te
     cx.run_until_parked_with_frame();
     let explained = cx
         .debug_bounds(
-            "settings-datapack-update-unsaved:지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다",
+            "settings-datapack-update-unsaved:지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다.",
         )
         .is_some();
     click(cx, "settings-apply");
@@ -2362,7 +2340,7 @@ fn explicit_pack_folder_does_not_promise_to_apply_the_staged_update(app: &mut Te
     std::fs::remove_file(path).unwrap();
     assert!(
         explained,
-        "현재 팩 폴더를 직접 지정하면 재시작해도 받아 둔 팩은 적용되지 않습니다"
+        "현재 팩 폴더를 직접 지정하면 재시작해도 받아 둔 팩은 적용되지 않습니다."
     );
 }
 
@@ -3353,7 +3331,7 @@ fn page_messages_update_row_hints_leave_the_rows_in_place() {
     cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds(
-            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
+            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요."
         )
         .is_some()
     );
@@ -3584,7 +3562,7 @@ fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
     assert!(cx.debug_bounds("notice-icon:error").is_some());
     assert!(
         cx.debug_bounds(
-            "character-conditions:표시할 단계가 없습니다\n적용하면 진행이 초기화됩니다"
+            "character-conditions:표시할 단계가 없습니다\n적용하면 진행이 초기화됩니다."
         )
         .is_some(),
         "오류와 상관없이 무엇이 사라지는지 보여야 한다"
@@ -4041,7 +4019,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     };
     click(cx, restart);
     assert!(!restarting(cx));
-    let hint = "settings-datapack-update-unsaved:메모를 저장한 뒤 재시작하세요";
+    let hint = "settings-datapack-update-unsaved:메모를 저장한 뒤 재시작하세요.";
     assert!(cx.debug_bounds(hint).is_some());
 
     navigation::open_section(cx, "memo");
@@ -6298,7 +6276,7 @@ fn guide_import_distinguishes_open_failure_from_empty_clipboard() {
     );
     for (failed, message) in [
         (false, "클립보드에 가이드가 없습니다"),
-        (true, "클립보드를 읽지 못했습니다. 다시 시도하세요"),
+        (true, "클립보드를 읽지 못했습니다. 다시 시도하세요."),
     ] {
         if failed {
             app.update(|cx| {
@@ -6406,14 +6384,17 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     };
 
     let (done, error) = transfer(&mut app, &act2, true);
-    assert_eq!((done.as_deref(), error), (Some("2막을 가져왔습니다"), None));
+    assert_eq!(
+        (done.as_deref(), error),
+        (Some("2막을 가져왔습니다."), None)
+    );
     let written = home.path().join("guide/act-2.toml");
     assert_eq!(std::fs::read_to_string(&written).unwrap(), act2);
 
     let (done, error) = transfer(&mut app, "sentinel", false);
     assert_eq!(
         (done.as_deref(), error),
-        (Some("가이드를 클립보드에 복사했습니다"), None)
+        (Some("가이드를 클립보드에 복사했습니다."), None)
     );
     let exported = app
         .platform()
@@ -6788,7 +6769,7 @@ level = { min = 1, max = 21 }
             assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
         }
         assert_eq!(view.notes.read(cx).inputs().len(), 2);
-        assert!(inputs.contains(&view.note_color_input));
+        assert!(inputs.contains(&view.color_input));
     });
     let finder = view.read_with(cx, |view, _| view.finder.input.clone());
     assert!(inputs.contains(&finder));

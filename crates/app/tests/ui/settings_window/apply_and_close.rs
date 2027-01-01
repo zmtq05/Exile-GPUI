@@ -1039,11 +1039,9 @@ fn an_invalid_field_and_a_restart_value_do_not_hold_back_other_edits() {
         saved.timing.paste_delay_ms,
         Settings::default().timing.paste_delay_ms
     );
-    assert!(
-        opened.shows(
-            "settings-apply-summary:오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다"
-        )
-    );
+    assert!(opened.shows(
+        "settings-apply-summary:오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다."
+    ));
 }
 
 #[test]

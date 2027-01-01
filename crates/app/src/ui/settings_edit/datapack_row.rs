@@ -17,7 +17,7 @@ use crate::{
     },
 };
 
-const CONFIGURED_PACK_HINT: &str = "지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다";
+const CONFIGURED_PACK_HINT: &str = "지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다.";
 const AUTO_RESTART_HELP: &str = "새 앱 버전이나 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 재시작합니다. 끄면 알림이나 이 화면에서 직접 재시작할 수 있습니다.";
 
 /// 앱과 데이터 팩의 진행 상황을 같은 모양으로 보인다.
@@ -184,23 +184,23 @@ impl SettingsWindow {
             Some((
                 NoticeLevel::Error,
                 format!("{id}-restart-error"),
-                "재시작하지 못했습니다. 직접 재시작하세요".to_owned(),
+                "재시작하지 못했습니다. 직접 재시작하세요.".to_owned(),
             ))
         } else if unsaved {
             let hint = if model.is_search_saving() {
-                "정규식을 저장한 뒤 재시작할 수 있습니다"
+                "정규식을 저장한 뒤 재시작할 수 있습니다."
             } else if self.map_notes.read(cx).has_unsaved_changes(cx) {
                 notice::FINISH_MAP_NOTE
             } else if self.has_note_input(cx) {
-                "메모나 알람에서 입력을 마친 뒤 재시작하세요"
+                "메모나 알람에서 입력을 마친 뒤 재시작하세요."
             } else if self.has_unsaved_notes(cx) {
-                "메모를 저장한 뒤 재시작하세요"
+                "메모를 저장한 뒤 재시작하세요."
             } else if update.configured_pack {
                 CONFIGURED_PACK_HINT
             } else if model.running().needs_restart(self.edits.pending.pending()) {
-                "아래 ‘재시작해서 적용’을 누르면 함께 적용됩니다"
+                "아래 ‘재시작해서 적용’을 누르면 함께 적용됩니다."
             } else {
-                "저장하지 못한 설정을 고친 뒤 재시작하세요"
+                "저장하지 못한 설정을 고친 뒤 재시작하세요."
             };
             Some((
                 NoticeLevel::Warning,

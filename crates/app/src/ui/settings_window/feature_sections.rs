@@ -217,13 +217,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
-        let body = widgets::settings_key_section(
-            "단축키",
-            [self.key_row(SettingKey::ToggleAnoints, scale, cx)],
-            theme,
-            scale,
-        );
+        let body = self.feature_key_card(SettingKey::ToggleAnoints, scale, cx);
         self.feature_page(SettingsSection::Anoints, [body], scale, cx)
     }
 
@@ -280,12 +274,7 @@ impl SettingsWindow {
             Self::refresh_user_sheets,
         );
 
-        let keys = widgets::settings_key_section(
-            "단축키",
-            [self.key_row(SettingKey::ToggleCheatSheet, scale, cx)],
-            theme,
-            scale,
-        );
+        let keys = self.feature_key_card(SettingKey::ToggleCheatSheet, scale, cx);
         let sheets = widgets::settings_card_section(
             "표시",
             [
@@ -324,7 +313,7 @@ impl SettingsWindow {
         } else if self.user_sheets.is_empty() {
             list = list.child(
                 widgets::settings_secondary(
-                    ".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+                    ".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다.",
                     theme,
                     scale,
                 )

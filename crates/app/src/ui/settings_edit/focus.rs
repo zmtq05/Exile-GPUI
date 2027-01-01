@@ -32,7 +32,7 @@ impl SettingsWindow {
         .chain(self.search.inputs())
         .chain(self.notes.read(cx).inputs())
         .chain([
-            &self.note_color_input,
+            &self.color_input,
             self.quick_note.read(cx).input(),
             &self.preset_name,
         ])

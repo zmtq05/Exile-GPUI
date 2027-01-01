@@ -1,8 +1,10 @@
-use super::super::finder_routes::{RevealTarget, shown_in_game};
+use super::super::{
+    color_palette::ColorUse,
+    finder_routes::{RevealTarget, shown_in_game},
+};
 use super::{SettingsSection, SettingsWindow, rows::edit_button};
 use crate::ui::{pending_settings::PendingValue, text_input::TextInput, theme::Theme, widgets};
 use exile_core::{
-    rune_ninja::parse_hex_rgb,
     settings::{Feature, SettingKey::*},
     stash_ninja::{
         Tab,
@@ -30,14 +32,8 @@ impl SettingsWindow {
         tab: Option<(Tab, i32)>,
         cx: &mut Context<Self>,
     ) {
-        let bookmarking = |view: &Self, cx: &App| view.stash.read(cx).any_bookmarking();
-        let before = bookmarking(self, cx);
         self.stash
             .update(cx, |stash, cx| stash.set_config(config, tab, cx));
-        if before && !bookmarking(self, cx) {
-            self.edits.reset_stash_bookmark_colors(cx);
-            cx.notify();
-        }
     }
 
     /// 상류 `stash-ninja` 설정. 위쪽은 저장해야 반영되는 설정이고, 아래쪽 탭 설정은 즉시 반영한다.
@@ -47,11 +43,8 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let s = &self.edits.pending.pending().stash_ninja;
         let enabled = self.feature_on(Feature::StashNinja);
         let ready = enabled && !self.is_applying(cx);
-        let field =
-            |key| self.text_field(key, Some(crate::copy::display::THEME), enabled, scale, cx);
         let mut toggles = vec![StashNinjaHistory];
         // 상류 PoE1은 엑잘 환산을 보이지 않는다.
         if shown_in_game(self.game(), StashNinjaShowExalt) {
@@ -92,55 +85,26 @@ impl SettingsWindow {
                 cx,
             ),
         ];
-        let (ink, fill) = theme.stash_badge(
-            parse_hex_rgb(&s.text_color),
-            parse_hex_rgb(&s.background_color),
-        );
-        let mut colors = vec![
-            (StashNinjaTextColor, ink),
-            (StashNinjaBackgroundColor, fill),
-        ];
         // 상류처럼 북마크를 켠 탭이 있을 때만 북마크 색을 보인다.
-        if self.stash.read(cx).any_bookmarking() {
-            let (ink, fill) = theme.stash_bookmark(
-                parse_hex_rgb(&s.bookmark_text_color),
-                parse_hex_rgb(&s.bookmark_background_color),
-            );
-            colors.extend([
-                (StashNinjaBookmarkTextColor, ink),
-                (StashNinjaBookmarkBackgroundColor, fill),
-            ]);
-        }
-        for (key, color) in colors {
-            display.push(
-                self.field_row(
-                    key,
-                    Some(key.label(self.game())),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.px(6., scale))
-                        .w(theme.px(215., scale))
-                        .child(widgets::color_swatch(u32::from(color) >> 8, theme, scale))
-                        .child(field(key))
-                        .child(edit_button(
-                            "기본값",
-                            format!("stash-reset-{}", key.name()),
-                            ready,
-                            theme,
-                            scale,
-                            cx,
-                            move |this, cx| {
-                                this.edits.field_mut(key).reset(String::new(), cx);
-                                this.edits.set(key, PendingValue::Text(String::new()));
-                                cx.notify();
-                            },
-                        )),
-                    scale,
-                    cx,
-                ),
-            );
-        }
+        let bookmarking = self.stash.read(cx).any_bookmarking();
+        let colors = [
+            (StashNinjaTextColor, ColorUse::Text, true),
+            (StashNinjaBackgroundColor, ColorUse::Background, true),
+            (StashNinjaBookmarkTextColor, ColorUse::Text, bookmarking),
+            (
+                StashNinjaBookmarkBackgroundColor,
+                ColorUse::Background,
+                bookmarking,
+            ),
+        ];
+        display.extend(
+            colors
+                .into_iter()
+                .filter(|&(.., shown)| shown)
+                .map(|(key, color_use, _)| {
+                    self.color_setting_row(key, color_use, ready, scale, cx)
+                }),
+        );
         // PoE2만 조각 탭과 전용 탭에 함께 있는 아이템이 있다. 꺼 두면 게임처럼 조각 탭을 연다.
         let dedicated = shown_in_game(self.game(), StashNinjaOpenBreachTab).then(|| {
             let rows = [

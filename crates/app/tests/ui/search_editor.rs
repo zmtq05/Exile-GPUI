@@ -2922,7 +2922,7 @@ fn search_navigation_does_not_retry_a_failed_save() {
 
 #[test]
 fn an_external_change_stops_saving_until_the_user_chooses() {
-    const SAVING: &str = "search-autosave:바꾸면 바로 저장됩니다";
+    const SAVING: &str = "search-autosave:바꾸면 바로 저장됩니다.";
     const PAUSED: &str = "search-autosave:자동 저장 중단 | 다시 읽기 또는 덮어쓰기";
 
     let mut editor = Editor::open(Some(&formatted()));

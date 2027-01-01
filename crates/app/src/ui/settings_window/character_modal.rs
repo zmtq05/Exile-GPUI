@@ -9,7 +9,7 @@ use crate::ui::{
 use exile_core::permanent_bonuses::{BONUSES, Bonus, max_selectable_count, selectable_count};
 use gpui::{Context, Div, FontWeight, Window, div, point, prelude::*, px};
 
-const READ_ONLY_SLOT: &str = "읽기 전용 슬롯입니다";
+const READ_ONLY_SLOT: &str = "읽기 전용 슬롯입니다.";
 
 impl SettingsWindow {
     pub(super) fn open_character_modal(&mut self, modal: CharacterModal, cx: &mut Context<Self>) {
