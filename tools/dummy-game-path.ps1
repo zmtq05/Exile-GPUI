@@ -1,4 +1,4 @@
-function Get-DummyGamePath {
+﻿function Get-DummyGamePath {
     param([string]$Game, [string]$RootDir, [switch]$Demo, [switch]$NoLaunch)
 
     if (-not $NoLaunch) {

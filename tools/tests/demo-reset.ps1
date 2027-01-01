@@ -5,6 +5,12 @@ $previous = $env:EXILE_GPUI_HOME
 function Get-Process { $candidates }
 try {
     $null = New-Item -ItemType Directory -Path $temp
+    foreach ($script in 'demo.ps1', 'dummy-game.ps1', 'dummy-game-path.ps1') {
+        $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/../$script")
+        if ([BitConverter]::ToString($bytes, 0, 3) -ne 'EF-BB-BF') {
+            throw "Windows PowerShell 5.1에서 한글을 읽으려면 $script 파일에 UTF-8 BOM이 필요합니다."
+        }
+    }
     Copy-Item -LiteralPath "$PSScriptRoot/../demo.ps1", "$PSScriptRoot/../dummy-game-path.ps1" -Destination $temp
     . "$temp/dummy-game-path.ps1"
     $candidates = @()
