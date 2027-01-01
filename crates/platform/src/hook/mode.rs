@@ -49,9 +49,12 @@ pub(super) fn enter_from_default(mode: &AtomicU64, ticket: u64, value: Mode) -> 
     if mode_from_token(ticket) != Mode::Default {
         return None;
     }
+    change_if_current(mode, ticket, value).ok()
+}
+
+pub(super) fn change_if_current(mode: &AtomicU64, ticket: u64, value: Mode) -> Result<u64, u64> {
     let next = next_token(ticket, value);
     mode.compare_exchange(ticket, next, Ordering::AcqRel, Ordering::Acquire)
-        .ok()
         .map(|_| next)
 }
 
@@ -150,16 +153,7 @@ pub(super) fn end_mode(s: &mut State, token: u64) {
             epoch: wheel_epoch(token),
         },
     };
-    if s.controls
-        .mode
-        .compare_exchange(
-            token,
-            next_token(token, Mode::Default),
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        )
-        .is_err()
-    {
+    if change_if_current(&s.controls.mode, token, Mode::Default).is_err() {
         return;
     }
     s.wheel = None;
@@ -186,6 +180,18 @@ mod tests {
     use crate::hook::dispatch::Dispatcher;
     use crate::hook::mouse::handle_mouse;
     use crate::hook::state::STATE;
+
+    #[test]
+    fn late_exit_reports_the_current_ticket_without_ending_the_new_wheel() {
+        let mode = AtomicU64::new(Mode::Default as u64);
+        let old = store_mode(&mode, Mode::Wheel);
+        let current = store_mode(&mode, Mode::Wheel);
+        assert_eq!(change_if_current(&mode, old, Mode::Default), Err(current));
+        assert_eq!(mode.load(Ordering::Acquire), current);
+        let ended = change_if_current(&mode, current, Mode::Default).unwrap();
+        assert_eq!(mode_from_token(ended), Mode::Default);
+        assert_eq!(wheel_epoch(ended), wheel_epoch(current));
+    }
 
     #[test]
     fn late_paste_after_escape_cannot_enter_wheel() {
@@ -215,21 +221,7 @@ mod tests {
             (true, HookEvent::DismissItemMenu { id }),
             (false, HookEvent::ClickOutsideWidget { id }),
         ] {
-            let controls = Arc::new(Controls {
-                mode: AtomicU64::new(Mode::Default as u64),
-                omni_profile: Default::default(),
-                item_menu: Default::default(),
-                escape_menu: Default::default(),
-                gem_cut: Default::default(),
-                stash_keys: Default::default(),
-                stash_tabs: Default::default(),
-                calibration: Default::default(),
-                scene_active: Default::default(),
-                scene: Default::default(),
-                retired_scenes: Default::default(),
-
-                bindings: Default::default(),
-            });
+            let controls = Arc::new(Controls::new(Mode::Default));
             let menu = if item {
                 &controls.item_menu
             } else {

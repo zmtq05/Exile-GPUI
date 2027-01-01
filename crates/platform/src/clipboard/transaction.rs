@@ -6,8 +6,9 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use super::snapshot::SavedFormat;
 use super::win32::{Clipboard, ClipboardMemory, allocate};
 use super::{
-    ClipboardError, FORMATS, MAX_PUBLIC_BYTES, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE,
-    Restore, Saved, is_our_current_write, matches_sequence, may_read_current, sequence,
+    ClipboardError, ClipboardWriteOutcome, FORMATS, MAX_PUBLIC_BYTES, NEXT_WRITE, OUR_SEQUENCE,
+    OUR_WRITE, PROCESS_COOKIE, Restore, Saved, is_our_current_write, matches_sequence,
+    may_read_current, sequence,
 };
 
 /// Publishes ordinary clipboard text and returns the sequence observed under the write lock.
@@ -15,17 +16,7 @@ pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
     let text = allocate_text(text)?;
     let mut open = Clipboard::open()?;
     publish_text(&mut open, text, None)?;
-    let seq = sequence();
-    if seq == 0 {
-        return Err(ClipboardError::PublishedWrite);
-    }
-    Ok(seq)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClipboardWriteOutcome {
-    Skipped,
-    Written(Option<u32>),
+    open.published_sequence()
 }
 
 /// 복사를 요청한 뒤 내용이 바뀌었거나 번호를 모르면 쓰지 않는다.
@@ -60,11 +51,8 @@ fn publish_text<B: Board>(
     text: B::Memory,
     expected: Option<u32>,
 ) -> Result<bool, ClipboardError> {
-    if expected.is_some_and(|seq| !matches_sequence(board.sequence(), seq)) {
+    if !board.empty_for_write(expected)? {
         return Ok(false);
-    }
-    if !board.empty() {
-        return Err(ClipboardError::Write);
     }
     if !board.publish(CF_UNICODETEXT.0.into(), text) {
         return Err(ClipboardError::MutatedNotRestored);
@@ -96,7 +84,7 @@ pub fn set_private_text_if_sequence(
             (FORMATS[3], ClipboardMemory::Global(identity)),
             (CF_UNICODETEXT.0.into(), text),
         ],
-        matches_sequence(sequence(), saved_seq),
+        saved_seq,
     )? {
         return Ok(None);
     }
@@ -114,19 +102,26 @@ trait Board {
     fn empty(&mut self) -> bool;
     fn publish(&mut self, format: u32, memory: Self::Memory) -> bool;
     fn republish(&mut self, saved: &SavedFormat) -> bool;
+
+    fn empty_for_write(&mut self, expected: Option<u32>) -> Result<bool, ClipboardError> {
+        if expected.is_some_and(|seq| !matches_sequence(self.sequence(), seq)) {
+            return Ok(false);
+        }
+        if !self.empty() {
+            return Err(ClipboardError::Write);
+        }
+        Ok(true)
+    }
 }
 
 fn replace<B: Board>(
     board: &mut B,
     saved: &Saved,
     ours: [(u32, B::Memory); 4],
-    can_replace: bool,
+    expected: u32,
 ) -> Result<bool, ClipboardError> {
-    if !can_replace {
+    if !board.empty_for_write(Some(expected))? {
         return Ok(false);
-    }
-    if !board.empty() {
-        return Err(ClipboardError::Write);
     }
     for (format, memory) in ours {
         if !board.publish(format, memory) {
@@ -320,11 +315,13 @@ mod tests {
     }
 
     #[test]
-    fn changed_capture_sequence_skips_empty_and_publish() {
-        let mut board = FakeBoard::failing(&[]);
-        let can_replace = matches_sequence(43, 42);
-        assert!(!replace(&mut board, &public(), OURS, can_replace).unwrap());
-        assert!(board.ops.is_empty());
+    fn private_write_skips_empty_and_publish_for_changed_or_unknown_sequences() {
+        for (current, expected) in [(43, 42), (0, 0), (42, 0), (0, 42)] {
+            let mut board = FakeBoard::failing(&[]);
+            board.sequence = current;
+            assert!(!replace(&mut board, &public(), OURS, expected).unwrap());
+            assert!(board.ops.is_empty());
+        }
     }
 
     #[test]
@@ -450,7 +447,7 @@ mod tests {
     #[test]
     fn write_publishes_marks_before_text() {
         let mut board = FakeBoard::failing(&[]);
-        assert!(replace(&mut board, &public(), OURS, true).is_ok());
+        assert!(replace(&mut board, &public(), OURS, 10).unwrap());
         assert_eq!(
             board.ops,
             [
@@ -467,7 +464,7 @@ mod tests {
     fn failed_empty_leaves_clipboard_untouched() {
         let mut board = FakeBoard::failing(&[0]);
         assert!(matches!(
-            replace(&mut board, &public(), OURS, true),
+            replace(&mut board, &public(), OURS, 10),
             Err(ClipboardError::Write)
         ));
         assert_eq!(board.ops, [Op::Empty]);
@@ -530,7 +527,7 @@ mod tests {
                         .map(|i| fail + 2 + i),
                 );
                 let mut board = FakeBoard::failing(&failures);
-                let result = replace(&mut board, &public(), OURS, true);
+                let result = replace(&mut board, &public(), OURS, 10);
                 if mask == 0 {
                     assert!(matches!(result, Err(ClipboardError::RolledBack)));
                 } else {
@@ -545,7 +542,7 @@ mod tests {
     fn failed_rollback_reports_mutated_clipboard() {
         let mut board = FakeBoard::failing(&[2, 3]);
         assert!(matches!(
-            replace(&mut board, &public(), OURS, true),
+            replace(&mut board, &public(), OURS, 10),
             Err(ClipboardError::MutatedNotRestored)
         ));
         assert_eq!(
@@ -558,7 +555,7 @@ mod tests {
     fn private_rollback_only_empties() {
         let mut board = FakeBoard::failing(&[4]);
         assert_eq!(
-            replace(&mut board, &Saved::private(), OURS, true)
+            replace(&mut board, &Saved::private(), OURS, 10)
                 .unwrap_err()
                 .to_string(),
             "클립보드에 쓰지 못해 비웠습니다. 개인정보로 표시된 원래 내용은 보존하지 않아 되돌릴 수 없습니다"

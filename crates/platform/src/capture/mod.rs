@@ -13,15 +13,14 @@ pub use wgc::WgcCapturer as Capturer;
 pub const SCREEN_LEVEL: bool = false;
 
 use exile_core::detect::Image;
-use windows::Win32::Foundation::{E_HANDLE, ERROR_INVALID_WINDOW_HANDLE, HWND, RECT, RO_E_CLOSED};
+use windows::Win32::Foundation::{E_HANDLE, ERROR_INVALID_WINDOW_HANDLE, RECT, RO_E_CLOSED};
 use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
     DXGI_ERROR_DRIVER_INTERNAL_ERROR,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::HRESULT;
 
-use crate::{Hwnd, PhysicalRect};
+use crate::{Hwnd, PhysicalRect, to_hwnd};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
@@ -51,18 +50,12 @@ fn api_error(error: windows::core::Error) -> CaptureError {
     CaptureError::Api(error)
 }
 
-fn native(hwnd: Hwnd) -> HWND {
-    HWND(hwnd.0 as *mut _)
-}
-
 fn client_rect(hwnd: Hwnd) -> Result<RECT, CaptureError> {
-    if native(hwnd).is_invalid() {
+    let hwnd = to_hwnd(hwnd);
+    if hwnd.is_invalid() {
         return Err(api_error(windows::core::Error::from_hresult(E_HANDLE)));
     }
-    let mut rect = RECT::default();
-    // SAFETY: `rect`는 호출 동안 쓸 수 있고, 잘못된 창이면 오류를 돌려준다.
-    unsafe { GetClientRect(native(hwnd), &mut rect) }.map_err(api_error)?;
-    Ok(rect)
+    crate::window::native_client_rect(hwnd).map_err(api_error)
 }
 
 fn client_size(hwnd: Hwnd, region: PhysicalRect) -> Result<(u32, u32), CaptureError> {

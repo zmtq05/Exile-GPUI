@@ -22,8 +22,8 @@ use windows::Win32::System::WinRT::{
 };
 use windows::core::{HRESULT, IInspectable, Interface};
 
-use super::{CaptureError, api_error, client_size, empty_image, native};
-use crate::{Hwnd, PhysicalRect, WgcTiming};
+use super::{CaptureError, api_error, client_size, empty_image};
+use crate::{Hwnd, PhysicalRect, WgcTiming, to_hwnd};
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
@@ -339,7 +339,7 @@ impl WgcCapturer {
                 .map_err(api_error)?;
         let item: GraphicsCaptureItem =
             // SAFETY: 잘못된 창 핸들이면 오류를 돌려준다.
-            unsafe { interop.CreateForWindow(native(hwnd)) }.map_err(api_error)?;
+            unsafe { interop.CreateForWindow(to_hwnd(hwnd)) }.map_err(api_error)?;
         let closed = Arc::new(AtomicBool::new(false));
         let closed_flag = Arc::clone(&closed);
         let frame_signal = Arc::new(FrameSignal::default());
@@ -538,7 +538,7 @@ impl WgcCapturer {
                 // SAFETY: `bounds`는 호출 동안 쓸 수 있고 넘긴 크기가 그 크기와 같다.
                 unsafe {
                     DwmGetWindowAttribute(
-                        native(hwnd),
+                        to_hwnd(hwnd),
                         DWMWA_EXTENDED_FRAME_BOUNDS,
                         (&mut bounds as *mut RECT).cast(),
                         size_of::<RECT>() as u32,
@@ -553,7 +553,7 @@ impl WgcCapturer {
                     y: region.y,
                 };
                 // SAFETY: `origin`은 호출 동안 쓸 수 있고, 잘못된 창이면 실패를 돌려준다.
-                unsafe { ClientToScreen(native(hwnd), &mut origin) }
+                unsafe { ClientToScreen(to_hwnd(hwnd), &mut origin) }
                     .ok()
                     .map_err(api_error)?;
                 Ok(origin)

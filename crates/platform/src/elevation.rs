@@ -7,9 +7,7 @@ use std::sync::LazyLock;
 
 use windows::Win32::Foundation::{ERROR_INVALID_DATA, HANDLE};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::Owned;
 
 static SELF_ELEVATED: LazyLock<bool> = LazyLock::new(|| {
@@ -23,9 +21,7 @@ static SELF_ELEVATED: LazyLock<bool> = LazyLock::new(|| {
 /// 관리자 권한 프로그램의 토큰이 보이지 않는 경우가 있어서, 호출하는 쪽이 `ERROR_ACCESS_DENIED`를
 /// 관리자 권한으로 볼지 정한다.
 pub fn is_elevated(pid: u32) -> windows::core::Result<bool> {
-    // SAFETY: 일반 인자이고, 성공한 핸들은 `Owned`가 모든 경로에서 닫는다.
-    let process =
-        unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)?) };
+    let process = crate::process::open_for_query(pid)?;
     token_elevated(*process)
 }
 

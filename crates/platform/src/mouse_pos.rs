@@ -3,7 +3,7 @@
 use exile_core::geometry::PhysicalPoint;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON},
+    Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON},
     WindowsAndMessaging::{GetCursorPos, GetMessageTime, GetSystemMetrics, SM_SWAPBUTTON},
 };
 
@@ -38,12 +38,9 @@ pub(crate) fn is_primary(right: bool) -> bool {
 
 /// GetAsyncKeyState reports physical buttons, even when their roles are swapped.
 pub fn primary_button_down() -> bool {
-    // SAFETY: 상수 번호를 값으로 넘겨 시스템 상태만 읽는다.
-    unsafe {
-        primary_down(GetSystemMetrics(SM_SWAPBUTTON) != 0, |button| {
-            GetAsyncKeyState(i32::from(button.0))
-        })
-    }
+    primary_down(is_primary(true), |button| {
+        crate::keys::async_key_state(i32::from(button.0))
+    })
 }
 
 fn primary_down(swapped: bool, state: impl FnOnce(VIRTUAL_KEY) -> i16) -> bool {

@@ -10,14 +10,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
-use crate::{Hwnd, INPUT_MARK, PhysicalPoint, PhysicalRect};
-
-fn to_hwnd(hwnd: Hwnd) -> HWND {
-    HWND(hwnd.0 as *mut _)
-}
+use crate::{Hwnd, INPUT_MARK, PhysicalPoint, PhysicalRect, to_hwnd};
 
 fn from_hwnd(hwnd: HWND) -> Option<Hwnd> {
-    (!hwnd.0.is_null()).then_some(Hwnd(hwnd.0 as isize))
+    (!hwnd.0.is_null()).then_some(Hwnd::from_native(hwnd))
 }
 
 /// 창의 바깥 사각형(화면 물리 좌표). 실패하면 0 크기.

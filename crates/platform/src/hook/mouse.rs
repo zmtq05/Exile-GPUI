@@ -4,7 +4,7 @@ use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Mode, scene::WheelTo};
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, WH_MOUSE_LL,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -54,8 +54,7 @@ pub(super) fn mouse_button_down(button: MouseButton) -> bool {
         MouseButton::Right => VK_RBUTTON,
         MouseButton::Middle => VK_MBUTTON,
     };
-    // SAFETY: 물리 버튼의 상태를 상위 비트로 읽는다.
-    unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+    crate::keys::key_held(key)
 }
 
 pub(super) fn install_mouse_hook() -> windows::core::Result<HHOOK> {
@@ -103,6 +102,17 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 
 pub(super) fn handle_mouse(wparam: WPARAM, mouse: &MSLLHOOKSTRUCT) -> bool {
     handle_mouse_with_modifiers(wparam, mouse, || physical_modifier_sides().reported)
+}
+
+fn admit_wheel(s: &mut State, event: MouseEvent) -> bool {
+    if !s
+        .event_retry
+        .accepts_input(&s.tx, &s.stats, s.game_foreground)
+    {
+        return false;
+    }
+    s.emit(HookEvent::Mouse(event));
+    true
 }
 
 pub(super) fn handle_mouse_with_modifiers(
@@ -199,28 +209,21 @@ pub(super) fn handle_mouse_with_modifiers(
                 return;
             }
         }
-        if message == WM_MOUSEWHEEL && mode == Mode::Tree {
-            let delta = (mouse.mouseData >> 16) as u16 as i16;
-            if delta != 0 {
-                let (blocked, event) =
-                    TreeMouse::on_wheel(s.game_foreground, s.dispatcher.modifier_bits(), delta > 0);
-                if blocked {
-                    consumed = s
-                        .event_retry
-                        .accepts_input(&s.tx, &s.stats, s.game_foreground);
-                    if consumed && let Some(event) = event {
-                        s.emit(HookEvent::Mouse(event));
-                    }
-                    return;
-                }
-            }
+        let delta = (mouse.mouseData >> 16) as u16 as i16;
+        if message == WM_MOUSEWHEEL
+            && mode == Mode::Tree
+            && delta != 0
+            && let Some(event) =
+                TreeMouse::on_wheel(s.game_foreground, s.dispatcher.modifier_bits(), delta > 0)
+        {
+            consumed = admit_wheel(s, event);
+            return;
         }
         if message == WM_MOUSEWHEEL
             && mode != Mode::Tree
             && s.game_foreground
             && s.dispatcher.stash_wheel()
         {
-            let delta = (mouse.mouseData >> 16) as u16 as i16;
             let sides = physical();
             if modifier_bits_from_sides(sides) != exile_core::settings::Modifiers::CTRL {
                 s.dispatcher.clear_stash_remainder();
@@ -236,7 +239,6 @@ pub(super) fn handle_mouse_with_modifiers(
             return;
         }
         if message == WM_MOUSEWHEEL && mode == Mode::Default && wheel_watch_needs_mouse(s) {
-            let delta = (mouse.mouseData >> 16) as u16 as i16;
             if delta == 0 || s.dispatcher.modifier_bits() != 0 {
                 return;
             }
@@ -246,12 +248,7 @@ pub(super) fn handle_mouse_with_modifiers(
                 WheelTo::Note { id, index } => MouseEvent::NotepadWheel { id, index, up },
                 WheelTo::Sets(id) => MouseEvent::LinksWheel { id, up },
             };
-            consumed = s
-                .event_retry
-                .accepts_input(&s.tx, &s.stats, s.game_foreground);
-            if consumed {
-                s.emit(HookEvent::Mouse(event));
-            }
+            consumed = admit_wheel(s, event);
             return;
         }
         if mode != Mode::Wheel {
@@ -272,7 +269,7 @@ pub(super) fn handle_mouse_with_modifiers(
             // Ctrl+휠(창고 탭 전환)처럼 수정키가 눌린 휠은 게임 조작이므로 넘긴다.
             WM_MOUSEWHEEL if s.dispatcher.modifier_bits() != 0 => {}
             WM_MOUSEWHEEL => {
-                let up = (mouse.mouseData >> 16) as u16 as i16 > 0;
+                let up = delta > 0;
                 let ready = s
                     .event_retry
                     .accepts_input(&s.tx, &s.stats, s.game_foreground);

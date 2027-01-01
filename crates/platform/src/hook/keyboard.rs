@@ -10,8 +10,8 @@ use exile_core::input::{
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VIRTUAL_KEY, VK_DECIMAL, VK_HANGUL,
-    VK_HANJA, VK_LCONTROL, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_RCONTROL, VK_RMENU,
+    MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VIRTUAL_KEY, VK_DECIMAL, VK_HANGUL, VK_HANJA, VK_LCONTROL,
+    VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_RCONTROL, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -23,10 +23,11 @@ use super::dispatch::{
     KeyEvent, ModifierSample, StashKey, TextKey, note_key, text_key,
 };
 use super::foreground::refresh_foreground;
-use super::mode::{end_mode, mode_from_token, next_token};
+use super::mode::{change_if_current, end_mode, mode_from_token};
 use super::state::{PendingTap, STATE, State};
 use super::thread::{WM_REPLAY_KEY_TAPS, tick_ms};
 use crate::INPUT_MARK;
+use crate::keys::{async_key_state, key_held};
 use crate::mouse_pos::cursor_physical;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
@@ -34,8 +35,7 @@ const RIGHT_ALT_SCAN: u16 = 0x138;
 const RIGHT_CTRL_SCAN: u16 = 0x11d;
 
 pub(super) fn physical_modifier_sides() -> ModifierSample {
-    // SAFETY: 가상 키 번호를 값으로 넘겨 키 상태만 읽는다.
-    sample_modifier_sides(|key| unsafe { GetAsyncKeyState(key.0.into()) < 0 })
+    sample_modifier_sides(key_held)
 }
 
 pub(super) fn sample_modifier_sides(down: impl Fn(VIRTUAL_KEY) -> bool) -> ModifierSample {
@@ -89,12 +89,10 @@ pub(super) fn async_key_down(index: u16) -> Option<bool> {
         return None;
     }
     let alternate = crate::keys::alternate_virtual_key(index);
-    // SAFETY: 가상 키의 현재 상태를 상위 비트로 읽는다.
-    Some(unsafe {
-        GetAsyncKeyState(vk as i32) < 0
-            || alternate
-                .is_some_and(|key| u32::from(key) != vk && GetAsyncKeyState(i32::from(key)) < 0)
-    })
+    Some(
+        async_key_state(vk as i32) < 0
+            || alternate.is_some_and(|key| u32::from(key) != vk && key_held(VIRTUAL_KEY(key))),
+    )
 }
 
 pub(super) unsafe extern "system" fn keyboard_proc(
@@ -454,12 +452,7 @@ pub(super) fn handle_key(
         let game_closes_tree = tree_close_pressed && !verdict.consume;
         let ends_mode = verdict.ends_mode || (mode == Mode::Tree && game_closes_tree);
         if (invalidate_tree || (mode == Mode::Default && game_closes_tree))
-            && let Err(newer) = state.controls.mode.compare_exchange(
-                token,
-                next_token(token, Mode::Default),
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
+            && let Err(newer) = change_if_current(&state.controls.mode, token, Mode::Default)
             && mode_from_token(newer) == Mode::Tree
         {
             end_mode(state, newer);
@@ -526,9 +519,7 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
         state.dispatcher.cancel_escape();
     }
     // 지연된 타이머도 제때 따로 처리했을 때와 같은 순서로 메뉴를 연다.
-    while let Some(due) = state.dispatcher.next_deadline(now)
-        && due.wrapping_sub(now) as i32 <= 0
-    {
+    while let Some(due) = state.dispatcher.due_deadline(now) {
         if state.dispatcher.expire_escape(due) {
             state.emit(HookEvent::EscapeLongPress);
         }
@@ -551,9 +542,7 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
 
 pub(super) fn rearm_deadline(state: &mut State) {
     let mut now = tick_ms();
-    if let Some(deadline) = state.dispatcher.next_deadline(now)
-        && deadline.wrapping_sub(now) as i32 <= 0
-    {
+    if state.dispatcher.due_deadline(now).is_some() {
         emit_deadlines(state, now);
         now = tick_ms();
     }

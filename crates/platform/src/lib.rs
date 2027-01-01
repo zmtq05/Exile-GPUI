@@ -60,6 +60,26 @@ pub struct WgcTiming {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hwnd(pub isize);
 
+#[cfg(windows)]
+fn to_hwnd(hwnd: Hwnd) -> windows::Win32::Foundation::HWND {
+    windows::Win32::Foundation::HWND(hwnd.0 as *mut _)
+}
+
+#[cfg(windows)]
+impl Hwnd {
+    fn from_native(hwnd: windows::Win32::Foundation::HWND) -> Self {
+        Self(hwnd.0 as isize)
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn window_handles_keep_all_bits_in_both_directions() {
+    for value in [0, 1, isize::MIN, isize::MAX, -1] {
+        assert_eq!(Hwnd::from_native(to_hwnd(Hwnd(value))), Hwnd(value));
+    }
+}
+
 /// 우리가 `SendInput`으로 보낸 입력의 `dwExtraInfo` 표시.
 pub const INPUT_MARK: usize = 0x45475549;
 

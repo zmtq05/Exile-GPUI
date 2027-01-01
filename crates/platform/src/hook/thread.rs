@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -164,21 +164,7 @@ impl HookThread {
         });
         let thread_stop = Arc::clone(&stop);
         let thread_stats = Arc::clone(&stats);
-        let controls = Arc::new(Controls {
-            mode: AtomicU64::new(Mode::Default as u64),
-            omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-            item_menu: MenuWatch::default(),
-            escape_menu: MenuWatch::default(),
-            gem_cut: AtomicU64::default(),
-            stash_keys: Default::default(),
-            stash_tabs: AtomicU64::default(),
-            calibration: Default::default(),
-            scene_active: Default::default(),
-            scene: Default::default(),
-            retired_scenes: Default::default(),
-
-            bindings: Default::default(),
-        });
+        let controls = Arc::new(Controls::new(Mode::Default));
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
         let thread = std::thread::Builder::new()

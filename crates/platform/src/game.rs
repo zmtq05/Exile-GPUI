@@ -13,19 +13,17 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
+use windows::Win32::System::Threading::{PROCESS_NAME_WIN32, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindow,
-    GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+    IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, Owned, PWSTR};
 
 pub use crate::types::{Game, exe_name_matches};
-use crate::{Hwnd, PhysicalRect};
+use crate::{Hwnd, PhysicalRect, to_hwnd};
 
 /// 프로세스 이름이 `exe_names` 중 하나인 프로세스의 보이는 최상위 창 가운데 클라이언트 영역이
 /// 가장 큰 창을 가진 게임. 맞는 프로세스나 창이 없으면 `None`.
@@ -50,7 +48,7 @@ pub fn find_game(exe_names: &[String]) -> Option<Game> {
     }
     Some(Game {
         pid,
-        hwnd: Hwnd(hwnd.0 as isize),
+        hwnd: Hwnd::from_native(hwnd),
         exe_path,
     })
 }
@@ -133,10 +131,7 @@ fn process_name_matches(exe_file: &[u16], names: &[Vec<u16>]) -> bool {
 }
 
 fn image_path(pid: u32) -> Option<PathBuf> {
-    // SAFETY: 일반 인자.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
-    // SAFETY: 방금 성공해서 우리가 소유한 핸들이다.
-    let process = unsafe { Owned::new(process) };
+    let process = crate::process::open_for_query(pid).ok()?;
     let mut buffer = [0u16; 32768];
     let mut len = buffer.len() as u32;
     // SAFETY: `buffer`는 `len`개를 담고, `len`은 쓴 길이로 갱신된다.
@@ -198,11 +193,9 @@ impl WindowSearch<'_> {
         if style & WS_EX_TOOLWINDOW.0 != 0 {
             return;
         }
-        let mut rect = RECT::default();
-        // SAFETY: rect는 호출 동안 쓸 수 있고 사라진 창은 건너뛴다.
-        if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() {
+        let Ok(rect) = crate::window::native_client_rect(hwnd) else {
             return;
-        }
+        };
         let area = client_area(rect);
         if self.best.get().is_none_or(|(best, _, _)| area > best) {
             self.best.set(Some((area, hwnd, index)));
@@ -220,18 +213,12 @@ pub(super) fn window_pid(hwnd: HWND) -> Option<u32> {
     (thread != 0 && pid != 0).then_some(pid)
 }
 
-fn to_hwnd(hwnd: Hwnd) -> HWND {
-    HWND(hwnd.0 as *mut _)
-}
-
 /// 창의 클라이언트 영역을 화면 물리 좌표로.
 pub fn client_rect(hwnd: Hwnd) -> windows::core::Result<PhysicalRect> {
     let hwnd = to_hwnd(hwnd);
-    let mut rect = RECT::default();
-    // SAFETY: `rect`는 쓸 수 있는 자리다.
-    unsafe { GetClientRect(hwnd, &mut rect)? };
+    let rect = crate::window::native_client_rect(hwnd)?;
     let mut origin = POINT::default();
-    // SAFETY: 위와 같다.
+    // SAFETY: `origin`은 쓸 수 있는 자리다.
     if !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool() {
         return Err(windows::core::Error::from_thread());
     }

@@ -125,32 +125,36 @@ impl Clipboard {
         Ok(())
     }
 
-    pub(super) fn finish_write(mut self, expected: HANDLE) -> Result<u32, ClipboardError> {
+    pub(super) fn published_sequence(&self) -> Result<u32, ClipboardError> {
+        let seq = sequence();
+        (seq != 0)
+            .then_some(seq)
+            .ok_or(ClipboardError::PublishedWrite)
+    }
+
+    fn confirm_publication(&mut self, text: Option<HANDLE>) -> Result<u32, ClipboardError> {
         self.reopen_with(Self::recover_lock)?;
-        // SAFETY: 다시 열린 구간에서 창 소유자와 메모리 핸들만 비교한다.
+        // SAFETY: 클립보드를 다시 연 상태에서 소유 창을 확인하고, 쓰기 직후에는 텍스트 핸들도 비교한다.
         let unchanged = unsafe {
             GetClipboardOwner().ok() == Some(self.hwnd)
-                && GetClipboardData(CF_UNICODETEXT.0.into()).ok() == Some(expected)
+                && text.is_none_or(|expected| {
+                    GetClipboardData(CF_UNICODETEXT.0.into()).ok() == Some(expected)
+                })
         };
         if !unchanged {
             return Err(ClipboardError::PublishedWrite);
         }
-        let seq = sequence();
-        if seq == 0 {
-            return Err(ClipboardError::PublishedWrite);
-        }
+        self.published_sequence()
+    }
+
+    pub(super) fn finish_write(mut self, expected: HANDLE) -> Result<u32, ClipboardError> {
+        let seq = self.confirm_publication(Some(expected))?;
         OUR_SEQUENCE.store(seq, Ordering::Release);
         Ok(seq)
     }
 
     pub(super) fn finish_restore(mut self) -> Option<u32> {
-        self.reopen_with(Self::recover_lock).ok()?;
-        // SAFETY: 다시 열린 구간에서 창 소유자가 여전히 우리 창인지 확인한 뒤 번호를 읽는다.
-        if unsafe { GetClipboardOwner().ok() } != Some(self.hwnd) {
-            return None;
-        }
-        let seq = sequence();
-        (seq != 0).then_some(seq)
+        self.confirm_publication(None).ok()
     }
 }
 impl Drop for Clipboard {

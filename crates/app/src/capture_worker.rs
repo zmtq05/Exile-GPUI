@@ -80,7 +80,12 @@ pub enum CaptureResult {
     Error(String),
 }
 
-const WORKER_STOPPED: &str = "화면 캡처 작업자가 멈췄습니다";
+fn report_stopped(done: &async_channel::Sender<(u64, CaptureResult)>, id: u64) {
+    let _ = done.try_send((
+        id,
+        CaptureResult::Error("화면 캡처 작업자가 멈췄습니다".into()),
+    ));
+}
 
 pub trait CaptureSource: 'static {
     fn capture(&mut self, region: PhysicalRect) -> Result<Image, String>;
@@ -197,16 +202,11 @@ impl CaptureWorker {
                         return;
                     }
                     self.rx.close();
-                    let fail = |id| {
-                        let _ = self
-                            .done
-                            .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
-                    };
                     if let Some(id) = self.in_flight {
-                        fail(id);
+                        report_stopped(self.done, id);
                     }
                     while let Ok(request) = self.rx.try_recv() {
-                        fail(request.id);
+                        report_stopped(self.done, request.id);
                     }
                 }
             }
@@ -296,9 +296,7 @@ impl CaptureWorker {
             })
             .is_err()
         {
-            let _ = self
-                .done
-                .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
+            report_stopped(&self.done, id);
         }
     }
     /// 새 결과 전송과 요청 접수를 닫는다. 진행 중인 OS 호출은 `stop`에서 기다린다.
@@ -381,16 +379,17 @@ fn perform(
                 Err(error) => return Some(CaptureResult::Error(error)),
             };
 
+            let in_frame = |rect: PhysicalRect| PhysicalRect {
+                x: rect.x - bounds.x,
+                y: rect.y - bounds.y,
+                ..rect
+            };
             let mut failed = Vec::new();
             for target in targets {
                 if stopped() {
                     return None;
                 }
-                let local = (target.rect != bounds).then_some(PhysicalRect {
-                    x: target.rect.x - bounds.x,
-                    y: target.rect.y - bounds.y,
-                    ..target.rect
-                });
+                let local = (target.rect != bounds).then(|| in_frame(target.rect));
                 let searching = timing.as_ref().map(|_| Instant::now());
                 let found = if let Some(local) = local {
                     find_in(&target.template, &frame, local, tolerance)
@@ -406,19 +405,13 @@ fn perform(
                 };
                 if found.is_some() {
                     if let Some((rect, controller_mode)) = target.rune_rect(client_size) {
-                        return Some(
-                            match frame.crop(PhysicalRect {
-                                x: rect.x - bounds.x,
-                                y: rect.y - bounds.y,
-                                ..rect
-                            }) {
-                                Ok(image) => CaptureResult::RuneNinja(RuneCapture {
-                                    image,
-                                    controller_mode,
-                                }),
-                                Err(error) => CaptureResult::Error(error.to_string()),
-                            },
-                        );
+                        return Some(match frame.crop(in_frame(rect)) {
+                            Ok(image) => CaptureResult::RuneNinja(RuneCapture {
+                                image,
+                                controller_mode,
+                            }),
+                            Err(error) => CaptureResult::Error(error.to_string()),
+                        });
                     }
                     return Some(CaptureResult::Detected {
                         list_id: target.list_id,

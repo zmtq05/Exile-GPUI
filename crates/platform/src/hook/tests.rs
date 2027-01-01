@@ -4,7 +4,7 @@ use exile_core::input::scene::{
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
 use exile_core::{
     geometry::PhysicalPoint,
@@ -76,21 +76,7 @@ fn wheel_state_at(now: u32) -> (State, async_channel::Receiver<HookEvent>) {
             watchdog_timer: 1,
             deadline_timer: 0,
             pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
-            controls: Arc::new(Controls {
-                mode: AtomicU64::new(Mode::Wheel as u64),
-                omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-                item_menu: MenuWatch::default(),
-                escape_menu: MenuWatch::default(),
-                gem_cut: AtomicU64::default(),
-                stash_keys: Default::default(),
-                stash_tabs: AtomicU64::default(),
-                calibration: Default::default(),
-                scene_active: Default::default(),
-                scene: Default::default(),
-                retired_scenes: Default::default(),
-
-                bindings: Default::default(),
-            }),
+            controls: Arc::new(Controls::new(Mode::Wheel)),
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
             mouse_hook: None,
@@ -5092,6 +5078,39 @@ fn links_wheel_event(up: bool) -> Result<HookEvent, async_channel::TryRecvError>
         id: LINKS_ID,
         up,
     }))
+}
+
+#[test]
+fn scene_and_tree_wheels_leave_the_last_slot_for_pending_completions() {
+    for mode in [Mode::Default, Mode::Tree] {
+        let (controls, _) = links_wheel_state(false);
+        if mode == Mode::Tree {
+            store_mode(&controls.mode, mode);
+            assert!(!key_input(0x2a, true, 100));
+        }
+        let (tx, rx) = async_channel::bounded(1);
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        let completion = HookEvent::ModeEnded(EndedMode::Wheel { epoch: 7 });
+        tx.try_send(filler).unwrap();
+        with_state(|s| {
+            s.tx = tx;
+            s.emit(completion);
+        });
+        assert_eq!(rx.try_recv(), Ok(filler));
+        assert!(!wheel_at(120, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(completion));
+        assert!(wheel_at(-120, 0, 0));
+        match mode {
+            Mode::Tree => assert!(matches!(
+                rx.try_recv(),
+                Ok(HookEvent::Mouse(MouseEvent::TreeWheel { up: false, .. }))
+            )),
+            Mode::Default => assert_eq!(rx.try_recv(), links_wheel_event(false)),
+            Mode::Wheel => unreachable!(),
+        }
+        assert!(rx.is_empty());
+        STATE.with(|slot| *slot.borrow_mut() = None);
+    }
 }
 
 #[test]
