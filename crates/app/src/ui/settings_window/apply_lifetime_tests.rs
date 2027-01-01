@@ -4870,6 +4870,49 @@ fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
 }
 
 #[test]
+fn tab_to_a_long_note_shows_the_line_with_the_caret() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "note-tab-caret");
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked_with_frame();
+    activate(cx);
+    click(cx, "qol-body");
+    for _ in 0..30 {
+        cx.simulate_input("가");
+        cx.simulate_keystrokes("enter");
+    }
+    cx.run_until_parked_with_frame();
+    let body = handle
+        .read_with(cx, |view, cx| view.notes.read(cx).inputs()[1].clone())
+        .unwrap();
+    let end = body.read_with(cx, |body, _| body.selection().end);
+    let field = cx.debug_bounds("qol-body").unwrap();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: field.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(5000.))),
+        ..Default::default()
+    });
+    click(cx, "qol-title");
+    for _ in 0..40 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked_with_frame();
+        if body.update_in(cx, |body, window, cx| {
+            gpui::Focusable::focus_handle(body, cx).is_focused(window)
+        }) {
+            break;
+        }
+    }
+    let field = cx.debug_bounds("qol-body").unwrap();
+    cx.simulate_click(
+        point(field.left() + px(20.), field.bottom() - px(14.)),
+        Modifiers::default(),
+    );
+    let shown = body.read_with(cx, |body, _| body.selection().end);
+    assert!(end - shown <= 8, "{shown} {end}");
+}
+
+#[test]
 fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-tab");

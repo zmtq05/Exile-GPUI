@@ -353,6 +353,9 @@ impl SettingsWindow {
                     visible.origin.y += shift;
                     visible = visible.intersect(&viewport);
                 }
+                if let Some(input) = self.focused_body_input(window, cx).cloned() {
+                    input.update(cx, TextInput::reveal_caret);
+                }
             }
         }
     }
@@ -366,15 +369,22 @@ impl SettingsWindow {
             .chain([&self.content_scroll])
     }
 
+    fn focused_body_input<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<&'a gpui::Entity<TextInput>> {
+        self.text_inputs(cx)
+            .filter(|&input| *input != self.finder.input)
+            .find(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     fn focused_stop(&self, window: &Window, cx: &App) -> Option<widgets::FocusedStop> {
         cx.global::<widgets::TabStops>()
             .focused(window)
             .or_else(|| {
-                self.text_inputs(cx)
-                    .filter(|&input| *input != self.finder.input)
-                    .map(|input| input.read(cx))
-                    .find(|input| input.focus_handle(cx).is_focused(window))
-                    .map(TextInput::tab_stop)
+                self.focused_body_input(window, cx)
+                    .map(|input| input.read(cx).tab_stop())
             })
     }
 
