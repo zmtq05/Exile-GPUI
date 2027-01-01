@@ -29,6 +29,8 @@ pub(super) struct NumberInput {
     number: LiveNumber,
     pub(super) entity: Entity<TextInput>,
     editing: bool,
+    /// 칸에 넣어 준 글. 칸의 글이 이와 다르면 아직 저장하지 않은 입력이다.
+    shown: String,
 }
 
 impl LiveNumber {
@@ -127,6 +129,10 @@ impl NumberInput {
             .then(|| self.number.parse(self.entity.read(cx).text()))
             .flatten()
     }
+
+    pub(super) fn has_typed_draft(&self, cx: &App) -> bool {
+        self.editing && self.entity.read(cx).text() != self.shown
+    }
 }
 
 impl SettingsWindow {
@@ -160,6 +166,7 @@ impl SettingsWindow {
                 number,
                 entity,
                 editing: false,
+                shown: String::new(),
             });
         }
     }
@@ -217,7 +224,9 @@ impl SettingsWindow {
 
     fn show_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
         let text = self.number(number, cx).0.to_string();
-        let entity = self.number_input(number).entity.clone();
+        let input = self.number_input(number);
+        input.shown.clone_from(&text);
+        let entity = input.entity.clone();
         if entity.read(cx).text() != text {
             entity.update(cx, |input, cx| input.set_text(text, cx));
         }

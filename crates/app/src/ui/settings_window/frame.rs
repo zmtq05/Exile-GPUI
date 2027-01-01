@@ -342,14 +342,21 @@ impl SettingsWindow {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
             } else if let Some(bounds) = bounds {
-                let viewport = self.content_scroll.bounds();
+                // 정규식 화면은 본문 안의 목록이 따로 스크롤된다.
+                let scroll = if self.section.get() == SettingsSection::SearchStrings
+                    && !self.is_finding(cx)
+                {
+                    self.search.page_scroll()
+                } else {
+                    &self.content_scroll
+                };
+                let viewport = scroll.bounds();
                 let bottom = viewport.bottom() - self.message_band_height.get();
                 let margin = cx.global::<Theme>().px(6., window.scale_factor());
                 let shift = (viewport.top() + margin - bounds.top()).max(px(0.))
                     + (bottom - margin - bounds.bottom()).min(px(0.));
                 if shift != px(0.) {
-                    self.content_scroll
-                        .set_offset(self.content_scroll.offset() + point(px(0.), shift));
+                    scroll.set_offset(scroll.offset() + point(px(0.), shift));
                     window.refresh();
                 }
             }

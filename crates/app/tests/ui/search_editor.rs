@@ -1629,6 +1629,35 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
 }
 
 #[test]
+fn tab_scrolls_the_list_to_the_next_field() {
+    use gpui::Focusable as _;
+
+    let mut editor = Editor::open_scrollable(&long_lists());
+    activate_window(&mut editor.cx);
+    let name = editor.input("search-entry-name");
+    let value = editor.input("search-value");
+    name.update_in(&mut editor.cx, |input, window, cx| {
+        window.focus(&input.focus_handle(cx), cx);
+    });
+    editor.cx.run_until_parked_with_frame();
+    editor.scroll_entries(px(-10_000.));
+    let view = editor.bounds("search-entries");
+    assert!(editor.bounds("search-value").bottom() < view.top());
+    for _ in 0..10 {
+        editor.keys("tab");
+        let focused = value.update_in(&mut editor.cx, |input, window, cx| {
+            input.focus_handle(cx).is_focused(window)
+        });
+        if focused {
+            let field = editor.bounds("search-value");
+            assert!(field.top() >= view.top() && field.bottom() <= view.bottom());
+            return;
+        }
+    }
+    panic!("문자열 칸에 닿지 못했습니다");
+}
+
+#[test]
 fn save_button_stays_pinned_while_entries_scroll() {
     let mut editor = Editor::open_scrollable(&long_lists());
     let save = editor.bounds("search-save");

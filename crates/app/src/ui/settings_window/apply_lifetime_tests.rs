@@ -3775,6 +3775,33 @@ fn rc01_quick_note_draft_warns_only_when_enabled() {
 }
 
 #[test]
+fn a_number_being_typed_holds_the_restart_until_it_is_stored() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "typed-number");
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.update(|window, _| window.activate_window());
+    handle
+        .update(cx, |view, window, cx| {
+            view.select_section(SettingsSection::General, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked_with_frame();
+    let in_progress = |cx: &mut VisualTestContext| {
+        handle
+            .read_with(cx, |view, cx| view.has_input_in_progress(cx))
+            .unwrap()
+    };
+    click(cx, "settings-auto-close-input");
+    assert!(!in_progress(cx));
+    cx.simulate_input("37");
+    assert!(in_progress(cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked_with_frame();
+    assert!(!in_progress(cx));
+}
+
+#[test]
 fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
     use exile_platform::hook::TextKey;
