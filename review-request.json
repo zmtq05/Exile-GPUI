@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "6243f8dfec3d8fe5c65bc1271935f807",
-  "pr_number": 483,
-  "head_sha": "707d950e860dceaf5550f1500ccdcd8055571cb8",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `707d950`\n\n새 코드 결함은 없습니다. 타이머 목록이 이미 가득 찬 상태에서는 이름 입력 칸이 잠기므로, 기존 이름 교체는 이름이 이미 입력된 상태에서만 가능합니다.",
-  "comments": []
+  "request_id": "c84fa65868d0336858d321e29f31be7d",
+  "pr_number": 482,
+  "head_sha": "380b9953759ae2268c6dd1006e2b2e4c290a24e8",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `380b995`\n\n이전 지적은 모두 해결됐습니다. 새 P3 지적이 2건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_window/live_number.rs",
+      "line": 148,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 재시작 대기 중 입력한 숫자가 저장되지 않고 사라질 수 있습니다**\n\n재시작이 필요한 다른 설정의 저장을 기다리는 동안 일반 숫자 칸에 새 값을 입력해도 Enter나 포커스 해제 전에는 설정에 반영되지 않습니다. 해당 입력은 `has_typed_drafts`에서 확인하지 않으므로 대기 중인 저장이 끝나면 편집 중인 값이 남아 있어도 앱이 재시작할 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/ui/settings_window/frame.rs",
+      "line": 344,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> Tab으로 정규식 입력 칸에 이동해도 내부 목록이 스크롤되지 않습니다**\n\n펼쳐진 정규식 목록은 본문과 별도의 스크롤 영역을 사용합니다. Tab이 내부 목록에서 화면 밖의 다음 입력 칸으로 포커스를 옮겨도 현재 코드는 바깥쪽 `content_scroll`만 조정하므로 내부 목록에서는 포커스된 입력 칸과 커서가 가려진 채 남을 수 있습니다."
+    }
+  ]
 }
