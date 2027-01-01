@@ -741,36 +741,40 @@ impl Render for MapInfoView {
                 )
             };
 
-        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
-            footer
-                .gap(theme.px(6., scale))
-                .flex_wrap()
-                .justify_end()
-                .children(rank_hint)
-                .child(
-                    widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
-                        .debug_selector(|| "map-info-copy".into())
+        let buttons = div()
+            .flex()
+            .gap(theme.px(6., scale))
+            .child(
+                widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
+                    .debug_selector(|| "map-info-copy".into())
+                    .pressable(
+                        "map-info-copy",
+                        true,
+                        cx.listener(|_, _, _, cx| {
+                            cx.emit(MapInfoEvent::Copy(exile_platform::clipboard::sequence()));
+                        }),
+                    ),
+            )
+            .when(self.has_item_links, |buttons| {
+                buttons.child(
+                    widgets::button(feature::ITEM_LINK, ButtonKind::Normal, theme, scale)
+                        .debug_selector(|| "map-info-item-links".into())
                         .pressable(
-                            "map-info-copy",
+                            "map-info-item-links",
                             true,
                             cx.listener(|_, _, _, cx| {
-                                cx.emit(MapInfoEvent::Copy(exile_platform::clipboard::sequence()));
+                                cx.emit(MapInfoEvent::OpenItemLinks);
                             }),
                         ),
                 )
-                .when(self.has_item_links, |footer| {
-                    footer.child(
-                        widgets::button(feature::ITEM_LINK, ButtonKind::Normal, theme, scale)
-                            .debug_selector(|| "map-info-item-links".into())
-                            .pressable(
-                                "map-info-item-links",
-                                true,
-                                cx.listener(|_, _, _, cx| {
-                                    cx.emit(MapInfoEvent::OpenItemLinks);
-                                }),
-                            ),
-                    )
-                })
+            });
+        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer
+                .gap_x(theme.px(6., scale))
+                .flex_wrap()
+                .justify_end()
+                .children(rank_hint)
+                .child(buttons)
         });
         let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)
             .debug_selector(|| "map-info-panel".into())

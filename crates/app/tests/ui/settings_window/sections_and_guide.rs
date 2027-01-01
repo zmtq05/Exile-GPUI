@@ -508,7 +508,7 @@ fn open_help_tooltip_box_holds_every_wrapped_line() {
                 .text_system()
                 .shape_text(
                     text.clone(),
-                    theme.px(theme::FONT_SIZE, scale),
+                    theme.px(theme::TEXT_SUB, scale),
                     &[style.to_run(text.len())],
                     Some(hint.size.width - inset * 2.),
                     None,
