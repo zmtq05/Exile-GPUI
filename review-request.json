@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "9a4f7f25b976e9a847649c616e32a151",
-  "pr_number": 477,
-  "head_sha": "2e0fee7d66237011ac15e8246f2e94b0ffccd436",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2e0fee7`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/text_input.rs",
-      "line": 374,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 그룹 삭제 후에도 이전 그룹의 항목 수 제한이 표시됩니다**\n\n가득 찬 명령 그룹에서 명령 하나를 삭제하고 새 명령을 입력한 뒤 삭제를 실행 취소하면 작성 중인 입력 칸에 최대 항목 수 경고가 붙습니다. 이후 외부 설정 변경으로 그룹이 삭제되어 그 입력 칸이 미할당 명령으로 이동해도 이전 차단 사유가 남습니다. 사라진 그룹의 제한을 표시하고 현재 입력의 실제 오류 안내까지 가릴 수 있습니다."
-    }
-  ]
+  "request_id": "ac639853b375f582ae4203796b4beaa9",
+  "pr_number": 479,
+  "head_sha": "e4b6b0dabc7831fb0cc25222817dc0f4db2e0199",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e4b6b0d`\n\n새 지적은 없습니다.",
+  "comments": []
 }
