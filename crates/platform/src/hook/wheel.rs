@@ -158,16 +158,16 @@ impl TreeMouse {
         )
     }
 
-    pub fn on_wheel(tree_foreground: bool, modifiers: u8, up: bool) -> (bool, Option<MouseEvent>) {
+    pub fn on_wheel(tree_foreground: bool, modifiers: u8, up: bool) -> Option<MouseEvent> {
         if !tree_foreground {
-            return (false, None);
+            return None;
         }
         let kind = match modifiers {
             Modifiers::CTRL => TreeWheel::Resize,
             Modifiers::SHIFT => TreeWheel::Opacity,
-            _ => return (false, None),
+            _ => return None,
         };
-        (true, Some(MouseEvent::TreeWheel { kind, up }))
+        Some(MouseEvent::TreeWheel { kind, up })
     }
 }
 

@@ -6,8 +6,8 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::core::Interface;
 
-use super::{CaptureError, api_error, native};
-use crate::Hwnd;
+use super::{CaptureError, api_error};
+use crate::{Hwnd, to_hwnd};
 
 /// 창과 같은 모니터의 현재 DXGI 출력 색 공간으로 HDR 활성 여부를 판정한다.
 pub fn hdr_active(hwnd: Hwnd) -> Result<bool, CaptureError> {
@@ -21,7 +21,7 @@ pub fn hdr_active(hwnd: Hwnd) -> Result<bool, CaptureError> {
 pub(super) fn output_for_window(hwnd: Hwnd) -> Result<(IDXGIAdapter1, IDXGIOutput), CaptureError> {
     super::client_rect(hwnd)?;
     // SAFETY: 창 핸들은 값으로만 넘긴다. 화면 밖에 있는 창은 가까운 모니터로 판정한다.
-    let monitor = unsafe { MonitorFromWindow(native(hwnd), MONITOR_DEFAULTTONEAREST) };
+    let monitor = unsafe { MonitorFromWindow(to_hwnd(hwnd), MONITOR_DEFAULTTONEAREST) };
     if monitor.is_invalid() {
         return Err(CaptureError::Unsupported("창에 대응하는 모니터가 없습니다"));
     }

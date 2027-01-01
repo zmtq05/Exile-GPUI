@@ -6,9 +6,20 @@ use exile_core::settings::{Hotkey, KeyName};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyNameTextW, GetKeyState, GetLastInputInfo, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX,
-    MapVirtualKeyW, VK_PAUSE,
+    GetAsyncKeyState, GetKeyNameTextW, GetKeyState, GetLastInputInfo, LASTINPUTINFO,
+    MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VIRTUAL_KEY, VK_PAUSE,
 };
+
+#[cfg(windows)]
+pub(crate) fn async_key_state(code: i32) -> i16 {
+    // SAFETY: 가상 키 번호를 값으로 넘긴다. 현재 눌림 여부는 반환값의 부호 비트로 판정한다.
+    unsafe { GetAsyncKeyState(code) }
+}
+
+#[cfg(windows)]
+pub(crate) fn key_held(key: VIRTUAL_KEY) -> bool {
+    async_key_state(i32::from(key.0)) < 0
+}
 
 // Num Lock과 Shift에 따라 같은 키가 이동 키나 숫자패드 키로 보고된다.
 const NUMPAD_SCANS: &[(u8, u16)] = &[

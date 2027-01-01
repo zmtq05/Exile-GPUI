@@ -234,7 +234,7 @@ impl State {
                 return;
             }
             crate::window::activate_game_after_settings(
-                crate::Hwnd(hwnd.0 as isize),
+                crate::Hwnd::from_native(hwnd),
                 std::process::id(),
             );
             if self.hwnd.get() != hwnd {

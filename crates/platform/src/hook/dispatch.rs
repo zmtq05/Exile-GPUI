@@ -1110,8 +1110,6 @@ impl Dispatcher {
         })
     }
 
-    /// 창고 시세 북마크 키와 검색칸 글쇠는 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
-    /// 다른 단축키가 잡은 키는 `None`이라 평소 처리로 간다. 큐가 가득 차면 게임에 넘긴다.
     pub(super) fn take_key(
         &mut self,
         ev: KeyEvent,
@@ -1318,13 +1316,8 @@ impl Dispatcher {
                     )
             })
         {
-            if !accepts_input() {
-                self.slots[slot].press = Press::Passed;
-                return Self::verdict(ev, false, None);
-            }
-            self.slots[slot].press = Press::Blocked;
-            let mut verdict = Self::verdict(ev, true, None)?;
-            verdict.digit = Some((row, target));
+            let mut verdict = self.take_key(ev, None, accepts_input)?;
+            verdict.digit = verdict.consume.then_some((row, target));
             return Some(verdict);
         }
         let Some(mut binding) = binding else {
@@ -1439,6 +1432,11 @@ impl Dispatcher {
             .filter_map(KeyMachine::deadline)
             .chain(self.escape_deadline())
             .min_by_key(|d| d.wrapping_sub(now) as i32)
+    }
+
+    pub(super) fn due_deadline(&self, now: u32) -> Option<u32> {
+        self.next_deadline(now)
+            .filter(|d| d.wrapping_sub(now) as i32 <= 0)
     }
 
     pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
@@ -1586,6 +1584,34 @@ mod tests {
     }
 
     #[test]
+    fn rejected_digit_passes_repeats_and_release_until_a_new_press() {
+        let tables = build_tables(&Settings::default(), crate::keys::resolve).unwrap();
+        let mut dispatcher = Dispatcher::new(tables, 1000, 200, 200);
+        let target = DigitTarget::Purchase(73);
+        for (pressed, ready, consumed) in [
+            (true, false, false),
+            (true, true, false),
+            (false, true, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            let event = KeyEvent {
+                index: 2,
+                pressed,
+                time: 100,
+                injected: false,
+                ours: false,
+                digit: Some(target),
+            };
+            let verdict = dispatcher
+                .on_key(event, true, Mode::Default, OmniProfile::Immediate, || ready)
+                .unwrap();
+            assert_eq!(verdict.consume, consumed);
+            assert_eq!(verdict.digit, (pressed && consumed).then_some((1, target)));
+        }
+    }
+
+    #[test]
     fn identical_press_after_reinstall_does_not_inherit_a_release() {
         let stats = HookStats::default();
         let press = PrimaryPress {
@@ -1655,7 +1681,11 @@ mod tests {
         let start = u32::MAX;
         key(&mut dispatcher, true, start, false).unwrap();
         assert_eq!(hold.pressed_at(), Some(start));
-        assert!(dispatcher.expire_escape(start.wrapping_add(ESC_HOLD_MS)));
+        let deadline = start.wrapping_add(ESC_HOLD_MS);
+        assert_eq!(dispatcher.due_deadline(start), None);
+        assert_eq!(dispatcher.due_deadline(deadline), Some(deadline));
+        assert_eq!(dispatcher.due_deadline(deadline + 1), Some(deadline));
+        assert!(dispatcher.expire_escape(deadline));
         assert_eq!(hold.pressed_at(), None);
         dispatcher.reconcile_key(ESC_SCAN, false, KeySync::Recovery);
         key(&mut dispatcher, true, 300, false).unwrap();

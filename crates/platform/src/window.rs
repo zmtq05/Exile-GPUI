@@ -49,13 +49,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
-use crate::{Hwnd, PhysicalRect};
+use crate::{Hwnd, PhysicalRect, to_hwnd};
 
 pub use crate::types::WindowMode;
-
-fn to_hwnd(hwnd: Hwnd) -> HWND {
-    HWND(hwnd.0 as *mut _)
-}
 
 struct Overlay {
     hwnd: Hwnd,
@@ -141,13 +137,13 @@ unsafe extern "system" fn overlay_subclass_proc(
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if message == WM_NCDESTROY {
-        forget(Hwnd(hwnd.0 as isize));
+        forget(Hwnd::from_native(hwnd));
     }
     // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
     let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
     if message == WM_NCDESTROY {
         // 아래 프로시저가 파괴 메시지를 처리하면서 다시 예약한 배치도 지운다.
-        forget(Hwnd(hwnd.0 as isize));
+        forget(Hwnd::from_native(hwnd));
         let _ =
             // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
             unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), id) };
@@ -770,12 +766,16 @@ pub(super) fn from_rect(rect: RECT) -> PhysicalRect {
     }
 }
 
-/// 차지하는 물리 크기에서 GPUI가 그릴 수 있는 영역을 뺀 네이티브 테두리 크기.
-pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<(u32, u32)> {
+pub(super) fn native_client_rect(hwnd: HWND) -> windows::core::Result<RECT> {
     let mut client = RECT::default();
     // SAFETY: `client`는 호출 동안 쓸 수 있고, 잘못된 창이면 오류를 돌려준다.
-    unsafe { GetClientRect(to_hwnd(hwnd), &mut client)? };
-    let client = from_rect(client);
+    unsafe { GetClientRect(hwnd, &mut client)? };
+    Ok(client)
+}
+
+/// 차지하는 물리 크기에서 GPUI가 그릴 수 있는 영역을 뺀 네이티브 테두리 크기.
+pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<(u32, u32)> {
+    let client = from_rect(native_client_rect(to_hwnd(hwnd))?);
     Ok((
         outer.width.saturating_sub(client.width),
         outer.height.saturating_sub(client.height),
@@ -838,14 +838,14 @@ pub fn show_settings_window_inactive(hwnd: Hwnd) {
 )]
 pub fn activate_game_after_settings(hwnd: Hwnd, expected_pid: u32) -> bool {
     let h = to_hwnd(hwnd);
-    let mut owner_pid = 0;
     // SAFETY: 어떤 핸들 값이든 창인지 여부만 돌려준다.
-    if !unsafe { IsWindow(Some(h)) }.as_bool()
-        // SAFETY: `owner_pid`는 호출 동안 쓸 수 있고, 잘못된 창이면 0을 돌려준다.
-        || unsafe { GetWindowThreadProcessId(h, Some(&mut owner_pid)) } == 0
-        || owner_pid == 0
-        || owner_pid != expected_pid
-    {
+    let owner = if unsafe { IsWindow(Some(h)) }.as_bool() {
+        crate::game::window_pid(h)
+    } else {
+        None
+    };
+    if owner != Some(expected_pid) {
+        let owner_pid = owner.unwrap_or(0);
         log::warn!(
             "게임 창의 소유 PID를 확인하지 못해 전경 전환을 건너뜁니다 (기대 PID {expected_pid}, 확인 PID {owner_pid})"
         );
@@ -895,7 +895,7 @@ mod tests {
 
     impl TestWindow {
         pub(crate) fn hwnd(&self) -> Hwnd {
-            Hwnd(self.0.0 as isize)
+            Hwnd::from_native(self.0)
         }
     }
 
@@ -1366,7 +1366,7 @@ mod tests {
                     if let Some(action) = ON_MESSAGE.take() {
                         // SAFETY: 설치할 때 사용한 콜백과 ID로 현재 창에서만 제거한다.
                         let _ = unsafe { RemoveWindowSubclass(hwnd, Some(once), id) };
-                        action(Hwnd(hwnd.0 as isize));
+                        action(Hwnd::from_native(hwnd));
                         ACTION_RAN.set(true);
                     }
                 });

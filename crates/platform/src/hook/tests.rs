@@ -5095,6 +5095,39 @@ fn links_wheel_event(up: bool) -> Result<HookEvent, async_channel::TryRecvError>
 }
 
 #[test]
+fn scene_and_tree_wheels_leave_the_last_slot_for_pending_completions() {
+    for mode in [Mode::Default, Mode::Tree] {
+        let (controls, _) = links_wheel_state(false);
+        if mode == Mode::Tree {
+            store_mode(&controls.mode, mode);
+            assert!(!key_input(0x2a, true, 100));
+        }
+        let (tx, rx) = async_channel::bounded(1);
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        let completion = HookEvent::ModeEnded(EndedMode::Wheel { epoch: 7 });
+        tx.try_send(filler).unwrap();
+        with_state(|s| {
+            s.tx = tx;
+            s.emit(completion);
+        });
+        assert_eq!(rx.try_recv(), Ok(filler));
+        assert!(!wheel_at(120, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(completion));
+        assert!(wheel_at(-120, 0, 0));
+        match mode {
+            Mode::Tree => assert!(matches!(
+                rx.try_recv(),
+                Ok(HookEvent::Mouse(MouseEvent::TreeWheel { up: false, .. }))
+            )),
+            Mode::Default => assert_eq!(rx.try_recv(), links_wheel_event(false)),
+            Mode::Wheel => unreachable!(),
+        }
+        assert!(rx.is_empty());
+        STATE.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+#[test]
 fn plain_wheel_outside_gem_links_steps_sets_and_modified_wheel_passes() {
     let (controls, rx) = links_wheel_state(false);
     assert!(wheel_at(120, 0, 0));
