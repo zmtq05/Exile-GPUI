@@ -15,6 +15,7 @@ impl SettingsWindow {
             &self.finder.input,
         ]
         .into_iter()
+        .chain(self.number_inputs.iter().map(|input| &input.entity))
         .chain(self.edits.inputs.iter().map(|field| &field.entity))
         .chain(
             self.edits

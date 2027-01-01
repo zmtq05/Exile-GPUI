@@ -2,7 +2,7 @@ use exile_core::settings::{
     AUTO_CLOSE_MINUTES_RANGE, GUIDE_FADE_SECONDS_RANGE, OverlayKind, SettingKey,
     VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert,
 };
-use gpui::{Context, Div, Entity, Focusable as _, SharedString, Window, div, prelude::*};
+use gpui::{App, Context, Div, Entity, Focusable as _, SharedString, Window, div, prelude::*};
 
 use super::{ButtonPress, SettingsWindow, window_overrides::WindowField};
 use crate::{
@@ -115,8 +115,17 @@ impl LiveNumber {
     /// 적은 숫자를 범위 안으로 맞춘다. 숫자가 아니면 `None`이다.
     fn parse(self, text: &str) -> Option<u32> {
         let (min, max) = self.limits();
-        let value: u32 = text.trim().parse().ok()?;
-        Some(value.clamp(min, max))
+        let value: i64 = text.trim().parse().ok()?;
+        u32::try_from(value.clamp(i64::from(min), i64::from(max))).ok()
+    }
+}
+
+impl NumberInput {
+    /// 고치는 동안 적어 둔 값.
+    fn draft(&self, cx: &App) -> Option<u32> {
+        self.editing
+            .then(|| self.number.parse(self.entity.read(cx).text()))
+            .flatten()
     }
 }
 
@@ -244,12 +253,7 @@ impl SettingsWindow {
     }
 
     fn step_number(&mut self, number: LiveNumber, delta: i32, cx: &mut Context<Self>) {
-        let input = self.number_input(number);
-        let typed = if input.editing {
-            number.parse(input.entity.clone().read(cx).text())
-        } else {
-            None
-        };
+        let typed = self.number_input(number).draft(cx);
         let (min, max) = number.limits();
         let value = typed
             .unwrap_or_else(|| self.number(number, cx).0)
@@ -269,10 +273,16 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let (current, own) = self.number(number, cx);
         let (min, max) = number.limits();
+        let input = self
+            .number_inputs
+            .iter()
+            .find(|input| input.number == number)
+            .expect("숫자 입력 칸");
+        let stepped_from = input.draft(cx).unwrap_or(current);
         let button = |part: &str, delta: i32, limit: u32| {
             let id = number.selector(part);
             let selector = id.clone();
-            let enabled = enabled && current != limit;
+            let enabled = enabled && stepped_from != limit;
             Self::bind_button(
                 widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
                     .debug_selector(move || selector),
@@ -283,11 +293,6 @@ impl SettingsWindow {
                 move |this, cx| this.step_number(number, delta, cx),
             )
         };
-        let input = self
-            .number_inputs
-            .iter()
-            .find(|input| input.number == number)
-            .expect("숫자 입력 칸");
         let editing = input.editing && self.rendered_text_input.as_ref() == Some(&input.entity);
         let value = widgets::settings_stepper_value(theme, scale)
             .relative()
@@ -317,6 +322,7 @@ impl SettingsWindow {
                         .when(!own || !enabled, |label| {
                             label.text_color(theme.colors.muted_text)
                         })
+                        .debug_selector(move || number.selector("label"))
                         .child(number.label(current)),
                 )
             });

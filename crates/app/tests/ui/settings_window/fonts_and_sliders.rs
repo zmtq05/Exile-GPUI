@@ -610,13 +610,17 @@ fn stepped_numbers_can_be_typed_and_stay_in_range() {
     assert_eq!(type_minutes("37"), Some(37));
     assert_eq!(type_minutes("500"), Some(120), "범위 끝으로 맞춘다");
     assert_eq!(type_minutes("x"), Some(120), "숫자가 아니면 되돌린다");
+    assert_eq!(type_minutes("-1"), Some(0), "음수도 범위 끝으로 맞춘다");
     // 고치던 숫자에서 이어서 늘리거나 줄이고, 다른 곳을 누르면 단위와 함께 보인다.
     opened.click(input);
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("40");
+    opened.cx.run_until_parked_with_frame();
+    assert!(!opened.shows("settings-auto-close-label"));
     opened.click("settings-auto-close-minus");
     assert_eq!(opened.changes().last().unwrap().app.auto_close_minutes, 35);
     assert!(opened.shows("settings-auto-close-value:35분"));
+    assert!(opened.shows("settings-auto-close-label"));
 }
 
 #[test]
