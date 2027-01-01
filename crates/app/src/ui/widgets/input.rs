@@ -12,23 +12,7 @@ pub(crate) fn input_field(
     scale: f32,
     cx: &App,
 ) -> Div {
-    let theme = cx.global::<Theme>();
-    let state = input.read(cx);
-    if !editable {
-        return state.read_only(placeholder, theme, scale);
-    }
-    let field = input_with_placeholder(
-        input.clone(),
-        placeholder.filter(|_| state.text().is_empty()),
-        theme,
-        scale,
-    );
-    level_frame(
-        field,
-        state.note().and_then(|note| note.level),
-        theme,
-        scale,
-    )
+    limited_input_field(input, placeholder, None, editable, scale, cx)
 }
 
 /// 더할 수 없으면 칸을 잠그고 까닭을 칸 안에 적는다. 적던 글이 있으면 지울 수 있게 열어 두고
@@ -41,16 +25,21 @@ pub(crate) fn limited_input_field(
     scale: f32,
     cx: &App,
 ) -> Div {
+    let theme = cx.global::<Theme>();
     let state = input.read(cx);
     let blocked = blocked.filter(|_| editable);
     state.set_blocked(blocked);
-    let locked = blocked.filter(|_| state.text().is_empty());
-    input_field(
-        input,
-        locked.or(placeholder),
-        editable && locked.is_none(),
+    let empty = state.text().is_empty();
+    let locked = blocked.filter(|_| empty);
+    if !editable || locked.is_some() {
+        return state.read_only(locked.or(placeholder), theme, scale);
+    }
+    let field = input_with_placeholder(input.clone(), placeholder.filter(|_| empty), theme, scale);
+    level_frame(
+        field,
+        state.note().and_then(|note| note.level),
+        theme,
         scale,
-        cx,
     )
 }
 

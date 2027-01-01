@@ -80,7 +80,7 @@ impl SettingsWindow {
                 ))
                 .child(
                     widgets::settings_card_row(theme, scale)
-                        .child(widgets::input_with_placeholder(draft.clone(), None, theme, scale))
+                        .child(widgets::input_field(draft, None, true, scale, cx))
                         .debug_selector(|| format!("settings-unassigned-command:{text}")),
                 )
         });
