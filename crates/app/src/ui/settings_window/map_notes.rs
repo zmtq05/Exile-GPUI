@@ -2,12 +2,14 @@ use exile_core::map_tracker::{
     MAX_MAP_NOTES, MapNote, MapRunRecord, RUN_NOTE_CHARS, run_time_label, sanitize_run_note,
 };
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*,
+    App, Context, Div, Entity, EventEmitter, ScrollAnchor, SharedString, Subscription, Window, div,
+    prelude::*,
 };
 
 use super::{
     SettingsEvent, SettingsSection, SettingsWindow, TextInput,
     editing::with_help,
+    finder_routes::RevealTarget,
     qol::{enter_button, page_button},
     undo::deleted_line,
 };
@@ -32,6 +34,8 @@ pub(super) struct MapNotes {
     /// 방금 지운 메모와 있던 자리. 다음에 지우거나 화면을 떠날 때까지 되돌릴 수 있다.
     deleted: Option<(usize, MapNote)>,
     enabled: bool,
+    /// 트래커에서 열었을 때 추가 칸까지 스크롤할 자리. 한 번 그리면 버린다.
+    add_anchor: Option<ScrollAnchor>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -64,6 +68,7 @@ impl MapNotes {
             editing: None,
             deleted: None,
             enabled: true,
+            add_anchor: None,
             _subscriptions: subscriptions,
         }
     }
@@ -172,6 +177,7 @@ impl MapNotes {
 impl Render for MapNotes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        let add_anchor = self.add_anchor.take();
         let cx: &Context<Self> = cx;
         let theme = cx.global::<Theme>();
         let display = cx.global::<MapDisplay>();
@@ -336,6 +342,8 @@ impl Render for MapNotes {
                 .any(|existing| existing.text == note.text)
         });
         let add = row()
+            .id("settings-map-note-add-row")
+            .anchor_scroll(add_anchor)
             .child(self.input(
                 "settings-map-note-input",
                 &self.add_input,
@@ -408,11 +416,18 @@ fn ambiguous_run(runs: &[MapRunRecord], run: &MapRunRecord) -> bool {
 }
 
 impl SettingsWindow {
-    /// 맵 트래커의 메모 입력 버튼. 맵핑 트래커 페이지로 옮기고 입력란에 포커스를 둔다.
+    /// 맵 트래커의 메모 입력 버튼. 맵핑 트래커 페이지로 옮겨 입력란을 보이고 포커스를 둔다.
     pub fn show_map_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.section.get() != SettingsSection::MapTracker {
             self.select_section(SettingsSection::MapTracker, window, cx);
         }
+        let anchor = ScrollAnchor::for_handle(self.content_scroll.clone());
+        self.map_notes.update(cx, |notes, cx| {
+            notes.add_anchor = Some(anchor.clone());
+            cx.notify();
+        });
+        self.reveal = Some((RevealTarget::MapNoteInput, anchor));
+        cx.notify();
         let target = gpui::Focusable::focus_handle(self.map_notes.read(cx).add_input.read(cx), cx);
         cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
     }
