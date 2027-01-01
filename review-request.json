@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "1625f5f8061e1830e52ffb2dccd7a711",
+  "request_id": "378759662550b6fbd71bec0482c098fd",
   "pr_number": 484,
-  "head_sha": "99a6ee88d2446e7ea9dcda8245ff54dce21ef123",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `99a6ee8`\n\n이전 P3 지적이 부분적으로 해결됐습니다. `#1122334`는 이제 거절되지만, `#112233` 뒤에 공백 25개와 잘못된 문자를 붙여넣으면 32자 제한이 마지막 문자를 제거하고 나머지 공백도 정리되어 유효한 색상으로 저장될 수 있습니다. 새 지적은 없습니다.",
+  "head_sha": "e46db880572b7d021d2adef25dd57a164db68b7b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e46db88`\n\n이전 지적은 해결됐습니다. 새 지적은 없습니다.",
   "comments": []
 }
