@@ -11,6 +11,11 @@ pub enum Bandit {
     Oak,
 }
 
+impl Bandit {
+    /// 경로 변환기가 단계 ID를 계산할 때도 이 순서를 쓴다.
+    pub const ALL: [Self; 4] = [Self::None, Self::Alira, Self::Kraityn, Self::Oak];
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Conditions {
     pub bandit: Bandit,
@@ -66,9 +71,8 @@ impl When {
 /// 조건 32가지 전부. `optionals`(`false, true`) 안에서 밴딧(`None, Alira, Kraityn, Oak`),
 /// `league_start`(`true, false`), `library`(`false, true`) 순서.
 pub fn all_combinations() -> [Conditions; 32] {
-    const BANDITS: [Bandit; 4] = [Bandit::None, Bandit::Alira, Bandit::Kraityn, Bandit::Oak];
     std::array::from_fn(|i| Conditions {
-        bandit: BANDITS[(i / 4) % 4],
+        bandit: Bandit::ALL[(i / 4) % Bandit::ALL.len()],
         league_start: (i / 2) % 2 == 0,
         library: i % 2 == 1,
         optionals: i >= 16,

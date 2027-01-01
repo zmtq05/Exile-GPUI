@@ -124,6 +124,39 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// 가이드 아이콘과 추출 목록의 원본 이름. Logout은 Town과 그림을 공유한다.
+    pub const SPRITES: [(Self, &'static str); 10] = [
+        (Self::Quest, "quest"),
+        (Self::QuestItem, "quest_item"),
+        (Self::Waypoint, "waypoint"),
+        (Self::Portal, "portal"),
+        (Self::Town, "town"),
+        (Self::AreaMove, "area_move"),
+        (Self::Kill, "kill"),
+        (Self::Trial, "trial"),
+        (Self::Buy, "buy"),
+        (Self::Crafting, "crafting"),
+    ];
+
+    /// 원본 화살표를 45도씩 돌려 만드는 순서.
+    pub const DIRECTIONS: [Self; 8] = [
+        Self::Dir0,
+        Self::Dir1,
+        Self::Dir2,
+        Self::Dir3,
+        Self::Dir4,
+        Self::Dir5,
+        Self::Dir6,
+        Self::Dir7,
+    ];
+
+    pub fn assets() -> impl Iterator<Item = Self> {
+        Self::SPRITES
+            .into_iter()
+            .map(|(icon, _)| icon)
+            .chain(Self::DIRECTIONS)
+    }
+
     pub fn pack_path(self) -> &'static str {
         match self {
             Self::Quest => "icons/quest.png",

@@ -9,6 +9,11 @@ pub mod rewards;
 pub mod tree_index;
 pub mod vendor;
 
+/// 아이콘 종류 이름에 대응하는 데이터 팩 안의 경로.
+pub fn icon_path(kind: &str) -> String {
+    format!("icons/{kind}.png")
+}
+
 pub mod table_files {
     pub const NAMES: &str = "game/names.json";
     pub const GEMS: &str = "game/gems.json";

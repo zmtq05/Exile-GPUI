@@ -51,15 +51,9 @@ impl Global for IconSet {}
 
 impl IconSet {
     pub fn load(pack_dir: &Path) -> Self {
-        use Icon::*;
-        let assets = [
-            Quest, QuestItem, Waypoint, Portal, Town, AreaMove, Kill, Trial, Buy, Crafting, Dir0,
-            Dir1, Dir2, Dir3, Dir4, Dir5, Dir6, Dir7,
-        ];
         let short = fast_travel_short().trim_start_matches('/');
         Self {
-            guide: assets
-                .into_iter()
+            guide: Icon::assets()
                 .filter_map(|icon| {
                     let asset = icon.pack_path();
                     let path = pack_dir.join(asset);

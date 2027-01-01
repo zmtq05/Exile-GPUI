@@ -1,5 +1,6 @@
 //! 설정의 스마트키 안내에 놓는 대표 아이템 그림. 이름은 데이터 팩 `icons/`의 파일 이름이다.
 
+pub use crate::datapack::icon_path as path;
 use crate::game::Game;
 
 pub const OIL: &str = "item_oil";
@@ -18,9 +19,4 @@ pub fn kinds(game: Game) -> &'static [&'static str] {
         Game::Poe1 => &[OIL, MAP, GEM, ESSENCE, RING_POE1],
         Game::Poe2 => &[EMOTION, WAYSTONE, UNCUT_GEM, RING_POE2],
     }
-}
-
-/// 그림의 데이터 팩 안 경로.
-pub fn path(kind: &str) -> String {
-    format!("icons/{kind}.png")
 }
