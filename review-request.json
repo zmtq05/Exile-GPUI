@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "3db040149ba40293a7fbb6d92d0d61dd",
+  "request_id": "808ae56c279f68d1187922af10f06329",
   "pr_number": 471,
-  "head_sha": "14552d88db58a18d168a24033fc4e8e279c48ad6",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `14552d8`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "head_sha": "0e167ce946bc7a78733a6af5db0bf564d119cda6",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0e167ce`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
   "comments": [
     {
       "path": "crates/app/src/app/coordinator/menu/calibration.rs",
-      "line": 220,
+      "line": 224,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 새 템플릿을 적용한 뒤 이전 검사 결과가 표시됩니다**\n\n이전 템플릿으로 검사를 진행하던 중 감지 설정과 이미지 크기는 유지한 채 템플릿 이미지만 교체하고 설정을 다시 저장하면, 새 템플릿 적용 시 화면의 검사 결과만 지워집니다. 진행 중인 검사의 ID와 컨텍스트가 그대로이므로 이전 이미지에 대한 결과가 뒤늦게 도착하면 새 템플릿의 검사 결과처럼 표시됩니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 변경 없는 템플릿 재조회로 정상 보정 검사가 취소됩니다**\n\n검색 설정을 저장한 직후 보정 검사를 시작하면, 파일 감시기가 뒤늦게 동일한 내용을 다시 읽어도 새 템플릿 버전이 부여됩니다. 실제 이미지나 좌표가 바뀌지 않았는데도 진행 중인 검사가 취소되며 검사 결과와 취소 안내가 모두 표시되지 않습니다."
     }
   ]
 }
