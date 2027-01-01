@@ -220,6 +220,9 @@ impl Coordinator {
         let Some(notices) = self.templates.apply(update) else {
             return false;
         };
+        if matches!(self.calibration.phase, CalibrationPhase::Testing(_)) {
+            self.calibration.phase.cancel_capture();
+        }
         for notice in notices {
             self.windows.notices.push(notice);
         }
@@ -669,6 +672,55 @@ mod tests {
                 game == Game::Poe2
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn a_template_update_invalidates_only_tests_of_the_previous_image(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let mut c = crate::app::coordinator::user_window_tests::coordinator(app);
+        let mut cx = app.to_async();
+        let generation = c.foreground_epoch.current();
+        let request = |id| CalibrationCapture {
+            id,
+            generation,
+            target: omni::CalibrationTarget {
+                id: "vendor".into(),
+                name: "상인".into(),
+            },
+            context: Some(CaptureContext {
+                method: CaptureMethod::GraphicsCapture,
+                client_size: (800, 600),
+                hdr: false,
+                scale: 1.,
+            }),
+        };
+        let stale = c.templates.store.reload_templates();
+        let current = c.templates.store.reload_templates();
+        c.calibration.phase = CalibrationPhase::Testing(request(1));
+        assert!(c.apply_templates(&mut cx, current));
+        let Some(CalibrationPhase::Testing(reply)) = c.calibration.phase.take_reply(1, generation)
+        else {
+            panic!()
+        };
+        assert!(reply.context.is_none());
+        assert!(c.calibration.phase.take_reply(1, generation).is_none());
+
+        c.calibration.phase = CalibrationPhase::Testing(request(2));
+        assert!(!c.apply_templates(&mut cx, stale));
+        assert!(matches!(
+            c.calibration.phase.take_reply(2, generation),
+            Some(CalibrationPhase::Testing(reply)) if reply.context.is_some()
+        ));
+
+        c.calibration.phase = CalibrationPhase::Capturing(request(3));
+        let next = c.templates.store.reload_templates();
+        assert!(c.apply_templates(&mut cx, next));
+        assert!(matches!(
+            c.calibration.phase.take_reply(3, generation),
+            Some(CalibrationPhase::Capturing(_))
+        ));
     }
 
     #[cfg(windows)]
