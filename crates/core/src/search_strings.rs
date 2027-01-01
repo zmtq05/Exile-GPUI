@@ -97,8 +97,16 @@ pub struct Issue {
     pub entry: Option<usize>,
     /// 문제가 있는 문자열의 자리. 템플릿은 0이다.
     pub values: Vec<usize>,
+    pub condition: Option<usize>,
     pub message: String,
     pub warning: bool,
+}
+
+impl Issue {
+    /// 아직 채우지 않은 문자열이나 조건 묶음. [`SearchStrings::without_blanks`]가 뺀다.
+    pub fn is_blank(&self) -> bool {
+        self.message == EMPTY_STRINGS || self.message.ends_with(EMPTY_CONDITION)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,7 +156,7 @@ pub struct EntryContext<'a> {
 }
 
 impl Condition {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
 
@@ -535,6 +543,23 @@ impl SearchStrings {
         text
     }
 
+    /// 채우지 않은 문자열과 조건 묶음을 뺀다. 문자열이 모두 비었으면 하나를 남긴다.
+    pub fn without_blanks(&self) -> Self {
+        let mut kept = self.clone();
+        for entry in kept.lists.iter_mut().flat_map(|list| &mut list.entries) {
+            entry.when.retain(|condition| !condition.is_empty());
+            if let EntryBody::Strings(strings) = &mut entry.body
+                && strings.len() > 1
+            {
+                strings.retain(|text| !text.is_empty());
+                if strings.is_empty() {
+                    strings.push(String::new());
+                }
+            }
+        }
+        kept
+    }
+
     pub fn issues(&self, names: Option<&Names>) -> Vec<Issue> {
         let mut issues = Vec::new();
         let mut ids = HashSet::with_capacity(self.lists.len());
@@ -551,35 +576,39 @@ impl SearchStrings {
                     list: list_idx,
                     entry: None,
                     values: Vec::new(),
+                    condition: None,
                     message: message.to_owned(),
                     warning: false,
                 });
             }
             for (entry_idx, entry) in list.entries.iter().enumerate() {
-                let mut error_in = |values: Vec<usize>, message: &str| {
+                let mut error_at = |values: Vec<usize>, condition: Option<usize>, message: &str| {
                     issues.push(Issue {
                         list: list_idx,
                         entry: Some(entry_idx),
                         values,
+                        condition,
                         message: message.to_owned(),
                         warning: false,
                     });
                 };
-                let mut error = |message: &str| error_in(Vec::new(), message);
                 if list.id == UNIVERSAL_ID && !entry.when.is_empty() {
-                    error(UNIVERSAL_CONDITIONS);
+                    error_at(Vec::new(), None, UNIVERSAL_CONDITIONS);
                 }
                 for (group, condition) in entry.when.iter().enumerate() {
-                    let report = |message| format!("조건 묶음 {}: {message}", group + 1);
+                    let mut report = |message| {
+                        let message = format!("조건 묶음 {}: {message}", group + 1);
+                        error_at(Vec::new(), Some(group), &message);
+                    };
                     if condition.is_empty() {
-                        error(&report(EMPTY_CONDITION));
+                        report(EMPTY_CONDITION);
                     }
                     if let Some(message) = condition.level.and_then(LevelRange::error) {
-                        error(&report(message));
+                        report(message);
                     }
                     for areas in [&condition.town, &condition.previous].into_iter().flatten() {
                         if empty_area_names(areas) {
-                            error(&report(EMPTY_AREA_NAMES));
+                            report(EMPTY_AREA_NAMES);
                         }
                     }
                 }
@@ -591,11 +620,11 @@ impl SearchStrings {
                                 .collect()
                         };
                         if invalid_empty_strings(strings.iter().map(String::as_str)) {
-                            error_in(rows(str::is_empty), EMPTY_STRINGS);
+                            error_at(rows(str::is_empty), None, EMPTY_STRINGS);
                         }
                         let nul = rows(contains_nul);
                         if !nul.is_empty() {
-                            error_in(nul, NUL_IN_STRINGS);
+                            error_at(nul, None, NUL_IN_STRINGS);
                         }
                         let mut first_rows = HashMap::new();
                         let mut longest = 0;
@@ -626,6 +655,7 @@ impl SearchStrings {
                                 list: list_idx,
                                 entry: Some(entry_idx),
                                 values: vec![index],
+                                condition: None,
                                 message,
                                 warning: true,
                             });
@@ -635,13 +665,13 @@ impl SearchStrings {
                     EntryBody::Template { template, n } => {
                         let parts = NumberTemplate::split(template);
                         if let Err(message) = parts {
-                            error_in(vec![0], message);
+                            error_at(vec![0], None, message);
                         }
                         if contains_nul(template) {
-                            error_in(vec![0], NUL_IN_TEMPLATE);
+                            error_at(vec![0], None, NUL_IN_TEMPLATE);
                         }
                         if !n.contains_start() {
-                            error_in(Vec::new(), INVALID_NUMBER_RANGE);
+                            error_at(Vec::new(), None, INVALID_NUMBER_RANGE);
                         }
                         let chars = parts.map_or(0, |parts| parts.max_chars(n));
                         (chars, vec![0])
@@ -668,6 +698,7 @@ impl SearchStrings {
                                 list: list_idx,
                                 entry: Some(entry_idx),
                                 values: Vec::new(),
+                                condition: Some(group),
                                 message: format!(
                                     "조건 묶음 {}: 데이터 팩에 없는 지역 이름: {name}",
                                     group + 1
@@ -682,6 +713,7 @@ impl SearchStrings {
                         list: list_idx,
                         entry: Some(entry_idx),
                         values: long,
+                        condition: None,
                         message: TooLong { chars }.to_string(),
                         warning: true,
                     });

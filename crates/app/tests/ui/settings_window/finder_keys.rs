@@ -428,7 +428,7 @@ fn finder_blocks_regex_keys_while_focused_or_showing_results() {
     let (mut o, _dir, path) =
         open_search_with("[[list.entry]]\nname = 'Second'\nstrings = ['one', 'two']\n");
     let source = std::fs::read_to_string(&path).unwrap();
-    o.click("search-entry-1");
+    o.click("search-list-0-entry-1");
     o.click("search-string-1");
     o.cx.simulate_keystrokes("ctrl-f alt-up enter");
     assert!(o.shows("search-save"));

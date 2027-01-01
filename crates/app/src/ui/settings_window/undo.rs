@@ -2,6 +2,7 @@
 
 use exile_core::{
     chat_macros::{ChatGroup, MAX_CHAT_COMMANDS},
+    search_strings::Condition,
     settings::{OverlayKind, SettingKey, Settings},
 };
 use gpui::{App, Context, Div, Stateful, div, prelude::*};
@@ -39,13 +40,11 @@ pub(super) enum Deleted {
         entry: usize,
         text: String,
     },
-}
-
-/// 지운 문자열이 있던 자리.
-pub(super) struct StringPlace {
-    pub(super) list: usize,
-    pub(super) entry: usize,
-    pub(super) index: usize,
+    SearchCondition {
+        list: usize,
+        entry: usize,
+        condition: Condition,
+    },
 }
 
 /// 글 한 줄씩 담은 설정 목록.
@@ -137,26 +136,55 @@ impl DeletedRow {
             content: Deleted::SearchString { list, entry, text },
         }
     }
+
+    pub(super) fn search_condition(
+        list: usize,
+        entry: usize,
+        index: usize,
+        condition: Condition,
+    ) -> Self {
+        Self {
+            name: "조건".into(),
+            index,
+            content: Deleted::SearchCondition {
+                list,
+                entry,
+                condition,
+            },
+        }
+    }
 }
 
-/// 목록, 항목, 문자열의 차례가 바뀌면 지운 문자열의 자리도 따라간다.
+/// 목록이나 항목의 차례가 바뀌면 거기서 지운 줄도 따라간다.
+pub(super) fn shift_deleted_search(
+    deleted: &mut Option<DeletedRow>,
+    shift: impl FnOnce(&mut usize, &mut usize),
+) {
+    if let Some(DeletedRow {
+        content:
+            Deleted::SearchString { list, entry, .. } | Deleted::SearchCondition { list, entry, .. },
+        ..
+    }) = deleted
+    {
+        shift(list, entry);
+    }
+}
+
+/// `place`의 문자열을 옮기면 거기서 지운 문자열의 자리도 따라간다.
 pub(super) fn shift_deleted_string(
     deleted: &mut Option<DeletedRow>,
-    shift: impl FnOnce(&mut StringPlace),
+    place: Option<(usize, usize)>,
+    from: usize,
+    to: usize,
 ) {
     if let Some(DeletedRow {
         index,
         content: Deleted::SearchString { list, entry, .. },
         ..
     }) = deleted
+        && Some((*list, *entry)) == place
     {
-        let mut place = StringPlace {
-            list: *list,
-            entry: *entry,
-            index: *index,
-        };
-        shift(&mut place);
-        (*list, *entry, *index) = (place.list, place.entry, place.index);
+        *index = moved_gap(*index, from, to);
     }
 }
 
@@ -204,6 +232,7 @@ impl SettingsWindow {
             Deleted::SearchString { list, entry, .. } => {
                 self.search_strings_at(*list, *entry).is_some()
             }
+            Deleted::SearchCondition { list, entry, .. } => self.search_has_entry(*list, *entry),
         }
     }
 
@@ -222,7 +251,9 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let enabled = match &deleted.content {
             Deleted::Text { .. } => !self.is_applying(cx),
-            Deleted::SearchString { .. } => self.search_menu_enabled(cx),
+            Deleted::SearchString { .. } | Deleted::SearchCondition { .. } => {
+                self.search_menu_enabled(cx)
+            }
             Deleted::Window { .. } => true,
         };
         let undo = self.settings_button(
@@ -277,6 +308,13 @@ impl SettingsWindow {
             }
             Deleted::SearchString { list, entry, text } => {
                 return self.restore_search_string(*list, *entry, index, text, cx);
+            }
+            Deleted::SearchCondition {
+                list,
+                entry,
+                condition,
+            } => {
+                return self.restore_search_condition(*list, *entry, index, condition, cx);
             }
         }
         true

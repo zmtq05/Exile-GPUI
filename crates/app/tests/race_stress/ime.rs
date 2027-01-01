@@ -48,6 +48,9 @@ async fn ime_right_click_and_refocus_reject_a_paste_from_the_old_selection(
     });
     let (_, view, mut cx) = open_search(app, path, lists);
     activate(&mut cx);
+    let list = cx.debug_bounds("search-list-0").unwrap().center();
+    cx.simulate_click(list, Modifiers::default());
+    cx.run_until_parked_with_frame();
     let name = view.read_with(&cx, |view, _| {
         view.search_input("search-list-name").unwrap().clone()
     });

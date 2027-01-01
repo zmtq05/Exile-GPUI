@@ -318,7 +318,7 @@ fn align_universal_conflict_reveals_the_attempted_combo_and_keeps_recording() {
     let band = opened.cx.debug_bounds("settings-message-band").unwrap();
     check_modified_capslock(&mut opened, band);
     let below = opened.cx.debug_bounds("search-universal-add").unwrap();
-    assert!(field.bottom() <= below.top(), "{field:?} {below:?}");
+    assert!(field.right() <= below.left(), "{field:?} {below:?}");
     assert!(opened.shows("settings-recording"));
     opened.cx.simulate_keystrokes("escape");
     assert!(opened.shows("settings-universal-value:Ctrl+F8"));

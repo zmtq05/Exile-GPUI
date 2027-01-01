@@ -61,9 +61,6 @@ fn settings_disabled_opacity_belongs_to_the_widget() {
         uses,
         [
             "settings_edit/reorder.rs 0.9",
-            "settings_edit/search/render/tree.rs 0.",
-            "settings_edit/search/render/tree.rs 0.",
-            "settings_edit/search/render/tree.rs 1.",
             "settings_edit/stash_tabs.rs ifselected{1.}else{0.45}",
         ]
     );
@@ -1496,8 +1493,6 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
             "guide_panel.rs",
             "settings_edit/datapack_row.rs",
             "settings_edit/map_info_rows.rs",
-            "settings_edit/search/render/tree.rs",
-            "settings_edit/search/render/tree.rs",
             "widgets/settings.rs",
             "widgets/settings.rs",
         ],

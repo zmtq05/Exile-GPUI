@@ -74,6 +74,9 @@ async fn settings_live_save_survives_search_discard_and_close(app: &mut TestAppC
         })
     });
     activate(&mut cx);
+    let list = cx.debug_bounds("search-list-0").unwrap().center();
+    cx.simulate_click(list, Modifiers::default());
+    cx.run_until_parked_with_frame();
     let name = view.read_with(&cx, |view, _| {
         view.search_input("search-list-name").unwrap().clone()
     });

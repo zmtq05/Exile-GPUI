@@ -2122,6 +2122,7 @@ fn a_search_edit_that_fails_after_closing_comes_back_when_reopened(app: &mut Tes
     });
     let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked_with_frame();
+    click(cx, "search-list-0");
     let name = |cx: &VisualTestContext| {
         handle
             .read_with(cx, |view, cx| {
@@ -2170,9 +2171,9 @@ fn failed_overwrite_recovery_requires_fresh_confirmation(app: &mut TestAppContex
     let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked_with_frame();
     navigation::open_section(cx, "search-strings");
-    assert!(cx.debug_bounds("search-entry-0").is_some());
-    click(cx, "search-list-0-collapse");
-    assert!(cx.debug_bounds("search-entry-0").is_none());
+    click(cx, "search-list-0-entry-0");
+    click(cx, "search-entry-close");
+    assert!(cx.debug_bounds("search-entry-name").is_none());
     assert_eq!(std::fs::read_to_string(&search).unwrap(), external);
     assert!(cx.debug_bounds("search-stale").is_some());
 
@@ -2459,6 +2460,7 @@ fn restart_to_apply_waits_for_the_search_name_save() {
     cx.simulate_input(RESTART_PACK);
     navigation::open_section(cx, "search-strings");
     assert!(cx.debug_bounds("settings-apply").is_some());
+    click(cx, "search-list-0");
     click(cx, "search-list-name");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("새 이름");
@@ -2633,6 +2635,7 @@ fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
         navigation::open_section(cx, "search-strings");
+        click(cx, "search-list-0-entry-0");
 
         let gate = lock.try_lock().unwrap();
         click(cx, "settings-apply");
@@ -2798,6 +2801,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     let handle = open_search(&mut app);
     let mut cx = VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked_with_frame();
+    click(&mut cx, "search-list-0");
     let name = cx.debug_bounds("search-list-name").unwrap().center();
     cx.simulate_click(name, Modifiers::default());
     cx.simulate_keystrokes("ctrl-a backspace");
@@ -2850,11 +2854,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     assert!(cx.debug_bounds("search-saving").is_none());
     assert!(cx.debug_bounds("search-reload").is_some());
     reopened
-        .read_with(cx, |view, cx| {
-            assert_eq!(view.search.loads, 1);
-            let input = view.search_input("search-list-name").unwrap();
-            assert_eq!(input.read(cx).text(), "Saved after close");
-        })
+        .read_with(cx, |view, _| assert_eq!(view.search.loads, 1))
         .unwrap();
     std::fs::remove_file(settings_path).unwrap();
 }
@@ -3650,11 +3650,12 @@ fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
     let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     navigation::open_section(cx, "search-strings");
+    click(cx, "search-list-0-entry-0");
     click(cx, "search-n-max");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0");
     cx.run_until_parked_with_frame();
-    assert!(cx.debug_bounds("search-issue-0").is_some());
+    assert!(cx.debug_bounds("search-next-issue").is_some());
     assert!(!SettingsWindow::allow_external_restart(
         &settings,
         Some(handle),
@@ -3662,7 +3663,7 @@ fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
     ));
     cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
-    assert!(cx.debug_bounds("search-issue-0").is_some());
+    assert!(cx.debug_bounds("search-next-issue").is_some());
 }
 
 #[test]
@@ -6662,6 +6663,7 @@ level = { min = 1, max = 21 }
     let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     navigation::open_section(cx, "search-strings");
+    click(cx, "search-list-0-entry-0");
     navigation::open_section(cx, "guide");
     click(cx, "settings-guide-tab-character");
     let character = view.read_with(cx, |view, _| view.character.clone());

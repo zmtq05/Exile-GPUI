@@ -530,6 +530,17 @@ pub(crate) fn copy_button(copied: bool, enabled: bool, theme: &Theme, scale: f32
     )
 }
 
+pub(crate) fn more_button(theme: &Theme, scale: f32) -> Div {
+    row_icon_button(
+        icon(Icon::More, theme.px(16., scale)),
+        true,
+        (theme.colors.settings_control_hover, theme.colors.text),
+        theme,
+        scale,
+    )
+    .cursor_pointer()
+}
+
 pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()

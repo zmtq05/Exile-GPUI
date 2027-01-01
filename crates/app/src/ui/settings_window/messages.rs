@@ -6,9 +6,8 @@ use gpui::{App, Context, Div, MouseButton, Pixels, SharedString, div, prelude::*
 
 use super::{
     GuideTab, SettingsSection, SettingsStore, SettingsWindow,
-    editing::{PresetKind, SEARCH_COLUMN_GAP, SEARCH_TREE_WIDTH, SearchPageNotice},
+    editing::{PresetKind, SearchPageNotice},
     feature_sections::SHEET_PASTE_FAILURE,
-    frame::PAGE_INSET,
 };
 use crate::{
     copy::action,
@@ -81,12 +80,11 @@ impl PageMessage {
             Self::CharacterConditions { error: None, .. } => 12,
             Self::CharacterNotice { .. } => 13,
             Self::ApplyBand { failed: false } => 14,
-            Self::Search(SearchPageNotice::Issues) => 15,
-            Self::RestartBlocked => 16,
-            Self::QolLoadWarning(_) => 17,
-            Self::AnointsDataError(_) => 18,
-            Self::ChatMacrosNoHotkey => 19,
-            Self::DialogueToChatOff => 20,
+            Self::RestartBlocked => 15,
+            Self::QolLoadWarning(_) => 16,
+            Self::AnointsDataError(_) => 17,
+            Self::ChatMacrosNoHotkey => 18,
+            Self::DialogueToChatOff => 19,
         }
     }
 }
@@ -288,8 +286,6 @@ impl SettingsWindow {
         }
     }
 
-    /// 띠는 페이지 위에 겹쳐 그린다. 검색 목록에서는 왼쪽 목록의 추가 단추를 가리지 않게
-    /// 편집 칸 위에만 놓는다.
     pub(super) fn render_message_band(
         &self,
         message: PageMessage,
@@ -298,11 +294,6 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let left = if above_search_footer && !matches!(message, PageMessage::KeyRefused(_)) {
-            theme.px(PAGE_INSET + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP, scale)
-        } else {
-            gpui::px(0.)
-        };
         let is_close_warning = matches!(message, PageMessage::CloseWarning);
         let needs_hold_tracker = matches!(
             message,
@@ -323,7 +314,7 @@ impl SettingsWindow {
         let view = cx.weak_entity();
         round_band(div())
             .absolute()
-            .left(left)
+            .left_0()
             .right_0()
             .bottom_0()
             .bg(theme.colors.settings_chrome)
@@ -578,21 +569,7 @@ impl SettingsWindow {
             )
             .debug_selector(|| "qol-body-overflow".into()),
             PageMessage::KeyRefused(target) => self.refused_key_band(target, scale, cx),
-            PageMessage::Search(notice) => {
-                // 막힌 이유와 푸는 단추를 함께 보인다.
-                let blocked = matches!(notice, SearchPageNotice::Issues) && self.restart_blocked;
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .when(blocked, |band| {
-                        band.child(
-                            Self::notice_band(NoticeLevel::Warning, RESTART_BLOCKED, theme, scale)
-                                .debug_selector(|| "settings-restart-blocked".into()),
-                        )
-                    })
-                    .child(self.render_search_page_notice(notice, scale, cx))
-            }
+            PageMessage::Search(notice) => self.render_search_page_notice(notice, scale, cx),
             PageMessage::AnointsDataError(status) => {
                 let selector = format!("settings-anoints-data:{status}");
                 Self::notice_band(NoticeLevel::Error, status.as_ref(), theme, scale)

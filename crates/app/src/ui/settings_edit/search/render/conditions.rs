@@ -3,17 +3,16 @@ use std::collections::HashSet;
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
 use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
-use super::super::super::{super::page_hold::PageHold, SettingHint};
+use super::super::super::{super::undo::Deleted, SettingHint};
 use super::super::{
-    AreaField, ConditionAreas, Edit, MAX_LEVEL, ReadyState, SearchInput, SettingsWindow,
-    ordered_areas,
+    AreaField, ConditionAreas, Edit, MAX_LEVEL, Picker, ReadyState, Reveal, SearchInput,
+    SettingsWindow, ordered_areas,
 };
-use super::SearchSection;
+use super::{SearchSection, issue_level};
 use crate::copy::action;
+use crate::session::NoticeLevel;
 use crate::ui::theme;
 use crate::ui::widgets::{self, ButtonKind};
-
-const LABEL_WIDTH: f32 = 56.;
 
 type Areas<'a> = [(usize, &'a AreaEntry)];
 
@@ -30,29 +29,89 @@ impl SearchSection<'_, '_> {
         } else {
             ordered_areas(self.pack)
         };
+        let mut groups: Vec<Div> = when
+            .iter()
+            .enumerate()
+            .take(view.search.level_inputs.len())
+            .map(|(group, condition)| {
+                let card = self.group(view, ready, &areas, group, condition, window);
+                self.column()
+                    .gap(self.px(4.))
+                    .when(group > 0, |column| {
+                        column.child(
+                            self.caption("또는", self.theme.colors.muted_text)
+                                .pl(self.px(10.))
+                                .font_weight(FontWeight::BOLD),
+                        )
+                    })
+                    .child(self.reveal(card, Reveal::Condition(group)))
+            })
+            .collect();
+        let place = ready.selected_list.zip(ready.selected_entry);
+        let own = |row: &Deleted| matches!(row, Deleted::SearchCondition { list, entry, .. } if Some((*list, *entry)) == place);
+        if let Some((index, undo)) = view.undo_row(own, self.scale, self.cx) {
+            groups.insert(
+                index.min(groups.len()),
+                div()
+                    .flex_shrink_0()
+                    .child(undo.h(self.px(34.)).pl(self.px(10.)).pr(self.px(2.))),
+            );
+        }
+        let message = if self.composing {
+            None
+        } else if view
+            .search
+            .level_inputs
+            .iter()
+            .flatten()
+            .any(SearchInput::invalid_level)
+        {
+            Some((NoticeLevel::Error, "레벨은 숫자로 입력하세요".to_owned()))
+        } else {
+            ready
+                .open_issue(|issue| issue.condition.is_some())
+                .map(|issue| (issue_level(issue), issue.message.clone()))
+        };
         self.column()
             .child(
                 self.row()
-                    .child(widgets::settings_title("조건", self.theme, self.scale).flex_1())
-                    .when(when.is_empty(), |row| {
+                    .child(widgets::settings_title("조건", self.theme, self.scale))
+                    .when(when.iter().all(Condition::is_empty), |row| {
                         row.child(
                             self.caption("항상", self.theme.colors.muted_text)
                                 .debug_selector(|| "search-always".into()),
                         )
                     })
-                    .child(self.button(
-                        "search-add-condition",
-                        self.add_label(action::ADD),
-                        ButtonKind::Normal,
-                        true,
-                        Edit::AddCondition,
-                    )),
+                    .child(div().flex().flex_1().min_w_0().children(message.map(
+                        |(level, message)| {
+                            widgets::settings_field_message(
+                                "search-condition-issue",
+                                level,
+                                message,
+                                self.theme,
+                                self.scale,
+                            )
+                            .justify_start()
+                            .debug_selector(|| "search-condition-issue".into())
+                        },
+                    )))
+                    .child(
+                        self.button(
+                            "search-add-condition",
+                            self.add_label("조건"),
+                            ButtonKind::Normal,
+                            true,
+                            Edit::AddCondition,
+                        )
+                        .h(self.px(24.))
+                        .px(self.px(7.))
+                        .text_size(self.px(theme::TEXT_SUB)),
+                    ),
             )
-            .children(when.iter().enumerate().map(|(group, condition)| {
-                self.group(view, ready, &areas, group, condition, window)
-            }))
+            .children(groups)
     }
 
+    /// 한 묶음. 모두 맞아야 하는 마을, 직전 지역, 레벨을 한 줄에 놓고 좁으면 접는다.
     fn group(
         &self,
         view: &SettingsWindow,
@@ -62,140 +121,71 @@ impl SearchSection<'_, '_> {
         condition: &Condition,
         window: &gpui::Window,
     ) -> Div {
-        let empty = !self.composing && condition == &Condition::default();
-        let header = self
-            .row()
-            .mb(self.px(4.))
-            .child(
-                div()
-                    .text_size(self.px(theme::TEXT_SUB))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(self.theme.colors.muted_text)
-                    .child(format!("조건 묶음 {}", group + 1)),
-            )
-            .when(empty, |row| {
-                row.child(
-                    self.caption("조건 없음", self.theme.colors.danger_text)
-                        .flex_shrink_0(),
+        let row = view.search.level_inputs[group][0].entity.entity_id();
+        let open = ready.picker.filter(|picker| picker.row == row);
+        let part = |field: AreaField, label: &'static str, known: &Areas<'_>| {
+            let picker = open.filter(|picker| picker.field == field).map(|picker| {
+                self.picker(
+                    areas,
+                    group,
+                    condition,
+                    picker,
+                    &view.search.picker_scroll,
+                    window,
                 )
-            })
-            .child(div().flex().flex_1().min_w_0().when(empty, |slot| {
-                slot.child(
-                    widgets::settings_field_message(
-                        gpui::SharedString::from(format!("search-condition-{group}-empty")),
-                        crate::session::NoticeLevel::Error,
-                        "마을, 직전 지역, 레벨 중 하나 이상을 정해야 저장할 수 있습니다",
-                        self.theme,
-                        self.scale,
-                    )
-                    .justify_start(),
-                )
-            }))
-            .child(view.page_hold_button(
-                PageHold::DeleteCondition(group),
-                "묶음 삭제",
-                format!("search-condition-{group}-delete"),
-                self.button_enabled(true, Edit::DeleteCondition(group)),
-                self.scale,
-                self.cx,
-            ));
-        let picker = ready
-            .picker
-            .filter(|picker| {
-                view.search
-                    .level_inputs
-                    .get(group)
-                    .is_some_and(|fields| fields[0].entity.entity_id() == picker.row)
-            })
-            .map(|picker| picker.act);
-        let picker = picker.map(|act| {
-            self.picker(
-                areas,
-                group,
-                condition,
-                act,
-                &view.search.picker_scroll,
-                window,
-            )
-        });
-        let previous = self.row_with_label(
-            "직전 지역",
-            !AreaField::Previous.names(condition).is_empty(),
-            self.previous_chips(&areas.previous, group, condition, picker),
-        );
-        let body = div()
-            .flex()
-            .flex_col()
-            .child(self.row_with_label(
-                "마을",
-                !AreaField::Town.names(condition).is_empty(),
-                self.town_chips(&areas.towns, group, condition),
-            ))
-            .child(self.connector())
-            .child(previous)
-            .child(self.connector())
-            .child(self.row_with_label(
-                "레벨",
-                condition.level.is_some(),
-                self.level_bounds(view, group, condition),
-            ));
+            });
+            self.part(label, self.areas(known, group, field, condition, picker))
+        };
+        let delete = Edit::DeleteCondition(group, row);
+        let can_delete = self.button_enabled(true, delete);
+        let level = ready
+            .open_issue(|issue| issue.condition == Some(group) && !issue.warning)
+            .map(issue_level);
         let card = div()
             .flex()
-            .flex_col()
-            .px(self.px(10.))
-            .py(self.px(8.))
+            .items_start()
+            .flex_shrink_0()
+            .w_full()
+            .pl(self.px(10.))
+            .pr(self.px(2.))
+            .py(self.px(3.))
             .rounded(self.theme.radius(theme::Radius::Control, self.scale))
-            .bg(self.theme.colors.settings_box)
+            .bg(self.theme.colors.settings_chrome)
             .debug_selector(move || format!("search-condition-{group}"))
-            .child(header)
-            .child(body);
-        let card = widgets::invalid_frame(card, empty, self.theme, self.scale);
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_x(self.px(16.))
+                    .gap_y(self.px(2.))
+                    .child(part(AreaField::Town, "마을", &areas.towns))
+                    .child(part(AreaField::Previous, "직전 지역", &areas.previous))
+                    .child(self.part("레벨", self.level_bounds(view, group, condition))),
+            )
+            .child(self.bind_button(
+                widgets::trash_button(can_delete, self.theme, self.scale),
+                format!("search-condition-{group}-delete").into(),
+                can_delete,
+                delete,
+            ));
+        widgets::level_frame(card, level, self.theme, self.scale)
+    }
+
+    fn part(&self, label: &'static str, content: Div) -> Div {
         div()
             .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .when(group > 0, |column| column.child(self.or_label()))
-            .child(card)
-    }
-
-    fn row_with_label(&self, label: &'static str, active: bool, content: Div) -> Div {
-        div().flex().flex_col().child(
-            div()
-                .flex()
-                .items_start()
-                .gap(self.px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .w(self.px(LABEL_WIDTH))
-                        .min_h(self.px(28.))
-                        .text_size(self.px(theme::TEXT_SUB))
-                        .text_color(if active {
-                            self.theme.colors.text
-                        } else {
-                            self.theme.colors.muted_text
-                        })
-                        .child(label),
-                )
-                .child(content.flex_1().min_w_0().min_h(self.px(28.))),
-        )
-    }
-
-    fn connector(&self) -> Div {
-        self.row()
-            .h(self.px(16.))
-            .text_size(self.px(theme::TEXT_SUB))
-            .text_color(self.theme.colors.muted_text)
-            .child("그리고")
-    }
-
-    fn or_label(&self) -> Div {
-        self.row().h(self.px(26.)).justify_center().child(
-            self.caption("또는", self.theme.colors.muted_text)
-                .font_weight(FontWeight::BOLD),
-        )
+            .items_start()
+            .max_w_full()
+            .gap(self.px(6.))
+            .child(
+                self.caption(label, self.theme.colors.muted_text)
+                    .flex()
+                    .items_center()
+                    .h(self.px(28.)),
+            )
+            .child(content.min_w_0().min_h(self.px(28.)))
     }
 
     fn chips(&self) -> Div {
@@ -207,58 +197,34 @@ impl SearchSection<'_, '_> {
             .py(self.px(2.))
     }
 
-    fn town_chips(&self, areas: &Areas<'_>, group: usize, condition: &Condition) -> Div {
-        let chosen = AreaField::Town.names(condition);
-        let mut seen = HashSet::new();
-        let towns: Vec<_> = areas
-            .iter()
-            .filter(|(_, area)| seen.insert(area.ko.as_str()))
-            .collect();
-        let unknown = chosen
-            .iter()
-            .enumerate()
-            .filter(|(_, name)| !seen.contains(name.as_str()));
-        self.chips()
-            .children(towns.into_iter().map(|&(index, area)| {
-                self.area_chip(
-                    format!("search-condition-{group}-town-{}", area.ko),
-                    area,
-                    None,
-                    chosen.contains(&area.ko),
-                    Edit::ToggleArea(group, AreaField::Town, index),
-                )
-            }))
-            .children(unknown.map(|(index, name)| {
-                self.removable_chip(group, AreaField::Town, index, name, false)
-            }))
-    }
-
-    fn previous_chips(
+    fn areas(
         &self,
         areas: &Areas<'_>,
         group: usize,
+        field: AreaField,
         condition: &Condition,
         picker: Option<Div>,
     ) -> Div {
-        let chosen = AreaField::Previous.names(condition);
-        let action = Edit::Picker(Some(group));
+        let chosen = field.names(condition);
+        let action = Edit::Picker(Some((group, field)));
         let enabled = self.button_enabled(true, action);
         self.chips()
             .children(chosen.iter().enumerate().map(|(index, name)| {
                 let known = areas.iter().any(|(_, area)| &area.ko == name);
-                self.removable_chip(group, AreaField::Previous, index, name, known)
+                self.removable_chip(group, field, index, name, known)
             }))
             .child(widgets::dropdown(
                 self.bind_button(
                     widgets::settings_control_content(
-                        self.add_label(action::ADD),
+                        widgets::icon(widgets::Icon::Plus, self.px(12.)),
                         ButtonKind::Normal.enabled(enabled),
                         self.theme,
                         self.scale,
                     )
-                    .h(self.px(theme::CHIP_HEIGHT))
-                    .text_size(self.px(theme::TEXT_SUB)),
-                    format!("search-condition-{group}-previous-add").into(),
+                    .h(self.px(24.))
+                    .min_w(self.px(26.))
+                    .px_0(),
+                    format!("search-condition-{group}-{}-add", field.token()).into(),
                     enabled,
                     action,
                 ),
@@ -359,10 +325,12 @@ impl SearchSection<'_, '_> {
         areas: &ConditionAreas<'_>,
         group: usize,
         condition: &Condition,
-        act: u8,
+        picker: Picker,
         scroll: &gpui::ScrollHandle,
         window: &gpui::Window,
     ) -> Div {
+        let Picker { field, act, .. } = picker;
+        let towns = field == AreaField::Town;
         let viewport = window.viewport_size();
         let margin = self.px(theme::MENU_EDGE_MARGIN) * 2.;
         let width = self.px(360.).min(viewport.width - margin);
@@ -376,7 +344,7 @@ impl SearchSection<'_, '_> {
         let wrap_tabs = narrow && !compact;
         let tab_width = if wrap_tabs { 0.2 } else { 0.1 };
         let padding_y = self.px(if compact { 1. } else { 4. });
-        let chosen = AreaField::Previous.names(condition);
+        let chosen = field.names(condition);
         let mut seen = HashSet::new();
         let tabs = areas.acts().into_iter().map(|tab| {
             let selected = tab == act;
@@ -397,17 +365,17 @@ impl SearchSection<'_, '_> {
                 action,
             )
         });
-        let chips = areas
-            .previous
+        let choices = if towns { &areas.towns } else { &areas.previous };
+        let chips = choices
             .iter()
-            .filter(|(_, area)| area.act == act && seen.insert(&area.ko))
+            .filter(|(_, area)| (towns || area.act == act) && seen.insert(&area.ko))
             .map(|&(index, area)| {
                 self.area_chip(
                     format!("search-area-{}", area.ko),
                     area,
-                    area.level,
+                    area.level.filter(|_| !towns),
                     chosen.contains(&area.ko),
-                    Edit::ToggleArea(group, AreaField::Previous, index),
+                    Edit::ToggleArea(group, field, index),
                 )
                 .px(self.px(6.))
             });
@@ -416,17 +384,19 @@ impl SearchSection<'_, '_> {
             .w(width)
             .max_h(max_height)
             .debug_selector(|| "search-area-picker".into())
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .when(wrap_tabs, |tabs| tabs.flex_wrap())
-                    .px(self.px(8.))
-                    .py(padding_y)
-                    .border_b(theme::border_width(self.scale))
-                    .border_color(self.theme.colors.line)
-                    .children(tabs),
-            )
+            .when(!towns, |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .when(wrap_tabs, |tabs| tabs.flex_wrap())
+                        .px(self.px(8.))
+                        .py(padding_y)
+                        .border_b(theme::border_width(self.scale))
+                        .border_color(self.theme.colors.line)
+                        .children(tabs),
+                )
+            })
             .child(widgets::scroll_area(
                 div()
                     .id("search-area-choices")
@@ -456,7 +426,7 @@ impl SearchSection<'_, '_> {
                     .pr(self.px(4.))
                     .child(
                         self.caption(
-                            if compact {
+                            if compact || towns {
                                 format!("{}곳 고름", chosen.len())
                             } else {
                                 format!("{}곳 고름 | 같은 이름은 함께 선택", chosen.len())
@@ -524,33 +494,11 @@ impl SearchSection<'_, '_> {
                 self.scale,
             )
         };
-        let invalid = fields.iter().any(SearchInput::invalid_level);
-        let level_error = if !self.composing && invalid {
-            Some(("레벨은 숫자로 입력하세요", true))
-        } else if inverted {
-            Some(("최소가 최대보다 큽니다", false))
-        } else {
-            None
-        };
         self.row()
             .min_w_0()
             .child(bound(0))
             .child(self.caption("~", self.theme.colors.muted_text))
             .child(bound(1))
-            .when_some(level_error, |row, (text, is_invalid)| {
-                let error_id = format!("search-level-{group}-error");
-                row.child(
-                    widgets::settings_field_message(
-                        gpui::SharedString::from(error_id.clone()),
-                        crate::session::NoticeLevel::Error,
-                        text,
-                        self.theme,
-                        self.scale,
-                    )
-                    .justify_start()
-                    .when(is_invalid, |msg| msg.debug_selector(move || error_id)),
-                )
-            })
     }
 
     fn level_input(
