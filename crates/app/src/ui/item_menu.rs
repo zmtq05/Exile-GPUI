@@ -752,7 +752,9 @@ impl ItemMenuWindow {
                     ),
             )
         });
-        row(div()).children(buttons).into_any_element()
+        row(div().text_color(theme.colors.muted_text))
+            .children(buttons)
+            .into_any_element()
     }
 
     fn render_icon_row(&self, theme: &Theme, scale: f32, cx: &mut Context<Self>) -> Div {
