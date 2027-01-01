@@ -1951,7 +1951,6 @@ fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
             })
         })
     };
-    // 첫 칸은 설정 찾기고 그다음이 스마트키다.
     press(&mut opened, "tab");
     press(&mut opened, "tab");
     press(&mut opened, "enter");

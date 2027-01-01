@@ -15,7 +15,6 @@ use crate::{
     },
 };
 
-/// 설정 파일의 숫자 입력 칸(`number_control`)과 달리 단위와 함께 보이는 숫자.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LiveNumber {
     AutoClose,
@@ -24,13 +23,16 @@ pub(super) enum LiveNumber {
     Window(WindowField, OverlayKind),
 }
 
-/// 숫자 하나의 입력 칸. 고치는 동안에만 단위 대신 보인다.
 pub(super) struct NumberInput {
     number: LiveNumber,
     pub(super) entity: Entity<TextInput>,
     editing: bool,
-    /// 칸에 넣어 준 글. 칸의 글이 이와 다르면 아직 저장하지 않은 입력이다.
-    shown: String,
+    stored_text: String,
+}
+
+struct CurrentNumber {
+    value: u32,
+    own: bool,
 }
 
 impl LiveNumber {
@@ -114,7 +116,6 @@ impl LiveNumber {
         }
     }
 
-    /// 적은 숫자를 범위 안으로 맞춘다. 숫자가 아니면 `None`이다.
     fn parse(self, text: &str) -> Option<u32> {
         let (min, max) = self.limits();
         let value: i64 = text.trim().parse().ok()?;
@@ -123,19 +124,24 @@ impl LiveNumber {
 }
 
 impl NumberInput {
-    /// 고치는 동안 적어 둔 값.
     fn draft(&self, cx: &App) -> Option<u32> {
         self.editing
             .then(|| self.number.parse(self.entity.read(cx).text()))
             .flatten()
     }
 
-    pub(super) fn has_typed_draft(&self, cx: &App) -> bool {
-        self.editing && self.entity.read(cx).text() != self.shown
+    fn has_typed_draft(&self, cx: &App) -> bool {
+        self.editing && self.entity.read(cx).text() != self.stored_text
     }
 }
 
 impl SettingsWindow {
+    pub(super) fn has_typed_numbers(&self, cx: &App) -> bool {
+        self.number_inputs
+            .iter()
+            .any(|input| input.has_typed_draft(cx))
+    }
+
     pub(super) fn watch_number_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for number in LiveNumber::all() {
             let entity = cx.new(|cx| {
@@ -166,7 +172,7 @@ impl SettingsWindow {
                 number,
                 entity,
                 editing: false,
-                shown: String::new(),
+                stored_text: String::new(),
             });
         }
     }
@@ -178,26 +184,28 @@ impl SettingsWindow {
             .expect("숫자 입력 칸")
     }
 
-    /// 지금 값과, 창별 값처럼 따로 정한 값인지.
-    fn number(&self, number: LiveNumber, cx: &Context<Self>) -> (u32, bool) {
+    fn current_number(&self, number: LiveNumber, cx: &Context<Self>) -> CurrentNumber {
         let live = self.live(cx);
+        let own = |value| CurrentNumber { value, own: true };
         match number {
-            LiveNumber::AutoClose => (u32::from(live.app.auto_close_minutes), true),
-            LiveNumber::GuideFade => (u32::from(live.guide.guide_fade_seconds), true),
+            LiveNumber::AutoClose => own(u32::from(live.app.auto_close_minutes)),
+            LiveNumber::GuideFade => own(u32::from(live.guide.guide_fade_seconds)),
             LiveNumber::VendorAlertLevel => {
-                (self.edits.pending.pending().vendor_alert_max_level, true)
+                own(self.edits.pending.pending().vendor_alert_max_level)
             }
             LiveNumber::Window(field, kind) => {
                 let field = field.value();
                 let own = (field.get)(&live.ui, kind);
                 let value = own.unwrap_or_else(|| (field.shared)(&live.ui));
-                (u32::from(value), own.is_some())
+                CurrentNumber {
+                    value: u32::from(value),
+                    own: own.is_some(),
+                }
             }
         }
     }
 
     fn set_number(&mut self, number: LiveNumber, value: u32, cx: &mut Context<Self>) {
-        // 범위가 `u8`과 `u16` 안이라 값을 잃지 않는다.
         let byte = u8::try_from(value).unwrap_or(u8::MAX);
         match number {
             LiveNumber::AutoClose => self.update_live(cx, |live| {
@@ -223,9 +231,9 @@ impl SettingsWindow {
     }
 
     fn show_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
-        let text = self.number(number, cx).0.to_string();
+        let text = self.current_number(number, cx).value.to_string();
         let input = self.number_input(number);
-        input.shown.clone_from(&text);
+        input.stored_text.clone_from(&text);
         let entity = input.entity.clone();
         if entity.read(cx).text() != text {
             entity.update(cx, |input, cx| input.set_text(text, cx));
@@ -241,21 +249,18 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// 적은 값을 저장한다. 숫자가 아니면 지금 값으로 되돌린다.
     fn commit_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
         let input = self.number_input(number);
         if !input.editing {
             return;
         }
-        let typed = number.parse(input.entity.clone().read(cx).text());
-        // 전체 값을 따르는 창에서 숫자를 그대로 두고 나가면 따로 저장하지 않는다.
-        if let Some(value) = typed.filter(|&value| value != self.number(number, cx).0) {
+        let typed = input.draft(cx);
+        if let Some(value) = typed.filter(|&value| value != self.current_number(number, cx).value) {
             self.set_number(number, value, cx);
         }
         self.show_number(number, cx);
     }
 
-    /// 치던 숫자를 포커스를 잃기 전에 모두 저장한다.
     pub(super) fn commit_numbers(&mut self, cx: &mut Context<Self>) {
         for number in LiveNumber::all() {
             self.commit_number(number, cx);
@@ -272,7 +277,7 @@ impl SettingsWindow {
         let typed = self.number_input(number).draft(cx);
         let (min, max) = number.limits();
         let value = typed
-            .unwrap_or_else(|| self.number(number, cx).0)
+            .unwrap_or_else(|| self.current_number(number, cx).value)
             .saturating_add_signed(delta)
             .clamp(min, max);
         self.set_number(number, value, cx);
@@ -287,7 +292,10 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let (current, own) = self.number(number, cx);
+        let CurrentNumber {
+            value: current,
+            own,
+        } = self.current_number(number, cx);
         let (min, max) = number.limits();
         let input = self
             .number_inputs
@@ -326,7 +334,6 @@ impl SettingsWindow {
                 )
             })
             .when(!editing, |value| {
-                // 눌러 고칠 수 있게 입력 칸은 아래에 그대로 둔다.
                 value.child(
                     div()
                         .absolute()

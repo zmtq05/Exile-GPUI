@@ -3780,7 +3780,7 @@ fn a_number_being_typed_holds_the_restart_until_it_is_stored() {
     let handle = read_only_note_window(&mut app, "typed-number");
     let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.update(|window, _| window.activate_window());
+    activate(cx);
     handle
         .update(cx, |view, window, cx| {
             view.select_section(SettingsSection::General, window, cx);
@@ -3796,6 +3796,11 @@ fn a_number_being_typed_holds_the_restart_until_it_is_stored() {
     assert!(!in_progress(cx));
     cx.simulate_input("37");
     assert!(in_progress(cx));
+    handle
+        .read_with(cx, |view, cx| {
+            assert!(view.blocks_exit(super::ExitKind::GameSwitch, cx));
+        })
+        .unwrap();
     cx.simulate_keystrokes("enter");
     cx.run_until_parked_with_frame();
     assert!(!in_progress(cx));

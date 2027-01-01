@@ -280,28 +280,25 @@ impl SettingsWindow {
                 scale,
             )
             .flex_1();
-        // 정하지 않은 값은 전체 값을 흐리게 보이고, 바꾼 값만 저장한다.
-        let cell =
-            |field: WindowField, label: &'static str| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .flex_shrink_0()
-                    .w(theme.px(VALUE_WIDTH, scale))
-                    .when(layout != Layout::Table, |cell| {
-                        cell.child(
-                            div()
-                                .h(theme.px(LABEL_HEIGHT, scale))
-                                .text_size(theme.px(theme::TEXT_SUB, scale))
-                                .text_color(theme.colors.muted_text)
-                                .child(label),
-                        )
-                    })
-                    .children(field.value().kinds.contains(&kind).then(|| {
-                        self.live_number(LiveNumber::Window(field, kind), true, scale, cx)
-                    }))
-            };
+        let number = |field| self.live_number(LiveNumber::Window(field, kind), true, scale, cx);
+        let cell = |field: WindowField, label: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .flex_shrink_0()
+                .w(theme.px(VALUE_WIDTH, scale))
+                .when(layout != Layout::Table, |cell| {
+                    cell.child(
+                        div()
+                            .h(theme.px(LABEL_HEIGHT, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                            .text_color(theme.colors.muted_text)
+                            .child(label),
+                    )
+                })
+                .children(field.value().kinds.contains(&kind).then(|| number(field)))
+        };
         let values = div()
             .flex()
             .justify_between()

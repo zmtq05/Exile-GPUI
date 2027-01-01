@@ -328,7 +328,6 @@ pub struct TextInput {
     clipboard_focus: Option<(Subscription, Subscription)>,
     last_layout: Option<TextRows>,
     last_bounds: Option<Bounds<Pixels>>,
-    /// 꺼진 화면 안에 그려 Tab이 건너뛴다.
     in_disabled: bool,
     scroll_x: Pixels,
     is_selecting: bool,
@@ -407,7 +406,6 @@ impl TextInput {
         self
     }
 
-    /// Tab으로 닿은 칸의 자리.
     pub(super) fn tab_stop(&self) -> widgets::FocusedStop {
         if self.in_disabled {
             widgets::FocusedStop::Disabled
@@ -622,7 +620,6 @@ impl TextInput {
         }
     }
 
-    /// 접히는 글이 화면보다 길어도 커서가 있는 줄을 보인다.
     pub(super) fn reveal_caret(&mut self, cx: &mut Context<Self>) {
         if let Some(wrap) = &mut self.wrap {
             wrap.follow_caret = true;

@@ -588,15 +588,15 @@ pub(crate) fn joined_cell(
             scale,
         );
     }
+    let focus_ring = border_width(scale);
     let cell = div()
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
         .h(theme.px(24., scale))
-        // Tab으로 닿았을 때 초점 테두리가 놓일 자리.
-        .border(border_width(scale))
-        .px(theme.px(10., scale) - border_width(scale))
+        .border(focus_ring)
+        .px(theme.px(10., scale) - focus_ring)
         .rounded(theme.radius(Radius::Key, scale))
         .whitespace_nowrap()
         .font_weight(FontWeight::SEMIBOLD)

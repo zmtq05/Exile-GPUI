@@ -1,7 +1,7 @@
 use crate::ui::widgets::Pressable as _;
 use gpui::{
-    App, Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, Render, Window,
-    WindowControlArea, canvas, div, point, prelude::*, px,
+    App, Context, EntityInputHandler as _, Focusable as _, FontWeight, ModifiersChangedEvent,
+    Render, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, TextInput, closes_settings, layers::Layer};
@@ -12,8 +12,7 @@ use crate::ui::{
 };
 
 pub(super) const PAGE_INSET: f32 = 16.;
-/// Tab 한 번에 건너뛸 수 있는, 꺼진 화면의 단추 수.
-const MAX_TAB_SKIPS: usize = 300;
+const MAX_DISABLED_TAB_SKIPS: usize = 300;
 
 impl SettingsWindow {
     /// 창 어디를 누르든 [`Self::press_anywhere`]를 먼저 부른다. 띠, 모달, 떠 있는 목록이 뒤쪽의
@@ -322,8 +321,7 @@ impl SettingsWindow {
             }
             cx.stop_propagation();
             let mut bounds = None;
-            // 꺼진 화면의 단추는 건너뛴다. 쓸 수 있는 곳이 없으면 한 바퀴쯤에서 멈춘다.
-            for _ in 0..MAX_TAB_SKIPS {
+            for _ in 0..MAX_DISABLED_TAB_SKIPS {
                 if back {
                     window.focus_prev(cx);
                 } else {
@@ -342,14 +340,7 @@ impl SettingsWindow {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
             } else if let Some(bounds) = bounds {
-                // 정규식 화면은 본문 안의 목록이 따로 스크롤된다.
-                let scroll = if self.section.get() == SettingsSection::SearchStrings
-                    && !self.is_finding(cx)
-                {
-                    self.search.page_scroll()
-                } else {
-                    &self.content_scroll
-                };
+                let scroll = self.visible_page_scroll(cx);
                 let viewport = scroll.bounds();
                 let bottom = viewport.bottom() - self.message_band_height.get();
                 let margin = cx.global::<Theme>().px(6., window.scale_factor());
@@ -359,29 +350,37 @@ impl SettingsWindow {
                     scroll.set_offset(scroll.offset() + point(px(0.), shift));
                     window.refresh();
                 }
-                let input = self
-                    .text_inputs(cx)
-                    .find(|input| {
-                        gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
-                    })
-                    .cloned();
-                if let Some(input) = input {
+                if let Some(input) = self.focused_body_input(window, cx).cloned() {
                     input.update(cx, TextInput::reveal_caret);
                 }
             }
         }
     }
 
-    /// 본문에서 포커스를 가진 단추나 입력 칸. 제목 줄의 찾기 칸은 스크롤과 상관없어 세지 않는다.
+    fn visible_page_scroll(&self, cx: &App) -> &gpui::ScrollHandle {
+        if self.section.get() == SettingsSection::SearchStrings && !self.is_finding(cx) {
+            self.search.page_scroll()
+        } else {
+            &self.content_scroll
+        }
+    }
+
+    fn focused_body_input<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<&'a gpui::Entity<TextInput>> {
+        self.text_inputs(cx)
+            .filter(|&input| *input != self.finder.input)
+            .find(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     fn focused_stop(&self, window: &Window, cx: &App) -> Option<widgets::FocusedStop> {
         cx.global::<widgets::TabStops>()
             .focused(window)
             .or_else(|| {
-                self.text_inputs(cx)
-                    .filter(|&input| *input != self.finder.input)
-                    .map(|input| input.read(cx))
-                    .find(|input| gpui::Focusable::focus_handle(*input, cx).is_focused(window))
-                    .map(TextInput::tab_stop)
+                self.focused_body_input(window, cx)
+                    .map(|input| input.read(cx).tab_stop())
             })
     }
 

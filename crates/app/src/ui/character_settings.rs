@@ -797,9 +797,9 @@ impl CharacterSettings {
         let condition = |id, label, checked, conditions| {
             let toggle = condition_toggle(label, checked, writable, theme, scale);
             let toggle = stage(id, toggle, conditions);
-            // 초점 테두리가 줄을 높이지 않게 한다.
+            let focus_ring = theme::border_width(scale);
             widgets::switch_stop(toggle, label, checked, writable, scale, cx)
-                .when(writable, |toggle| toggle.my(-theme::border_width(scale)))
+                .when(writable, |toggle| toggle.my(-focus_ring))
         };
         let mut summaries = session.slot_summaries();
         let can_add = summaries.iter().any(|summary| !summary.occupied);
@@ -1038,14 +1038,14 @@ impl CharacterSettings {
             .child(
                 control_row(theme, scale)
                     .child(condition(
-                            "league-start",
-                            "리그 시작",
-                            draft.league_start,
-                            Conditions {
+                        "league-start",
+                        "리그 시작",
+                        draft.league_start,
+                        Conditions {
                             league_start: !draft.league_start,
                             ..draft
                         },
-                        ))
+                    ))
                     .disabled(!writable),
             )
             .when(session.guide_uses_optionals(), |section| {

@@ -11,11 +11,8 @@ use gpui::{
 
 use super::super::theme::{self, Theme};
 
-/// 설정 창에서 Tab으로 닿는 단추. 가려진 단추까지 스크롤하려고 그린 자리도 기억한다.
 pub(crate) struct TabStops {
-    /// 마우스로 누른 단추 대신 포커스를 받는 창. ESC 한 번으로 이전 화면에 가게 한다.
-    window_focus: FocusHandle,
-    /// 꺼진 본문을 그리는 동안 참이다.
+    focus_after_press: FocusHandle,
     in_disabled: Cell<bool>,
     stops: RefCell<HashMap<ElementId, TabStop>>,
 }
@@ -33,17 +30,15 @@ struct Drawn {
 
 impl Global for TabStops {}
 
-/// Tab으로 포커스를 옮긴 곳.
 pub(crate) enum FocusedStop {
-    /// 꺼진 화면의 단추라 건너뛴다.
     Disabled,
     At(Bounds<Pixels>),
 }
 
 impl TabStops {
-    pub(crate) fn new(window_focus: FocusHandle) -> Self {
+    pub(crate) fn new(focus_after_press: FocusHandle) -> Self {
         Self {
-            window_focus,
+            focus_after_press,
             in_disabled: Cell::new(false),
             stops: RefCell::default(),
         }
@@ -54,7 +49,6 @@ impl TabStops {
             .is_some_and(|stops| stops.in_disabled.get())
     }
 
-    /// 꺼진 본문을 그린다. 그 안의 단추와 입력 칸은 Tab이 건너뛴다.
     pub(crate) fn draw_disabled<R>(cx: &mut App, draw: impl FnOnce(&mut App) -> R) -> R {
         let set = |cx: &App, value| {
             cx.try_global::<Self>()
@@ -80,7 +74,6 @@ impl TabStops {
     }
 }
 
-/// Tab으로 닿고 Space와 Enter로 누르는 단추. 초점은 단추가 가진 테두리의 색으로 보인다.
 pub(crate) fn tab_stop(button: Stateful<Div>, enabled: bool, cx: &App) -> Stateful<Div> {
     let Some(stops) = cx.try_global::<TabStops>().filter(|_| enabled) else {
         return button;
@@ -93,14 +86,14 @@ pub(crate) fn tab_stop(button: Stateful<Div>, enabled: bool, cx: &App) -> Statef
         drawn: Rc::default(),
     });
     let drawn = stop.drawn.clone();
-    let window_focus = stops.window_focus.clone();
+    let focus_after_press = stops.focus_after_press.clone();
     button
         .track_focus(&stop.handle)
         .focus_visible(move |style| style.border_color(color))
         .on_any_mouse_down(move |_, window, cx| {
             if !window.default_prevented() {
                 window.prevent_default();
-                window.focus(&window_focus, cx);
+                window.focus(&focus_after_press, cx);
             }
         })
         .child(
@@ -118,7 +111,6 @@ pub(crate) fn tab_stop(button: Stateful<Div>, enabled: bool, cx: &App) -> Statef
         )
 }
 
-/// 테두리가 없는 단추에 초점 테두리의 자리를 더한다.
 pub(crate) fn framed_tab_stop(
     button: Stateful<Div>,
     enabled: bool,
@@ -131,7 +123,6 @@ pub(crate) fn framed_tab_stop(
     tab_stop(button, enabled, cx)
 }
 
-/// 스위치와 그 둘레의 초점 테두리. 스위치의 자리는 그대로다.
 pub(crate) fn switch_stop(
     button: Stateful<Div>,
     label: &'static str,

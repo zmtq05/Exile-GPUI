@@ -220,7 +220,7 @@ impl SettingsSection {
             .find(|section| section.token() == token)
     }
 
-    /// 홈과 설정 찾기에 표시할 화면. 맵 이벤트 알림은 PoE1에, 탐험 시세는 PoE2에만 있다.
+    /// 홈과 설정 찾기에 표시할 화면.
     fn shown_in(self, game: Game) -> bool {
         if self == Self::MapEvents {
             game == Game::Poe1
@@ -1042,10 +1042,7 @@ impl SettingsWindow {
     /// 저장소가 재시작 직전에 자신을 고치는 동안 부르므로 `settings`를 읽지 않는다.
     fn has_input_in_progress(&self, cx: &App) -> bool {
         self.has_typed_drafts(cx)
-            || self
-                .number_inputs
-                .iter()
-                .any(|input| input.has_typed_draft(cx))
+            || self.has_typed_numbers(cx)
             || self.text_inputs(cx).any(|input| {
                 let input = input.read(cx);
                 input.is_pasting() || input.is_composing()
@@ -1072,6 +1069,7 @@ impl SettingsWindow {
             || (exit.blocks(Notes) && self.has_unsaved_notes(cx))
             || (exit.blocks(RestartInput)
                 && (self.has_note_input(cx)
+                    || self.has_typed_numbers(cx)
                     || self
                         .text_inputs(cx)
                         .any(|input| input.read(cx).is_composing())
