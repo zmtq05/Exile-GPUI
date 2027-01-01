@@ -43,10 +43,7 @@ try {
     Invoke-Check { python tools/check-license-lists.py }
     Invoke-Check { python -m unittest discover -s .github/scripts }
     Invoke-Check { python -m unittest discover -s tools/market-mirror }
-    Invoke-Check { python -m unittest discover -s tools/essences }
-    Invoke-Check { python -m unittest discover -s tools/map-mods }
-    Invoke-Check { python -m unittest discover -s tools/extract }
-    Invoke-Check { python -m unittest discover -s tools/datapack }
+    Invoke-Check { python tools/test-pipelines.py }
     if (!$SkipFormal -and !$Fast) {
         Invoke-Check { python .github/scripts/formal_coverage.py check }
         Invoke-Check { bash tools/check-formal-models.sh }

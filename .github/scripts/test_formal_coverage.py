@@ -2,7 +2,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from ci_fixtures import init_repo
 from formal_coverage import changed_files_from_git, find_drift, validate
 
 
@@ -95,13 +97,7 @@ class FormalCoverageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
 
-            def git(*args):
-                return subprocess.check_output(
-                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
-                     "-c", "commit.gpgsign=false", *args], cwd=root, text=True,
-                ).strip()
-
-            git("init", "-q")
+            git = init_repo(root)
             config = root / ".agents/skills/demo/spec/Flow.cfg"
             config.parent.mkdir(parents=True)
             config.write_text("SPECIFICATION Spec")
@@ -113,6 +109,15 @@ class FormalCoverageTest(unittest.TestCase):
             git("commit", "-qm", "change source and remove chart config")
             paths = changed_files_from_git(root, "HEAD^")
             self.assertEqual(find_drift(paths, {"demo": ("source.rs",)}), [("demo", ["source.rs"])])
+
+    def test_git_paths_keep_deleted_sources_and_embedded_whitespace(self):
+        with patch("git_changes.subprocess.run") as git:
+            git.return_value = subprocess.CompletedProcess(
+                [], 0, b"D\0.agents/skills/demo/spec/Old.cfg\0D\0old\nfile.rs\0A\0new\tfile.rs\0"
+            )
+            self.assertEqual(changed_files_from_git(Path("."), "base"), ["old\nfile.rs", "new\tfile.rs"])
+            git.return_value = subprocess.CompletedProcess([], 1, b"")
+            self.assertIsNone(changed_files_from_git(Path("."), "base"))
 
     def test_win32_hook_coverage_includes_wheel(self):
         drifted = find_drift(["crates/platform/src/hook/wheel.rs"])

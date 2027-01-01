@@ -71,10 +71,7 @@ jobs:
       - name: Test market mirror
         if: needs.changes.outputs.market == 'true'
         run: python3 -m unittest discover -s tools/market-mirror
-      - run: python3 -m unittest discover -s tools/essences
-      - run: python3 -m unittest discover -s tools/map-mods
-      - run: python3 -m unittest discover -s tools/extract
-      - run: python3 -m unittest discover -s tools/datapack
+      - run: python3 tools/test-pipelines.py
       - name: Test datapack publication
         if: needs.changes.outputs.publish == 'true'
         run: pwsh -NoProfile -File tools/tests/publish-datapack.ps1

@@ -3,17 +3,17 @@
 import json
 import os
 import re
-import subprocess
 import sys
 
 from formal_coverage import COVERAGE
+from git_changes import git_changes
 
 
 # Rust tests read extract/vendor, guide*, tools/replay and tools/datapack.
 NO_RUST = re.compile(
     rb"\.md\Z|^docs/|^\.agents/|^LICENSE-|^\.github/|^\.githooks/"
     rb"|^(deny\.toml|about\.toml|about\.hbs|paseo\.json|\.gitignore|\.rgignore)\Z"
-    rb"|^tools/(tests/|wine/|release/|market-mirror/|essences/|map-mods/|[^/]+\.(ps1|sh|py)\Z)"
+    rb"|^tools/(tests/|wine/|release/|market-mirror/|essences/|map-mods/|tlc/|[^/]+\.(ps1|sh|py)\Z)"
     rb"|^tools/extract/(src/|schema/|package(-lock)?\.json\Z|tsconfig[^/]*\.json\Z)"
 )
 # datapack-build/Cargo.toml is checked by the app's invariant tests.
@@ -34,7 +34,10 @@ DOC_INPUTS = {
 
 
 FULL_CI_INPUTS = {b".github/workflows/ci.yml", b".github/scripts/windows_tests.py"}
-COVERAGE_INPUTS = {b".github/scripts/formal_coverage.py", b".github/scripts/formal_coverage.toml"}
+COVERAGE_INPUTS = {
+    b".github/scripts/formal_coverage.py", b".github/scripts/formal_coverage.toml",
+    b".github/scripts/git_changes.py",
+}
 
 
 def formal_models(paths):
@@ -43,6 +46,8 @@ def formal_models(paths):
         return True, ""
     models = {name for name, sources in COVERAGE.items() if any(p.encode() in paths for p in sources)}
     for path in paths:
+        if path.startswith(b"tools/tlc/"):
+            return True, ""
         match = re.fullmatch(rb"\.agents/skills/([^/]+)/spec/[^/]+\.(tla|cfg)", path)
         if match:
             skill = match[1].decode(errors="replace")
@@ -68,6 +73,7 @@ def python_tests(paths):
         elif path.startswith(b"crates/platform/src/") or path in (
             b".github/workflows/release.yml", b".github/workflows/ui-shots.yml",
             b"tools/release/app-version.ps1", b"tools/release/package.ps1", b"tools/verify-pr.ps1",
+            b"tools/test-pipelines.py",
         ):
             suites.add("test_ci_policy")
         elif path.startswith(b".github/workflows/codex-review-"):
@@ -91,7 +97,8 @@ def classify(paths, deleted=False):
         or re.fullmatch(rb"\.agents/skills/[^/]+/SKILL\.md", p)
         for p in paths
     )
-    demo = bool(paths & {b"tools/demo.ps1", b"tools/tests/demo-reset.ps1"})
+    demo = bool(paths & {b"tools/demo.ps1", b"tools/dummy-game.ps1", b"tools/dummy-game-path.ps1",
+                         b"tools/tests/demo-reset.ps1"})
     formal, models = formal_models(paths)
     replay = formal and (not models or any(
         source.startswith("crates/core/") for model in models.split() for source in COVERAGE[model]
@@ -121,14 +128,9 @@ def classify(paths, deleted=False):
 
 def select(event, base):
     if event == "pull_request" and base:
-        diff = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--"],
-            stdout=subprocess.PIPE,
-        )
-        if diff.returncode == 0:
-            # Treat a rename as deletion + addition. Any deletion can break a local doc link.
-            fields = diff.stdout.split(b"\0")[:-1]
-            return classify(fields[1::2], deleted=b"D" in fields[::2])
+        changes = git_changes(base)
+        if changes is not None:
+            return classify([path for _, path in changes], deleted=any(s == b"D" for s, _ in changes))
     return classify(None)
 
 
