@@ -1676,6 +1676,23 @@ fn tab_scrolls_the_list_to_the_next_field() {
 }
 
 #[test]
+fn tab_scrolls_both_the_list_and_the_page_around_it_at_the_largest_font() {
+    let mut editor = Editor::open(Some(&long_lists()));
+    editor
+        .cx
+        .update(|_, cx| cx.global_mut::<Theme>().font_size = 48);
+    editor.cx.simulate_resize(gpui::size(px(1152.), px(768.)));
+    editor.cx.run_until_parked_with_frame();
+    editor.tab_from_name_to_value(px(10_000.));
+    let field = editor.bounds("search-value");
+    let page = editor.bounds("settings-content-scrollbar");
+    assert!(
+        field.top() >= page.top() && field.bottom() <= page.bottom(),
+        "{field:?} {page:?}"
+    );
+}
+
+#[test]
 fn save_button_stays_pinned_while_entries_scroll() {
     let mut editor = Editor::open_scrollable(&long_lists());
     let save = editor.bounds("search-save");

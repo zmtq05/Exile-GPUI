@@ -339,16 +339,19 @@ impl SettingsWindow {
             if self.feature_switch_focus.is_focused(window) {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
-            } else if let Some(bounds) = bounds {
-                let scroll = self.visible_page_scroll(cx);
-                let viewport = scroll.bounds();
-                let bottom = viewport.bottom() - self.message_band_height.get();
+            } else if let Some(mut visible) = bounds {
                 let margin = cx.global::<Theme>().px(6., window.scale_factor());
-                let shift = (viewport.top() + margin - bounds.top()).max(px(0.))
-                    + (bottom - margin - bounds.bottom()).min(px(0.));
-                if shift != px(0.) {
-                    scroll.set_offset(scroll.offset() + point(px(0.), shift));
-                    window.refresh();
+                for scroll in self.page_scrolls(cx) {
+                    let viewport = scroll.bounds();
+                    let bottom = viewport.bottom() - self.message_band_height.get();
+                    let shift = (viewport.top() + margin - visible.top()).max(px(0.))
+                        + (bottom - margin - visible.bottom()).min(px(0.));
+                    if shift != px(0.) {
+                        scroll.set_offset(scroll.offset() + point(px(0.), shift));
+                        window.refresh();
+                    }
+                    visible.origin.y += shift;
+                    visible = visible.intersect(&viewport);
                 }
                 if let Some(input) = self.focused_body_input(window, cx).cloned() {
                     input.update(cx, TextInput::reveal_caret);
@@ -357,12 +360,13 @@ impl SettingsWindow {
         }
     }
 
-    fn visible_page_scroll(&self, cx: &App) -> &gpui::ScrollHandle {
-        if self.section.get() == SettingsSection::SearchStrings && !self.is_finding(cx) {
-            self.search.page_scroll()
-        } else {
-            &self.content_scroll
-        }
+    fn page_scrolls(&self, cx: &App) -> impl Iterator<Item = &gpui::ScrollHandle> + use<'_> {
+        let search_page =
+            self.section.get() == SettingsSection::SearchStrings && !self.is_finding(cx);
+        search_page
+            .then(|| self.search.page_scroll())
+            .into_iter()
+            .chain([&self.content_scroll])
     }
 
     fn focused_body_input<'a>(
