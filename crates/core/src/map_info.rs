@@ -5,8 +5,11 @@ use std::sync::LazyLock;
 use aho_corasick::AhoCorasick;
 
 use crate::game::Game;
-use crate::item_info::{ModKind, mod_header};
-use crate::item_text::{ItemText, Rarity, starts_with_ignore_ascii_case, without_stash_notes};
+use crate::item_info::{ModKind, mod_header, strip_unscalable};
+use crate::item_text::{
+    ItemText, Rarity, is_item_status, is_unidentified, starts_with_ignore_ascii_case,
+    without_stash_notes,
+};
 use crate::number::leading_number;
 
 #[derive(
@@ -54,7 +57,7 @@ pub struct MatchedMod {
     pub label: &'static str,
     pub category: ModCategory,
     pub danger: ModDanger,
-    /// 이 규칙에 걸린 원문 줄. 한 규칙에 서로 다른 줄이 여럿 걸리면 줄바꿈으로 모두 잇는다.
+    /// 변경 불가 안내를 뺀 원문. 한 규칙에 걸린 서로 다른 줄을 줄바꿈으로 잇는다.
     pub raw_line: String,
 }
 
@@ -71,6 +74,7 @@ pub struct MapReport {
     pub waystone: Option<WaystoneRolls>,
     pub unidentified: bool,
     pub corrupted: bool,
+    /// 명시 속성 수. 머리줄이 없는 옛 복사 형식에서는 효과 줄 수다.
     pub explicit_lines: usize,
     pub mods: Vec<MatchedMod>,
     pub unknown_mods: Vec<String>,
@@ -1540,6 +1544,11 @@ fn is_poe1_reward_line(normalized: &str) -> bool {
     )
 }
 
+fn is_benign_implicit(normalized: &str) -> bool {
+    (normalized.starts_with("지역이") && normalized.ends_with("의영향을받음"))
+        || normalized.starts_with("areaisinfluencedby")
+}
+
 pub fn effective_danger(rule: &MapModRule, overrides: &MapModOverrides) -> ModDanger {
     overrides
         .get(rule.id)
@@ -1566,15 +1575,6 @@ fn is_usage(line: &str) -> bool {
     ]
     .iter()
     .any(|prefix| starts_with_ignore_ascii_case(line, prefix))
-}
-
-fn is_status(line: &str) -> bool {
-    let line = line.trim();
-    matches!(line, "미확인" | "타락" | "복제됨" | "분열됨")
-        || line.eq_ignore_ascii_case("unidentified")
-        || line.eq_ignore_ascii_case("corrupted")
-        || line.eq_ignore_ascii_case("mirrored")
-        || line.eq_ignore_ascii_case("split")
 }
 
 /// `지도 (7등급)`, `경로석 (15등급)`이나 `Waystone (Tier 15)`의 등급.
@@ -1663,19 +1663,18 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
         // 고유 지도는 모드와 사용 안내 사이에 별도의 플레이버 블록을 둔다.
         let flavor = item.rarity == Some(Rarity::Unique)
             && seen_explicit
-            && !block.iter().any(|line| is_status(line))
+            && !block.iter().any(|line| is_item_status(line.trim()))
             && blocks
                 .clone()
-                .find(|next| next.iter().any(|line| !is_status(line)))
+                .find(|next| next.iter().any(|line| !is_item_status(line.trim())))
                 .is_some_and(|next| next.first().is_some_and(|line| is_usage(line.trim())));
         if flavor {
             continue;
         }
-        let mut in_implicit_header = false;
-        let mut in_explicit_header = false;
+        let mut header = None;
         for &raw_line in block {
-            let line = raw_line.trim();
-            if line == "미확인" || line.eq_ignore_ascii_case("unidentified") {
+            let line = strip_unscalable(raw_line.trim());
+            if is_unidentified(line, "미확인") {
                 report.unidentified = true;
                 continue;
             }
@@ -1683,7 +1682,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                 report.corrupted = true;
                 continue;
             }
-            if is_status(line) {
+            if is_item_status(line) {
                 continue;
             }
             if is_usage(line) {
@@ -1739,6 +1738,8 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                     "아이템 레벨",
                     "monster level",
                     "몬스터 레벨",
+                    "more threads",
+                    "실낱 더 많음",
                     "지역 레벨",
                     "area level",
                     "quality",
@@ -1758,10 +1759,8 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                 .any(|header| label.eq_ignore_ascii_case(header)) => {}
                 _ => {
                     if let Some((kind, _)) = mod_header(line) {
-                        in_implicit_header = kind == ModKind::Implicit;
-                        // 고급 복사는 모드 하나에 머리줄 하나를 둔다. 여러 줄짜리 모드를 한 번만 센다.
-                        in_explicit_header = game == Game::Poe2 && !in_implicit_header;
-                        if in_explicit_header {
+                        header = Some(kind);
+                        if kind != ModKind::Implicit {
                             seen_explicit = true;
                             report.explicit_lines += 1;
                         }
@@ -1782,15 +1781,15 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                     if reward {
                         continue;
                     }
-                    let explicit = !in_implicit_header
+                    if header.is_none()
                         && !suffix.is_some_and(|suffix| {
                             ["implicit)", "enchant)"]
                                 .iter()
                                 .any(|tag| suffix.eq_ignore_ascii_case(tag))
                                 || suffix == "고정)"
                                 || suffix == "인챈트)"
-                        });
-                    if explicit && !in_explicit_header {
+                        })
+                    {
                         seen_explicit = true;
                         report.explicit_lines += 1;
                     }
@@ -1798,19 +1797,19 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                         .matcher
                         .find_overlapping_iter(&normalized)
                         .peekable();
-                    if matches.peek().is_none() {
-                        report
-                            .unknown_mods
-                            .push(raw_line.replace(['\r', '\n'], " "));
+                    let is_benign =
+                        header == Some(ModKind::Implicit) && is_benign_implicit(&normalized);
+                    if !is_benign && matches.peek().is_none() {
+                        report.unknown_mods.push(line.replace(['\r', '\n'], " "));
                     }
                     for found in matches {
                         let index = patterns.pattern_to_rule[found.pattern().as_usize()];
                         let rule = &rules[index];
                         match &mut matched[index] {
                             Some(modifier) => {
-                                if !modifier.raw_line.lines().any(|seen| seen == raw_line) {
+                                if !modifier.raw_line.lines().any(|seen| seen == line) {
                                     modifier.raw_line.push('\n');
-                                    modifier.raw_line.push_str(raw_line);
+                                    modifier.raw_line.push_str(line);
                                 }
                             }
                             None => {
@@ -1819,7 +1818,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                                     label: rule.label,
                                     category: rule.category,
                                     danger: rule.default_danger,
-                                    raw_line: raw_line.to_owned(),
+                                    raw_line: line.to_owned(),
                                 })
                             }
                         }

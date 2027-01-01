@@ -72,7 +72,7 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
         assert_eq!(report.quantity, Some(72));
         assert_eq!(report.rarity, Some(-5));
         assert_eq!(report.pack_size, Some(24));
-        assert_eq!(report.explicit_lines, 4);
+        assert_eq!(report.explicit_lines, 1);
         assert!(!report.unidentified);
         assert!(report.corrupted);
         assert_eq!(report.unknown_mods, ["새로운 모드: 알 수 없는 효과"]);
@@ -709,7 +709,7 @@ fn advanced_mod_kind_ignores_names_and_tags() {
         let map = parse_map(&map(), &clip, &settings).unwrap();
         let stone = parse_waystone(&waystone(), &clip, &settings).unwrap();
         let explicit = usize::from(kind != ModKind::Implicit);
-        assert_eq!(map.explicit_lines, 2 * explicit, "{header}");
+        assert_eq!(map.explicit_lines, explicit, "{header}");
         assert_eq!(stone.explicit_lines, explicit, "{header}");
     }
 }
@@ -770,7 +770,7 @@ Area contains a Mirror of Delirium
 Delirium Reward Type: Currency";
     let report = parse_map(&map(), clip, &settings).unwrap();
     assert!(report.unknown_mods.is_empty(), "{:?}", report.unknown_mods);
-    assert_eq!(report.explicit_lines, 9);
+    assert_eq!(report.explicit_lines, 2);
     let ids: Vec<_> = report.mods.iter().map(|modifier| modifier.id).collect();
     assert_eq!(
         ids,
@@ -1092,6 +1092,11 @@ fn kakao_advanced_copy_waystone_sample() {
     assert!(report.corrupted);
     assert_eq!(report.explicit_lines, 6, "모드 수를 센다");
     assert!(report.unknown_mods.is_empty());
+    let crit = report.mods.iter().find(|m| m.id == "poe2_crit").unwrap();
+    assert_eq!(
+        crit.raw_line,
+        "몬스터의 치명타 명중 확률 233(200-240)% 증가\n몬스터의 치명타 피해 보너스 +23(21-25)%"
+    );
     assert_eq!(
         report
             .mods
@@ -1130,6 +1135,101 @@ fn build_dependent_rules_name_existing_rules_of_their_game() {
         ids(Game::Poe2),
         ["poe2_less_cdr", "poe2_flask_charges", "poe2_less_curse"]
     );
+}
+
+#[test]
+fn kakao_330_map_counts_affixes_and_keeps_all_effects() {
+    let clip = r#"아이템 종류: 지도
+아이템 희귀도: 희귀
+천공인 샛길
+지도 (8등급)
+--------
+아틀라스 획득물: +81% (augmented)
+아이템 희귀도: +104% (augmented)
+몬스터 무리 규모: +31% (augmented)
+실낱 더 많음: +35% (augmented)
+--------
+아이템 레벨: 75
+--------
+몬스터 레벨: 75
+--------
+{ 고정 속성 부여 }
+지역이 태초자의 기억의 영향을 받음 — 변경이 불가능한 값
+--------
+{ 접두어 속성 부여 "쾌속의" (등급: 1) }
+몬스터의 이동 속도 26(25-30)% 증가
+몬스터의 공격 속도 35(35-45)% 증가
+몬스터의 시전 속도 35(35-45)% 증가
+{ 접두어 속성 부여 "불타는" — 피해, 물리, 원소, 화염 }
+몬스터가 104(90-110)%의 추가 물리 피해를 화염 속성으로 가함
+{ 접두어 속성 부여 "반사된" — 피해, 원소 }
+희귀 몬스터가 원소 가시를 보유하고 1500의 원소 피해 반사
+{ 접미어 속성 부여 "- 독액" (등급: 1) }
+몬스터의 공격 명중 시 중독 — 변경이 불가능한 값
+("중독"은 지속 카오스 피해를 가하며, 피해량은 해당 스킬의 기본 물리 및 카오스 피해에 의해 결정됩니다. 중독은 다회 적용될 시에 중첩됩니다.)
+몬스터의 모든 명중 피해가 중독 유발 가능
+몬스터의 중독 지속시간 100% 증가
+{ 접미어 속성 부여 "- 절연" — 원소, 화염, 냉기, 번개, 상태 이상 }
+몬스터가 70%의 확률로 원소 상태 이상 긴급회피
+(원소 상태 이상 - 점화, 그을림, 냉각, 동결, 허약, 감전, 활력 감소)
+{ 접미어 속성 부여 "- 덧없음" (등급: 1) }
+플레이어에게 적용되는 버프가 100% 더 빠르게 만료됨
+--------
+전용 지도 장치에서 이 아이템을 사용해 이 등급 이하의 지도 안으로 이동할 수 있습니다. 한 번만 사용할 수 있습니다."#;
+    let item = ItemText {
+        class: "MapKey".into(),
+        name: "천공인 샛길".into(),
+        base: Some("지도 (8등급)".into()),
+        item_level: Some(75),
+        ..map()
+    };
+    let report = parse_map(&item, clip, &MapInfoSettings::default()).unwrap();
+    assert_eq!((report.tier, report.atlas_loot), (Some(8), Some(81)));
+    assert_eq!(report.explicit_lines, 6, "{:?}", report.unknown_mods);
+    assert!(report.unknown_mods.is_empty(), "{:?}", report.unknown_mods);
+    let poison = report.mods.iter().find(|m| m.id == "poison_bleed").unwrap();
+    assert_eq!(
+        poison.raw_line,
+        "몬스터의 공격 명중 시 중독\n몬스터의 모든 명중 피해가 중독 유발 가능\n몬스터의 중독 지속시간 100% 증가"
+    );
+}
+
+#[test]
+fn kakao_threads_are_properties_and_implicit_dangers_still_match() {
+    let clip = "More Threads: +35% (augmented)
+--------
+{ Implicit Modifier }
+Area is influenced by The Originator's Memory — Unscalable Value
+Area contains unknown implicit hazard
+Monsters reflect 18% of Elemental Damage — Unscalable Value
+--------
+Unknown explicit effect
+Unknown effect (enchant)";
+    let report = parse_map(&map(), clip, &MapInfoSettings::default()).unwrap();
+    assert_eq!(
+        report.unknown_mods,
+        [
+            "Area contains unknown implicit hazard",
+            "Unknown explicit effect",
+            "Unknown effect (enchant)",
+        ]
+    );
+    assert_eq!(report.explicit_lines, 1);
+    assert_eq!(report.mods[0].id, "reflect_ele");
+    assert_eq!(
+        report.mods[0].raw_line,
+        "Monsters reflect 18% of Elemental Damage"
+    );
+}
+
+#[test]
+fn kakao_tiered_unidentified_waystone_is_a_status() {
+    for status in ["미확인 (2등급)", "Unidentified (Tier 2)"] {
+        let report = parse_waystone(&waystone(), status, &MapInfoSettings::default()).unwrap();
+        assert!(report.unidentified, "{status}");
+        assert_eq!(report.explicit_lines, 0);
+        assert!(report.unknown_mods.is_empty());
+    }
 }
 
 /// 3.30 지도는 등급 줄이 없고 기본 유형 이름에 등급이 있다.

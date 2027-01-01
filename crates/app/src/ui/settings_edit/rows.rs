@@ -1378,12 +1378,8 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
             "게임 안에서 한 줄을 바로 적습니다. 글자와 숫자, 문장 부호를 입력할 수 있습니다. 숫자패드의 숫자와 소수점은 Num Lock을 켜야 입력되며, 꺼져 있으면 게임에 전달됩니다."
         }
         MapEventHideout => "은신처 감지 10초 뒤에도 같은 맵에 있으면 알립니다.",
-        MapEventInfamous => {
-            "맵에 악명 높은 용병이 나오면 알립니다. 한국어 게임 문구로 감지하며 실제 게임에서는 아직 확인하지 못했습니다."
-        }
-        MapEventGraftblood => {
-            "벌레집 피가 거의 차면 알립니다. 한국어 게임 문구로 감지하며 실제 게임에서는 아직 확인하지 못했습니다."
-        }
+        MapEventInfamous => "맵에서 악명 높은 용병이 처음 말을 걸면 알립니다.",
+        MapEventGraftblood => "벌레집 피가 거의 차거나 가득 차면 알립니다.",
         MapEventNoticeSecs => "알림은 게임 화면 위쪽 가운데에 큰 글자로 뜹니다.",
         StashNinjaOpenBreachTab
         | StashNinjaOpenDeliriumTab

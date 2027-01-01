@@ -237,6 +237,37 @@ fn version_of(exe: &Path) -> String {
     String::from_utf8(output.stdout).unwrap().trim_end().into()
 }
 
+fn stage_for_running_swap(
+    app: &Install,
+    server: &Server,
+    folder: &AppFolder,
+    zip: &[u8],
+) -> &'static str {
+    if exile_core::patch::PatchVersion::parse(NEW).is_ok() {
+        assert_eq!(
+            app.update(server),
+            AppUpdateState::Ready {
+                version: NEW.into()
+            }
+        );
+        assert_eq!(
+            server.paths.lock().unwrap()[..],
+            [MANIFEST.to_owned(), format!("/download/v{NEW}/app.zip")]
+        );
+        return NEW;
+    }
+    assert_eq!(
+        app.update(server),
+        AppUpdateState::CheckFailed("앱 릴리스 정보 형식이 올바르지 않습니다".into())
+    );
+    assert_eq!(server.paths.lock().unwrap()[..], [MANIFEST]);
+    let update = folder.begin().unwrap();
+    fs::write(update.zip(), zip).unwrap();
+    update.unpack().unwrap();
+    update.finish("99.0.0").unwrap();
+    "99.0.0"
+}
+
 #[test]
 fn verified_release_replaces_a_running_exe() {
     // 복사본은 부모가 표준 입력을 닫을 때까지 실행 중인 구버전 역할을 한다.
@@ -254,24 +285,16 @@ fn verified_release_replaces_a_running_exe() {
         .spawn()
         .unwrap();
 
-    let server = Server::start(Release::new(NEW, package(&new_exe())));
-    assert_eq!(
-        app.update(&server),
-        AppUpdateState::Ready {
-            version: NEW.into()
-        }
-    );
-    assert_eq!(
-        server.paths.lock().unwrap()[..],
-        [MANIFEST.to_owned(), format!("/download/v{NEW}/app.zip")]
-    );
-
+    let zip = package(&new_exe());
+    let server = Server::start(Release::new(NEW, zip.clone()));
     let folder = app.source(&server).folder;
+    let staged_version = stage_for_running_swap(&app, &server, &folder, &zip);
+
     let swap = folder.apply_staged("0.0.1").unwrap().unwrap();
     assert!(running.try_wait().unwrap().is_none());
     assert_eq!(version_of(swap.exe()), format!("exile-gpui {NEW}"));
     swap.finish().unwrap();
-    assert!(folder.apply_staged(NEW).unwrap().is_none());
+    assert!(folder.apply_staged(staged_version).unwrap().is_none());
 
     drop(running.stdin.take());
     assert!(running.wait().unwrap().success());

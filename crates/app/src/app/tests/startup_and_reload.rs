@@ -886,19 +886,38 @@ fn older_packs_warn_about_missing_item_links() {
 
 #[test]
 fn failed_app_swap_discards_the_update_only_while_the_app_can_start_again() {
-    for exe_left in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = AppFolder::new(dir.path().join("앱.exe"));
+    let stage_broken_update = |folder: &AppFolder, dir: &Path, exe_left: bool| {
         let update = folder.begin().unwrap();
         let new_exe = update.exe();
         std::fs::write(&new_exe, "new").unwrap();
         update.finish("99999.0.0").unwrap();
         if exe_left {
-            std::fs::rename(&new_exe, dir.path().join("missing.exe")).unwrap();
+            std::fs::rename(&new_exe, dir.join("missing.exe")).unwrap();
             std::fs::write(folder.exe(), "old").unwrap();
         }
+        new_exe
+    };
 
-        let notice = super::switch_to_staged(&folder, None).unwrap_err();
+    for exe_left in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = AppFolder::new(dir.path().join("앱.exe"));
+        let mut new_exe = stage_broken_update(&folder, dir.path(), exe_left);
+
+        let notice = if exile_core::patch::PatchVersion::parse(env!("CARGO_PKG_VERSION")).is_ok() {
+            super::switch_to_staged(&folder, None).unwrap_err()
+        } else {
+            assert_eq!(super::switch_to_staged(&folder, None), Ok(false));
+            assert!(!new_exe.parent().unwrap().exists());
+            if exe_left {
+                std::fs::remove_file(dir.path().join("missing.exe")).unwrap();
+            }
+            new_exe = stage_broken_update(&folder, dir.path(), exe_left);
+            let error = folder.apply_staged("0.0.1").unwrap_err();
+            if folder.exe().is_file() {
+                folder.discard_staged().unwrap();
+            }
+            super::swap_failed(&folder, &error)
+        };
 
         assert_eq!(new_exe.parent().unwrap().exists(), !exe_left);
         let detail = notice.detail.unwrap_or_default();

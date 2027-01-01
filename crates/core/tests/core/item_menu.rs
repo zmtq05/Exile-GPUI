@@ -129,6 +129,7 @@ fn fixture(version: u8) -> DataPack {
             ("Amulet", "Lone Antler Talisman", "외뿔 부적"),
             ("AnimalCharm", "Lupine Charm", "늑대 부적"),
             ("DivinationCard", "The Sigil", "부적"),
+            ("DivinationCard", "Prejudice", "편견"),
         ] {
             bases.insert(ko.to_owned(), json!({"class":class, "en":en, "ko":ko, "armour":class=="Gloves", "evasion":class=="Gloves", "energy_shield":false}));
         }
@@ -872,15 +873,109 @@ fn foil_unique_map_reward_single_wiki() {
     );
 }
 #[test]
-fn inscribed_ultimatum_only_general_entries() {
-    let plain = menu("기타 지도 아이템", "일반", "새겨진 결전", "");
-    let m = menu(
-        "기타 지도 아이템",
-        "일반",
-        "새겨진 결전",
-        "필요한 대가: 투명 성유\n보상: 빈 홈 반지",
+fn inscribed_ultimatum_kakao_330() {
+    let clip = "아이템 종류: 기타 지도 아이템\n아이템 희귀도: 화폐\n새겨진 결전\n--------\n도전: 두름돌 안에 서기\n지역 레벨: 81\n필요한 대가: 편견 x4개\n보상: 소모되는 점술 카드 2배";
+    let item = parse(clip, &PACK).unwrap();
+    assert_eq!(item.base.as_deref(), Some("새겨진 결전"));
+    assert_eq!(item.class.as_str(), "MiscMapItem");
+    let m = build(&item, clip, &PACK);
+    assert_eq!(labels(&m), ["위키(영문): 새겨진 결전", "위키(영문): 편견"]);
+    link(
+        &m,
+        "위키(영문): 새겨진 결전",
+        "https://www.poewiki.net/wiki/Inscribed_Ultimatum",
+        None,
     );
-    assert_eq!(m, plain);
+    link(
+        &m,
+        "위키(영문): 편견",
+        "https://www.poewiki.net/wiki/Prejudice",
+        None,
+    );
+}
+
+fn ultimatum(props: &str) -> ItemMenu {
+    menu("기타 지도 아이템", "화폐", "새겨진 결전", props)
+}
+
+#[test]
+fn inscribed_ultimatum_pairs_specific_items() {
+    let m = ultimatum("필요한 대가: 저주 장갑 X10개\n보상: 마법사의 피 x4");
+    assert_eq!(
+        labels(&m),
+        [
+            "위키(영문): 새겨진 결전",
+            "위키(영문): 저주 장갑 / 마법사의 피"
+        ]
+    );
+    assert_eq!(
+        m.entries[1].urls,
+        [
+            "https://www.poewiki.net/wiki/Grasp",
+            "https://www.poewiki.net/wiki/Mageblood"
+        ]
+    );
+    assert_eq!(m.entries[1].clipboard_after, None);
+}
+
+#[test]
+fn inscribed_ultimatum_currency_doubling_skips_both_items() {
+    for props in [
+        "필요한 대가: 편견 x4개\n보상: 소모되는 화폐 2배",
+        "Requires Sacrifice: Prejudice x4\nReward: Double sacrificed Currency",
+    ] {
+        assert_eq!(labels(&ultimatum(props)), ["위키(영문): 새겨진 결전"]);
+    }
+}
+
+#[test]
+fn inscribed_ultimatum_unknown_sacrifice_keeps_reward() {
+    let m = ultimatum("필요한 대가: 알 수 없는 물건\n보상: 마법사의 피");
+    assert_eq!(
+        labels(&m),
+        ["위키(영문): 새겨진 결전", "위키(영문): 마법사의 피"]
+    );
+    link(
+        &m,
+        "위키(영문): 마법사의 피",
+        "https://www.poewiki.net/wiki/Mageblood",
+        None,
+    );
+}
+
+#[test]
+fn inscribed_ultimatum_english_reward_uses_pack_spelling() {
+    let m = ultimatum("Requires Sacrifice: Unknown\nREWARD: mageblood x10");
+    assert_eq!(
+        labels(&m),
+        ["위키(영문): 새겨진 결전", "위키(영문): mageblood"]
+    );
+    link(
+        &m,
+        "위키(영문): mageblood",
+        "https://www.poewiki.net/wiki/Mageblood",
+        None,
+    );
+}
+
+#[test]
+fn inscribed_ultimatum_deduplicates_by_wiki_target() {
+    let m = ultimatum("REQUIRES SACRIFICE: Prejudice X4\r\nREWARD: 편견");
+    assert_eq!(
+        labels(&m),
+        ["위키(영문): 새겨진 결전", "위키(영문): Prejudice"]
+    );
+    link(
+        &m,
+        "위키(영문): Prejudice",
+        "https://www.poewiki.net/wiki/Prejudice",
+        None,
+    );
+}
+
+#[test]
+fn inscribed_ultimatum_without_sacrifice_keeps_general_entries() {
+    let m = ultimatum("");
     assert_eq!(
         labels(&m),
         ["위키(영문): 새겨진 결전", "위키(영문): 기타 지도 아이템"]
@@ -980,6 +1075,7 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
     pack.meta.game = exile_core::game::Game::Poe2;
     for (id, en, ko) in [
         ("Crossbow", "Crossbows", "쇠뇌"),
+        ("Staff", "Staves", "지팡이"),
         ("TowerShield", "Tower Shields", "거대 방패"),
         ("SoulCore", "Augment", "증강물"),
         ("LifeFlask", "Life Flasks", "생명력 플라스크"),
@@ -994,6 +1090,7 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
     }
     let mut bases = serde_json::Map::new();
     for (class, en, ko, armour, energy_shield) in [
+        ("Body Armour", "Sample Armour", "비겁자 방어구", true, false),
         (
             "Body Armour",
             "Runemastered Grasping Mail",
@@ -1104,6 +1201,60 @@ fn exile_core_file_hash(bytes: &[u8]) -> String {
 
 fn poe2_menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
     menu_in(&POE2, class, rarity, header, props)
+}
+
+#[test]
+fn kakao_poe2_tiered_unidentified_staff_uses_the_single_name_as_base() {
+    let clip = "아이템 종류: 지팡이
+아이템 희귀도: 희귀
+차임벨 지팡이
+--------
+요구 사항: 46 지능
+--------
+아이템 레벨: 80
+--------
+스킬 부여: 18레벨 힘의 부적
+--------
+미확인 (2등급)";
+    let item = parse(clip, &POE2).unwrap();
+    assert_eq!(
+        (item.unidentified, item.base.as_deref()),
+        (Some(true), Some("차임벨 지팡이"))
+    );
+    assert_eq!(item.item_level, Some(80));
+    for other in ["Unidentified (Tier 2)", "미확인 (3등급)"] {
+        let item = parse(&clip.replace("미확인 (2등급)", other), &POE2).unwrap();
+        assert_eq!(item.unidentified, Some(true));
+    }
+    for other in ["미확인 보상", "미확인 (2등급) 아이템", "미확인 ("] {
+        let item = parse(&clip.replace("미확인 (2등급)", other), &POE2).unwrap();
+        assert_eq!(item.unidentified, Some(false));
+    }
+}
+
+#[test]
+fn kakao_poe2_magic_and_unique_names() {
+    for (class, rarity, name, base) in [
+        (
+            "갑옷",
+            "마법",
+            "공격자의 비겁자 방어구 - 번개",
+            "비겁자 방어구",
+        ),
+        (
+            "허리띠",
+            "고유",
+            "어둠에 대한 경외\n섬세한 허리띠",
+            "섬세한 허리띠",
+        ),
+    ] {
+        let clip = format!(
+            "아이템 종류: {class}\n아이템 희귀도: {rarity}\n{name}\n--------\n아이템 레벨: 80"
+        );
+        let item = parse(&clip, &POE2).unwrap();
+        assert_eq!(item.name, name.lines().next().unwrap());
+        assert_eq!(item.base.as_deref(), Some(base));
+    }
 }
 
 #[test]
@@ -1390,6 +1541,9 @@ fn poe2_augment_keeps_tier_prefix_even_when_it_matches_quality() {
 #[test]
 fn poe2_augment_unknown_bases_use_only_the_matching_family() {
     for (name, label, page) in [
+        ("상위 영감 룬", "위키(영문): 룬", "Rune"),
+        ("잔티피의 영혼 핵", "위키(영문): 영혼핵", "Soul_core"),
+        ("올빼미 우상", "위키(영문): 우상", "Idol"),
         ("지콰니의 영혼 핵", "위키(영문): 영혼핵", "Soul_core"),
         ("견본 영혼핵", "위키(영문): 영혼핵", "Soul_core"),
         ("멧돼지 우상", "위키(영문): 우상", "Idol"),

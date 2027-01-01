@@ -41,6 +41,7 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 ## Coverage Record
 
+- `ui/settings_edit/rows.rs`의 악명 높은 용병과 벌레집 피 툴팁은 로그 감지 조건만 설명한다. 설정값 편집과 저장, 닫기 전이는 그대로다.
 - 현재 기준은 `9cef00be2d15`이다.
 - 이전 기준 커밋은 `b8c3b2ae`이다. `121b4834..b8c3b2ae`에서 매니페스트 39개 경로(앱 37개, 코어 2개)를 대상으로 `git log`를 집계한 결과 64개 커밋에서 34개 파일이 바뀌었다.
 - 추가한 다섯 경로에서 저장·종료 규칙에 영향을 주는 변경을 대조했다. 세 코디네이터 파일의 저장 결과 전달과 재시작 실패 처리, `ui/notepad`의 메모·빠른 메모 종료 판정, `map_tracker`의 메모 중복·용량 검사를 아래에서 다룬다. `NoteRevisionSafety`는 삽입과 일괄 삭제에서 거절 시 버전 유지, 두 조건 일치 시에만 삭제를 검사한다. 메모 시계 동작은 Rust의 `clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits`가 확인한다.

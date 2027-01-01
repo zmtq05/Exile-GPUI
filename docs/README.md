@@ -31,5 +31,4 @@
 
 ## 남은 설계 (`designs/`)
 
-- [PoE2 남은 작업](designs/2026-12-01-poe2.md)
 - [아이템 정보 남은 설계](designs/2026-12-16-item-info.md)
