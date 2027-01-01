@@ -2,7 +2,7 @@ use exile_core::notepad::{self, ActiveAlarm, NotepadStore, SavedTimer};
 use gpui::{prelude::*, *};
 
 use super::{
-    page_hold::{PageHoldButton, hold_button},
+    page_hold::{PageHoldButton, below_list, hold_button},
     qol::{enter_button, guard_paste, page_button, paste_blocks_submit, save_notes},
     undo::deleted_line,
 };
@@ -370,7 +370,7 @@ impl Render for TimerList {
                 .capture_any_mouse_down(guard_paste(cx, Self::inputs)),
             );
         rows.push(add);
-        let restore = div().flex().justify_end().child(hold_button(
+        let restore = below_list(hold_button(
             &self.reset_hold,
             PageHoldButton {
                 target: (),

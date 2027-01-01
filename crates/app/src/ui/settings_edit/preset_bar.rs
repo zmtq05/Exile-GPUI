@@ -206,6 +206,27 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    pub(in crate::ui::settings_window) fn active_preset_to_reset(
+        &self,
+        kind: PresetKind,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let model = self.presets.read(cx);
+        let view = kind.view(model);
+        let active = view.chips.into_iter().find(|chip| chip.active)?.id;
+        (view.writable && kind.can_reset(model, &active)).then_some(active)
+    }
+
+    pub(in crate::ui::settings_window) fn reset_active_preset(
+        &mut self,
+        kind: PresetKind,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.active_preset_to_reset(kind, cx) {
+            self.edit_preset(kind, cx, |model| kind.reset(model, &id));
+        }
+    }
+
     pub(in crate::ui::settings_window) fn active_preset_error(
         &self,
         cx: &gpui::App,
@@ -347,13 +368,11 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let tabs = [self.preset_tabs(kind, scale, cx)];
-        widgets::settings_section(
-            kind.title(),
-            tabs.into_iter().chain(rows),
-            cx.global::<Theme>(),
-            scale,
-        )
-        .debug_selector(move || format!("settings-preset-{}-card", kind.slug()))
+        let theme = cx.global::<Theme>();
+        let card = widgets::settings_box(theme, scale)
+            .child(self.preset_tabs(kind, scale, cx))
+            .children(rows);
+        widgets::settings_section(kind.title(), [card], theme, scale)
+            .debug_selector(move || format!("settings-preset-{}-card", kind.slug()))
     }
 }

@@ -1811,28 +1811,6 @@ fn invalid_prefix_during_save_preserves_submitted_number() {
     std::fs::remove_file(path).unwrap();
 }
 
-#[test]
-fn invalid_prefix_color_stays_out_of_the_file() {
-    let mut app = TestAppContext::single();
-    let (path, settings, session) = setup(&mut app, "invalid-color", |_| Ok(()));
-    let handle = open_window(&mut app, &settings, &session);
-    let cx = &mut VisualTestContext::from_window(*handle, &app);
-    let key = SettingKey::RuneNinjaColorHigh;
-    let input = handle
-        .read_with(cx, |view, _| view.edit_input(key).unwrap().clone())
-        .unwrap();
-    for text in ["112233", "1122334"] {
-        input.update(cx, |input, cx| input.set_text(text, cx));
-        cx.run_until_parked();
-    }
-    cx.advance_clock(std::time::Duration::from_millis(500));
-    cx.run_until_parked();
-    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(key.text(&saved), key.text(&Settings::default()));
-    assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "1122334");
-    std::fs::remove_file(path).unwrap();
-}
-
 #[gpui::test]
 fn rc01_quit_retries_failed_settings_live_and_search_writes(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "failed-quit", |_| panic!("quit must not restart"));
@@ -6788,7 +6766,7 @@ level = { min = 1, max = 21 }
             assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
         }
         assert_eq!(view.notes.read(cx).inputs().len(), 2);
-        assert!(inputs.contains(&view.note_color_input));
+        assert!(inputs.contains(&view.color_input));
     });
     let finder = view.read_with(cx, |view, _| view.finder.input.clone());
     assert!(inputs.contains(&finder));

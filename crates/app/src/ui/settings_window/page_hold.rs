@@ -7,7 +7,7 @@ use gpui::{
 
 use super::{
     SettingsWindow,
-    editing::{SearchAction, SearchEdit},
+    editing::{PresetKind, SearchAction, SearchEdit},
 };
 use crate::ui::{
     theme::Theme,
@@ -18,6 +18,7 @@ use crate::ui::{
 pub(super) enum PageHold {
     Hotkeys,
     RuneRules,
+    MapMods,
     /// 저장하지 않은 정규식 편집을 버리고 파일을 다시 읽는다.
     ReloadSearch,
     /// 저장하지 않은 정규식 편집까지 버리고 파일을 읽었을 때의 목록으로 돌아간다.
@@ -42,7 +43,7 @@ impl SettingsWindow {
         match self.page_hold.target() {
             // 다시 읽기와 되돌리기는 고정된 바닥줄에 있다.
             Some(PageHold::ReloadSearch | PageHold::RevertSearch) | None => false,
-            Some(PageHold::Hotkeys | PageHold::RuneRules) => {
+            Some(PageHold::Hotkeys | PageHold::RuneRules | PageHold::MapMods) => {
                 self.page_hold_scroll_y != self.page_scroll_y()
             }
         }
@@ -71,6 +72,7 @@ impl SettingsWindow {
         confirmed: |view, target, window, cx| match target {
             PageHold::Hotkeys => view.restore_default_hotkeys(cx),
             PageHold::RuneRules => view.restore_default_rune_rules(cx),
+            PageHold::MapMods => view.reset_active_preset(PresetKind::MapMods, cx),
             PageHold::ReloadSearch => view.search_action(SearchAction::Reload, window, cx),
             PageHold::RevertSearch => view.search_action(SearchEdit::Revert, window, cx),
         },
@@ -105,6 +107,10 @@ pub(super) struct PageHoldButton<T> {
     pub(super) label: &'static str,
     pub(super) id: SharedString,
     pub(super) enabled: bool,
+}
+
+pub(super) fn below_list(button: Div) -> Div {
+    div().flex().justify_end().child(button)
 }
 
 /// 길게 눌러야 실행하는 빨간 단추.

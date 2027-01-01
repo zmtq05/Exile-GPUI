@@ -191,7 +191,7 @@ impl SettingsWindow {
                 | Layer::AreaPicker
                 | Layer::CharacterModal
                 | Layer::FontList
-                | Layer::NoteColor
+                | Layer::ColorCode
                 | Layer::PriceLeagues
                 | Layer::PresetDraft,
             )
@@ -788,6 +788,6 @@ impl Render for SettingsWindow {
             .children(self.character_modal(window, scale, cx))
             .children(self.layer_backdrop(cx))
             .children(context_menu)
-            .children(self.render_note_color_popup(scale, cx))
+            .children(self.render_color_popup(scale, cx))
     }
 }

@@ -182,11 +182,11 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     let add = cx.debug_bounds("character-add-guide").unwrap();
     assert!(
         cx.debug_bounds("character-slot-2").unwrap().bottom() <= card.top()
-            && card.contains(
-                &cx.debug_bounds("character-conditions-section")
-                    .unwrap()
-                    .center()
-            )
+            && cx
+                .debug_bounds("character-conditions-section")
+                .unwrap()
+                .top()
+                >= card.bottom()
             && add.top() >= cx.debug_bounds("character-slot-2").unwrap().bottom()
             && add.bottom() <= card.top()
     );

@@ -6,8 +6,9 @@ use gpui::{prelude::*, *};
 use std::collections::BTreeMap;
 
 use super::{
+    color_palette::{ColorPalette, ColorPick, ColorUse},
     editing::{setting_label, with_help},
-    qol::{NoteColor, note_input, note_tab_title, save_notes},
+    qol::{note_input, note_tab_title, save_notes},
 };
 use crate::ui::{
     notepad::QolModel,
@@ -24,7 +25,7 @@ pub(super) enum NoteEditorEvent {
         position: Point<Pixels>,
     },
     PickColor {
-        target: NoteColor,
+        target: ColorUse,
         position: Point<Pixels>,
     },
 }
@@ -135,18 +136,13 @@ impl NoteEditor {
         }
     }
 
-    pub(super) fn set_color(
-        &mut self,
-        target: NoteColor,
-        rgb: Option<u32>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn set_color(&mut self, target: ColorUse, rgb: Option<u32>, cx: &mut Context<Self>) {
         let Some(body) = self.inputs.get(1).cloned() else {
             return;
         };
         match target {
-            NoteColor::Text => body.update(cx, |body, cx| body.recolor(rgb, cx)),
-            NoteColor::Background => {
+            ColorUse::Text => body.update(cx, |body, cx| body.recolor(rgb, cx)),
+            ColorUse::Background => {
                 if self.edit(cx, |notes| notes.set_tab_background(rgb)) {
                     body.update(cx, |body, cx| body.set_background(rgb, cx));
                 }
@@ -227,91 +223,31 @@ impl NoteEditor {
         }
     }
 
-    /// `기본`, 바로 고르는 색, `다른 색`을 한 줄에 두고 지금 색에 테두리를 두른다.
-    /// `current`가 없으면 고른 글자의 색이 섞여 있다.
     fn color_row(
         &self,
-        target: NoteColor,
+        target: ColorUse,
         current: Option<Option<u32>>,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let (label, help, slug, palette) = match target {
-            NoteColor::Text => (
+        let (label, help, slug) = match target {
+            ColorUse::Text => (
                 "글자색",
                 Some(
                     "색을 누르면 선택한 글자의 색이 바뀝니다. 선택하지 않으면 커서 위치부터 적용됩니다.",
                 ),
                 "text",
-                theme::NOTE_TEXT_COLORS,
             ),
-            NoteColor::Background => ("배경색", None, "bg", theme::NOTE_BACKGROUNDS),
+            ColorUse::Background => ("배경색", None, "bg"),
         };
-        let mark = |cell: Stateful<Div>, name: &str, marked: bool| {
-            let selector = format!("qol-{slug}-color-{name}-current");
-            div()
-                .p(theme::px(1., scale))
-                .border(theme::px(2., scale))
-                .rounded(theme.radius(theme::Radius::Key, scale))
-                .border_color(if marked {
-                    theme.colors.accent.into()
-                } else {
-                    gpui::transparent_black()
-                })
-                .when(marked, |mark| mark.debug_selector(move || selector))
-                .child(cell)
+        let palette = ColorPalette {
+            id: format!("qol-{slug}-color"),
+            color_use: target,
+            current,
+            enabled: true,
+            keeps_editor_focus: true,
         };
-        let cell = || {
-            div()
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(theme.px(20., scale))
-                .rounded(theme.radius(theme::Radius::Key, scale))
-                .bg(theme.colors.settings_control)
-                .text_size(theme.px(theme::TEXT_SUB, scale))
-        };
-        let word = |label: &'static str| {
-            cell()
-                .px(theme.px(6., scale))
-                .text_color(theme.colors.muted_text)
-                .hover(|style| style.bg(theme.colors.settings_control_hover))
-                .child(label)
-        };
-        let default_id = format!("qol-{slug}-color-default");
-        let other_id = format!("qol-{slug}-color-other");
-        let default = word("기본")
-            .debug_selector({
-                let id = default_id.clone();
-                move || id
-            })
-            .pressable(
-                SharedString::from(default_id),
-                true,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_color(target, None, cx);
-                }),
-            );
-        let other = word("다른 색")
-            .debug_selector({
-                let id = other_id.clone();
-                move || id
-            })
-            .pressable(
-                SharedString::from(other_id),
-                true,
-                cx.listener(move |_, event: &ClickEvent, _, cx| {
-                    cx.emit(NoteEditorEvent::PickColor {
-                        target,
-                        position: event.position(),
-                    });
-                }),
-            );
-        let custom = current
-            .flatten()
-            .is_some_and(|color| !palette.contains(&color));
         div()
             .flex()
             .items_center()
@@ -324,30 +260,14 @@ impl NoteEditor {
                     .text_color(theme.colors.muted_text)
                     .child(setting_label(label, help, theme, scale)),
             )
-            .child(mark(default, "default", current == Some(None)))
-            .children(palette.map(|rgb| {
-                let name = notepad::hex_label(rgb);
-                let id = format!("qol-{slug}-color-{name}");
-                let swatch = cell()
-                    .w(theme.px(20., scale))
-                    .map(|cell| match target {
-                        NoteColor::Text => cell.text_color(gpui::rgb(rgb)).child("가"),
-                        NoteColor::Background => cell.bg(gpui::rgb(rgb)),
-                    })
-                    .debug_selector({
-                        let id = id.clone();
-                        move || id
-                    })
-                    .pressable(
-                        SharedString::from(id),
-                        true,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_color(target, Some(rgb), cx);
-                        }),
-                    );
-                mark(swatch, &name, current == Some(Some(rgb)))
-            }))
-            .child(mark(other, "other", custom))
+            .child(
+                palette.render(scale, cx, move |this, pick, _, cx| match pick {
+                    ColorPick::Set(rgb) => this.set_color(target, rgb, cx),
+                    ColorPick::Other(position) => {
+                        cx.emit(NoteEditorEvent::PickColor { target, position });
+                    }
+                }),
+            )
     }
 
     fn tabs(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -456,14 +376,9 @@ impl NoteEditor {
                 div()
                     .flex()
                     .flex_col()
-                    .child(self.color_row(
-                        NoteColor::Text,
-                        body.read(cx).current_color(),
-                        scale,
-                        cx,
-                    ))
+                    .child(self.color_row(ColorUse::Text, body.read(cx).current_color(), scale, cx))
                     .child(
-                        self.color_row(NoteColor::Background, Some(background), scale, cx)
+                        self.color_row(ColorUse::Background, Some(background), scale, cx)
                             .when_some(tab.background.clone(), |row, hex| {
                                 row.debug_selector(move || format!("qol-bg-color-saved:{hex}"))
                             }),

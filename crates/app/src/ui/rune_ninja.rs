@@ -145,17 +145,17 @@ fn badge_spans(h: u32, rows: &[PricedRow]) -> Vec<(u32, u32)> {
         .collect()
 }
 
-pub(super) struct PriceColors {
-    pub(super) high: gpui::Rgba,
-    pub(super) stack: gpui::Rgba,
-    pub(super) unknown: gpui::Rgba,
+struct PriceColors {
+    high: gpui::Rgba,
+    stack: gpui::Rgba,
+    unknown: gpui::Rgba,
     previous: gpui::Rgba,
     no_price: gpui::Rgba,
     text: gpui::Rgba,
 }
 
 impl PriceColors {
-    pub(super) fn new(settings: &RuneNinjaSettings, colors: &theme::Palette) -> Self {
+    fn new(settings: &RuneNinjaSettings, colors: &theme::Palette) -> Self {
         let custom = |value: &str| parse_hex_rgb(value).map(theme::color);
         let unknown = custom(&settings.color_unknown);
         Self {

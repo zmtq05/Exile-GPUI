@@ -46,12 +46,6 @@ fn input_keys() -> impl Iterator<Item = (SettingKey, bool)> {
     PATHS
         .map(|(key, ..)| key)
         .into_iter()
-        .chain(
-            SettingKey::THEME_COLOR_GROUPS
-                .into_iter()
-                .flatten()
-                .copied(),
-        )
         .chain(ListDraft::ALL.map(ListDraft::key))
         .map(|key| (key, false))
         .chain(
@@ -494,22 +488,6 @@ impl SettingsEdits {
         if switch == RuneNinjaEnabled {
             self.field_mut(RuneNinjaAutocorrect)
                 .reset(String::new(), cx);
-            self.reset_texts(&SettingKey::RUNE_NINJA_COLORS, cx);
-        } else if switch == StashNinjaEnabled {
-            self.reset_texts(&SettingKey::STASH_NINJA_COLORS, cx);
-        }
-    }
-
-    /// 북마크를 켠 탭이 없어져 감춰지는 북마크 색 입력을 마지막 유효값으로 되돌린다.
-    pub(super) fn reset_stash_bookmark_colors(&mut self, cx: &mut Context<SettingsWindow>) {
-        self.reset_texts(&SettingKey::STASH_BOOKMARK_COLORS, cx);
-    }
-
-    fn reset_texts(&mut self, keys: &[SettingKey], cx: &mut Context<SettingsWindow>) {
-        for &key in keys {
-            let text = key.text(self.pending.pending()).to_owned();
-            self.set(key, PendingValue::Text(text.clone()));
-            self.field_mut(key).reset(text, cx);
         }
     }
 
@@ -718,13 +696,6 @@ fn focus_input_order_is_unique() {
             GuideDir,
             GameDir,
             LogFile,
-            RuneNinjaColorHigh,
-            RuneNinjaColorStack,
-            RuneNinjaColorUnknown,
-            StashNinjaTextColor,
-            StashNinjaBackgroundColor,
-            StashNinjaBookmarkTextColor,
-            StashNinjaBookmarkBackgroundColor,
             GameExeNames,
             RuneNinjaAutocorrect,
             OmniLongPressMs,

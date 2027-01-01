@@ -2,6 +2,8 @@ use crate::ui::settings_window::finder_routes::shown_in_game;
 use crate::ui::settings_window::{ButtonPress, page_hold::PageHold, undo::TextList};
 use crate::ui::widgets::Pressable as _;
 use exile_core::game::Game;
+use exile_core::notepad::hex_label;
+use exile_core::rune_ninja::parse_hex_rgb;
 use exile_core::settings::{
     Feature, FieldError, HotkeyTarget, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey,
     SettingKey::*, VendorAlert as VendorAlertMode, binding_label,
@@ -9,7 +11,12 @@ use exile_core::settings::{
 use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 
 use super::{
-    super::{SettingsSection, SettingsWindow, live_number::LiveNumber},
+    super::{
+        SettingsSection, SettingsWindow,
+        color_palette::{ColorPalette, ColorPick, ColorUse},
+        live_number::LiveNumber,
+        qol::ColorTarget,
+    },
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
     LOOKAHEAD, NumberField, PACK_PATH, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, chat_group_title,
     reorder::{self, DraggedRow},
@@ -1155,6 +1162,44 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         self.field_row_with_message(key, label, control, None, scale, cx)
+    }
+
+    pub(in crate::ui::settings_window) fn set_color_setting(
+        &mut self,
+        key: SettingKey,
+        rgb: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_applying(cx) {
+            return;
+        }
+        let code = rgb.map(hex_label).unwrap_or_default();
+        self.edits.set(key, PendingValue::Text(code));
+        cx.notify();
+    }
+
+    pub(super) fn color_setting_row(
+        &self,
+        key: SettingKey,
+        color_use: ColorUse,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let palette = ColorPalette {
+            id: format!("settings-color-{}", key.name()),
+            color_use,
+            current: Some(parse_hex_rgb(key.text(self.edits.pending.pending()))),
+            enabled,
+            keeps_editor_focus: false,
+        };
+        let palette = palette.render(scale, cx, move |this, pick, window, cx| match pick {
+            ColorPick::Set(rgb) => this.set_color_setting(key, rgb, cx),
+            ColorPick::Other(position) => {
+                this.open_color_popup(ColorTarget::Setting(key), position, window, cx);
+            }
+        });
+        self.field_row(key, Some(key.label(self.game())), palette, scale, cx)
     }
 
     fn field_error(&self, key: SettingKey, theme: &Theme, scale: f32) -> Option<Stateful<Div>> {

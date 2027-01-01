@@ -39,6 +39,7 @@ use super::{
 #[cfg(test)]
 use super::text_input::TextInputClipboard;
 mod character_modal;
+mod color_palette;
 mod context_menu;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
@@ -466,8 +467,8 @@ pub struct SettingsWindow {
     quick_note: Entity<quick_note_form::QuickNoteForm>,
     timers: Entity<timer_list::TimerList>,
     /// `다른 색` 팝업과 그 16진수 입력란(`RRGGBB`).
-    note_color_popup: Option<qol::NoteColorPopup>,
-    note_color_input: Entity<TextInput>,
+    color_popup: Option<qol::ColorPopup>,
+    color_input: Entity<TextInput>,
     deleted_row: Option<undo::DeletedRow>,
     page_hold: super::widgets::HoldConfirm<page_hold::PageHold>,
     page_hold_scroll_y: Pixels,
@@ -604,7 +605,7 @@ impl SettingsWindow {
                 .with_max_chars(exile_core::state::MAX_PRESET_NAME_CHARS)
                 .tab_label()
         });
-        let note_color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(7));
+        let color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(7));
         let edits = SettingsEdits::new(&settings, game, cx);
         let message_band_height = Rc::new(Cell::new(gpui::px(0.)));
         let search = SearchEdits::new(message_band_height.clone(), window, cx);
@@ -655,13 +656,13 @@ impl SettingsWindow {
                 },
             ),
             cx.subscribe_in(
-                &note_color_input,
+                &color_input,
                 window,
                 |this, _, event: &TextInputEvent, window, cx| match event {
-                    TextInputEvent::Submit => this.submit_note_color(window, cx),
+                    TextInputEvent::Submit => this.submit_color(window, cx),
                 },
             ),
-            cx.observe(&note_color_input, |this, _, cx| this.note_color_edited(cx)),
+            cx.observe(&color_input, |this, _, cx| this.color_edited(cx)),
             cx.on_focus_lost(window, |this, window, cx| {
                 window.focus(&this.focus_handle, cx);
             }),
@@ -778,8 +779,8 @@ impl SettingsWindow {
             notes,
             quick_note,
             timers,
-            note_color_popup: None,
-            note_color_input,
+            color_popup: None,
+            color_input,
             deleted_row: None,
             page_hold: Default::default(),
             page_hold_scroll_y: gpui::px(0.),

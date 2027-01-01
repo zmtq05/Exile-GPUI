@@ -1264,6 +1264,22 @@ fn map_mod_search_composition_filters_partial_syllables_and_allows_clicks() {
 }
 
 #[test]
+fn the_button_below_the_mods_restores_the_active_preset() {
+    let (mut opened, _dir, _) = open_map_overrides();
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(4000.)));
+    opened.cx.run_until_parked_with_frame();
+    activate_window(&mut opened.cx);
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    opened.click("settings-map-mods-defaults");
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    hold_open_menu(&mut opened, "settings-map-mods-defaults", 500);
+    assert!(opened.shows(MAP_MOD_COUNT_0));
+    assert!(opened.shows("settings-map-mods-defaults-disabled"));
+}
+
+#[test]
 fn map_mod_reset_updates_the_preset_without_applying_settings() {
     let (mut opened, _dir, path) = open_map_overrides();
     let overridden_badges = [

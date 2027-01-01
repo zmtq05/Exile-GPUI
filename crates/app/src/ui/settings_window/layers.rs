@@ -6,7 +6,7 @@ use super::{SettingsSection, SettingsWindow};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
     Menu,
-    NoteColor,
+    ColorCode,
     PriceLeagues,
     Recording,
     AreaPicker,
@@ -20,7 +20,7 @@ impl Layer {
     /// 위에서 아래 차례.
     const ORDER: [Self; 8] = [
         Self::Menu,
-        Self::NoteColor,
+        Self::ColorCode,
         Self::PriceLeagues,
         Self::Recording,
         Self::AreaPicker,
@@ -38,7 +38,7 @@ impl SettingsWindow {
     fn is_open(&self, layer: Layer) -> bool {
         match layer {
             Layer::Menu => self.context_menu.is_some(),
-            Layer::NoteColor => self.note_color_popup.is_some(),
+            Layer::ColorCode => self.color_popup.is_some(),
             Layer::PriceLeagues => {
                 self.section.get() == SettingsSection::General && self.price_leagues.is_open()
             }
@@ -79,8 +79,8 @@ impl SettingsWindow {
     ) {
         match layer {
             Layer::Menu => self.close_menu(cx),
-            Layer::NoteColor => {
-                self.note_color_popup = None;
+            Layer::ColorCode => {
+                self.color_popup = None;
                 window.focus(&self.focus_handle, cx);
             }
             Layer::PriceLeagues => {
@@ -112,7 +112,7 @@ impl SettingsWindow {
         let layer = self.top_layer()?;
         match layer {
             Layer::Menu
-            | Layer::NoteColor
+            | Layer::ColorCode
             | Layer::PriceLeagues
             | Layer::Recording
             | Layer::FontList

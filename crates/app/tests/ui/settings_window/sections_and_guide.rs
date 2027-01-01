@@ -1248,17 +1248,20 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     let add = opened.cx.debug_bounds("character-add-guide").unwrap();
     assert!(
         opened.cx.debug_bounds("character-slot-1").unwrap().bottom() <= card.top()
-            && card.contains(
-                &opened
-                    .cx
-                    .debug_bounds("character-conditions-section")
-                    .unwrap()
-                    .center()
-            )
+            && opened
+                .cx
+                .debug_bounds("character-conditions-section")
+                .unwrap()
+                .top()
+                >= card.bottom()
             && add.top() >= opened.cx.debug_bounds("character-slot-1").unwrap().bottom()
             && add.bottom() <= card.top()
     );
-    assert_eq!((add.left(), add.right()), (card.left(), card.right()));
+    let inset = gpui::px(14.);
+    assert_eq!(
+        (add.left(), add.right()),
+        (card.left() + inset, card.right() - inset)
+    );
     for selector in [
         "character-duplicate-guide",
         "character-copy-pob",
@@ -2321,17 +2324,6 @@ fn essence_tooltip_toggle_is_blocked_while_cheatsheets_are_disabled() {
 }
 
 #[test]
-fn disabling_rune_prices_preserves_stash_color_draft() {
-    let (mut o, _dir, _path) = open_rune_settings();
-    let color = settings_edit_input(&mut o, SettingKey::StashNinjaTextColor);
-    color.update(&mut o.cx, |input, cx| input.set_text("ABC", cx));
-    o.cx.run_until_parked_with_frame();
-    o.click("settings-rune_ninja-enabled");
-    assert_eq!(color.read_with(&o.cx, |i, _| i.text().to_owned()), "ABC");
-    assert!(o.shows("settings-apply-band"));
-}
-
-#[test]
 fn rune_ninja_edits_validate_revert_and_save() {
     use SettingKey::*;
     let (mut o, _dir, path) = open_rune_settings();
@@ -2340,12 +2332,10 @@ fn rune_ninja_edits_validate_revert_and_save() {
         o.cx.run_until_parked_with_frame();
     };
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
-    set(&mut o, RuneNinjaColorHigh, "ZZ");
+    set(&mut o, RuneNinjaFontSize, "49");
     o.click("settings-revert");
-    for key in [RuneNinjaAutocorrect, RuneNinjaColorHigh] {
-        let input = settings_edit_input(&mut o, key);
-        assert!(input.read_with(&o.cx, |i, _| i.text().is_empty()));
-    }
+    let input = settings_edit_input(&mut o, RuneNinjaAutocorrect);
+    assert!(input.read_with(&o.cx, |i, _| i.text().is_empty()));
     for selector in [
         "rune-ocr-en",
         "rune-ocr-auto",
@@ -2356,38 +2346,31 @@ fn rune_ninja_edits_validate_revert_and_save() {
     ] {
         o.click(selector);
     }
-    set(&mut o, RuneNinjaColorHigh, "ZZ");
     set(&mut o, RuneNinjaFontSize, "9");
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     o.click("settings-rune_ninja-enabled");
     assert!(!o.shows("settings-apply-band"));
     o.click("settings-rune_ninja-enabled");
-    assert!(o.shows("settings-color_high-value:"));
+    assert!(o.shows("settings-color-color_high-default-current"));
     assert!(o.shows("settings-font_size-value:21"));
     set(&mut o, RuneNinjaFontSize, "49");
     assert!(o.shows("settings-apply-band"));
     set(&mut o, RuneNinjaFontSize, "48");
-    for (key, selector) in [
-        (
-            RuneNinjaColorHigh,
-            "settings-color_high-error:색은 6자리 16진수여야 합니다",
-        ),
-        (
-            RuneNinjaColorStack,
-            "settings-color_stack-error:색은 6자리 16진수여야 합니다",
-        ),
-        (
-            RuneNinjaColorUnknown,
-            "settings-color_unknown-error:색은 6자리 16진수여야 합니다",
-        ),
-    ] {
-        set(&mut o, key, "ZZZZZZ");
-        assert!(o.shows(selector));
-        assert!(o.shows("settings-apply-band"));
-        set(&mut o, key, "AA11CC");
-        assert!(!o.shows(selector));
-    }
-    o.click("rune-reset-color_high");
+    o.click("settings-color-color_high-FF5555");
+    assert!(o.shows("settings-color-color_high-FF5555-current"));
+    o.click("settings-color-color_high-default");
+    assert!(o.shows("settings-color-color_high-default-current"));
+    o.click("settings-color-color_stack-55CCFF");
+    o.click("settings-color-color_unknown-other");
+    o.cx.simulate_input("zz");
+    o.cx.simulate_keystrokes("enter");
+    o.cx.run_until_parked_with_frame();
+    assert!(o.shows("qol-color-hex-invalid"));
+    o.cx.simulate_keystrokes("ctrl-a");
+    o.cx.simulate_input("aa11cc");
+    o.cx.simulate_keystrokes("enter");
+    o.cx.run_until_parked_with_frame();
+    assert!(o.shows("settings-color-color_unknown-other-current"));
     // 기본 규칙 뒤에 더한 규칙의 삭제 버튼.
     let added = exile_core::rune_ninja::default_autocorrect_entries().len();
     let added: &'static str = format!("rune-delete-{added}").leak();
@@ -2422,7 +2405,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     assert_eq!(saved.ocr_language, "ko");
     assert_eq!(saved.font_size, 48);
     assert!(saved.color_high.is_empty());
-    assert_eq!(saved.color_stack, "AA11CC");
+    assert_eq!(saved.color_stack, "55CCFF");
     assert_eq!(saved.color_unknown, "AA11CC");
     let mut rules = exile_core::rune_ninja::default_autocorrect_entries();
     rules.push("abc,xyz=>def".into());
@@ -2476,7 +2459,7 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
         view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
     });
     o.cx.run_until_parked_with_frame();
-    let input = settings_edit_input(&mut o, SettingKey::RuneNinjaColorHigh);
+    let input = settings_edit_input(&mut o, SettingKey::RuneNinjaAutocorrect);
     assert_settings_button_guards(&mut o, "rune-calibrate", &input, |o| {
         assert!(o.events.borrow().is_empty())
     });

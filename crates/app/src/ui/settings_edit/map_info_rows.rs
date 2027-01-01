@@ -6,10 +6,14 @@ use exile_core::{
 use gpui::{Context, Div, MouseButton, TextRun, container_query, div, prelude::*};
 
 use super::{
-    super::{SettingsWindow, context_menu::MenuTarget},
+    super::{
+        SettingsWindow,
+        context_menu::MenuTarget,
+        page_hold::{PageHold, below_list},
+    },
     PresetKind, SettingsSection,
 };
-use crate::copy::status;
+use crate::copy::{action, status};
 use crate::ui::{
     theme::{self, Theme},
     widgets::{self, Disable as _, HintInput, MousePart},
@@ -31,10 +35,24 @@ impl SettingsWindow {
                 let control = self.number_control(field, enabled, scale, cx);
                 self.field_row(field.key, Some(field.label), control, scale, cx)
             });
+        let restore = below_list(
+            self.page_hold_button(
+                PageHold::MapMods,
+                action::RESTORE_DEFAULTS,
+                "settings-map-mods-defaults",
+                enabled
+                    && self
+                        .active_preset_to_reset(PresetKind::MapMods, cx)
+                        .is_some(),
+                scale,
+                cx,
+            ),
+        );
         let sections = [
             widgets::settings_key_section("단축키", [self.map_recall_row(scale, cx)], theme, scale),
             widgets::settings_card_section("기준", thresholds, theme, scale),
             self.preset_card(PresetKind::MapMods, self.map_mod_rows(scale, cx), scale, cx),
+            restore,
         ];
         self.feature_page(SettingsSection::MapInfo, sections, scale, cx)
     }

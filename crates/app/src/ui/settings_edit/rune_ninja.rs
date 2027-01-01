@@ -1,16 +1,17 @@
 use super::{
-    super::{page_hold::PageHold, undo::TextList},
+    super::{
+        color_palette::ColorUse,
+        page_hold::{PageHold, below_list},
+        undo::TextList,
+    },
     RUNE_FONT, SettingsSection, SettingsWindow,
     rows::{add_entry_button, bind_edit_button, edit_button},
     state::ListDraft,
 };
 use crate::{
-    copy::{action, display, feature},
+    copy::{action, feature},
     omni::CalibrationNeed,
-    ui::{
-        pending_settings::PendingValue, rune_ninja::PriceColors, settings_window::SettingsEvent,
-        theme::Theme, widgets,
-    },
+    ui::{pending_settings::PendingValue, settings_window::SettingsEvent, theme::Theme, widgets},
 };
 use exile_core::{
     rune_ninja::{
@@ -74,12 +75,6 @@ impl SettingsWindow {
         self.edits
             .edit_string_list(key, |list| list.push(rule.to_string()));
         self.edits.field_mut(key).reset(String::new(), cx);
-        cx.notify();
-    }
-
-    fn set_rune_text(&mut self, key: SettingKey, value: String, cx: &mut Context<Self>) {
-        self.edits.field_mut(key).reset(value.clone(), cx);
-        self.edits.set(key, PendingValue::Text(value));
         cx.notify();
     }
 
@@ -268,7 +263,6 @@ impl SettingsWindow {
             .into();
         basic.push(ocr);
 
-        let colors = PriceColors::new(r, &theme.colors);
         let mut display = vec![self.field_row(
             RuneNinjaFontSize,
             Some(RUNE_FONT.label),
@@ -276,33 +270,10 @@ impl SettingsWindow {
             scale,
             cx,
         )];
-        for (key, color) in [
-            (RuneNinjaColorHigh, colors.high),
-            (RuneNinjaColorStack, colors.stack),
-            (RuneNinjaColorUnknown, colors.unknown),
-        ] {
-            display.push(
-                self.field_row(
-                    key,
-                    Some(key.label(self.game())),
-                    row()
-                        .w(theme.px(215., scale))
-                        .child(widgets::color_swatch(u32::from(color) >> 8, theme, scale))
-                        .child(field(key, Some(display::THEME)))
-                        .child(edit_button(
-                            "기본값",
-                            format!("rune-reset-{}", key.name()),
-                            ready,
-                            theme,
-                            scale,
-                            cx,
-                            move |this, cx| this.set_rune_text(key, String::new(), cx),
-                        )),
-                    scale,
-                    cx,
-                ),
-            );
-        }
+        display.extend(
+            SettingKey::RUNE_NINJA_COLORS
+                .map(|key| self.color_setting_row(key, ColorUse::Text, ready, scale, cx)),
+        );
         let key = RuneNinjaAutocorrect;
         let draft = self.edit_input(key).unwrap().read(cx);
         let valid = AutocorrectRule::parse(draft.text()).is_some();
@@ -318,14 +289,6 @@ impl SettingsWindow {
                     scale,
                     cx,
                     |this, cx| this.add_list_draft(ListDraft::RuneRules, cx),
-                ))
-                .child(self.page_hold_button(
-                    PageHold::RuneRules,
-                    action::RESTORE_DEFAULTS,
-                    "rune-defaults",
-                    ready && r.autocorrect != default_autocorrect_entries(),
-                    scale,
-                    cx,
                 )),
             scale,
             cx,
@@ -354,6 +317,14 @@ impl SettingsWindow {
             rules.insert(index.min(rules.len()), undo);
         }
         rules.push(add);
+        let restore = below_list(self.page_hold_button(
+            PageHold::RuneRules,
+            action::RESTORE_DEFAULTS,
+            "rune-defaults",
+            ready && r.autocorrect != default_autocorrect_entries(),
+            scale,
+            cx,
+        ));
         self.feature_page(
             SettingsSection::RuneNinja,
             [
@@ -361,6 +332,7 @@ impl SettingsWindow {
                 card("시세", basic),
                 card("표시", display),
                 card(key.label(self.game()), rules),
+                restore,
             ],
             scale,
             cx,
