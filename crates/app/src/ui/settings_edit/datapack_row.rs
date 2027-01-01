@@ -207,7 +207,7 @@ impl SettingsWindow {
             } else if self.has_unsaved_notes(cx) {
                 "메모를 저장한 뒤 재시작하세요."
             } else if update.configured_pack {
-                CONFIGURED_PACK_HINT
+                CONFIGURED_PACK_HINT.text()
             } else if model.running().needs_restart(self.edits.pending.pending()) {
                 "아래 ‘재시작해서 적용’을 누르면 함께 적용됩니다."
             } else {
