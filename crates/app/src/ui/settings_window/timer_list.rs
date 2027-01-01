@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 
 use super::{
     page_hold::{PageHoldButton, hold_button},
-    qol::{enter_button, page_button, save_notes},
+    qol::{enter_button, guard_paste, page_button, paste_blocks_submit, save_notes},
     undo::deleted_line,
 };
 use crate::{
@@ -105,49 +105,22 @@ impl TimerList {
         self.reset_hold.clear();
     }
 
-    /// 적은 것과 같은, 이름 없는 타이머의 자리.
-    fn same_timer(&self, cx: &App) -> Option<usize> {
-        let (name, secs) = self.draft(cx)?;
-        self.model
-            .read(cx)
-            .notes
-            .timers
-            .iter()
-            .position(|timer| name.is_empty() && timer.name.is_empty() && timer.total_secs == secs)
-    }
-
-    /// 적은 이름과 시간. 이름이 길거나 시간을 읽지 못하면 `None`이다.
-    fn draft(&self, cx: &App) -> Option<(String, u64)> {
-        let name = self.name_input.read(cx).text();
-        // 잘라 저장하면 앞부분이 같은 다른 이름을 덮으므로 긴 이름은 받지 않는다.
-        if name_note(name).is_some() {
-            return None;
-        }
-        let secs = notepad::parse_alarm_time(self.time_input.read(cx).text())?;
-        Some((notepad::timer_name(name.trim()), secs))
-    }
-
-    /// 이름이 같은 타이머는 시간만 바꾸므로 가득 차도 저장한다.
-    fn is_full(&self, cx: &App) -> bool {
-        let timers = &self.model.read(cx).notes.timers;
-        let name = notepad::timer_name(self.name_input.read(cx).text().trim());
-        timers.len() >= notepad::MAX_SAVED_TIMERS
-            && (name.is_empty() || timers.iter().all(|timer| timer.name != name))
-    }
-
-    /// 저장할 타이머. 이미 있는 것과 같거나 목록이 가득 찼으면 `None`이다.
-    fn addable(&self, cx: &App) -> Option<(String, u64)> {
-        self.draft(cx)
-            .filter(|_| !self.is_full(cx) && self.same_timer(cx).is_none())
+    fn draft(&self, cx: &App) -> (notepad::TimerCheck, Option<SavedTimer>) {
+        let typed = self.name_input.read(cx).text();
+        let name = notepad::timer_name(typed.trim());
+        let secs = name_note(typed)
+            .is_none()
+            .then(|| notepad::parse_alarm_time(self.time_input.read(cx).text()))
+            .flatten();
+        let check = self.model.read(cx).notes.check_timer(&name, secs);
+        let addable = secs
+            .filter(|_| !check.has_conflict())
+            .map(|total_secs| SavedTimer { name, total_secs });
+        (check, addable)
     }
 
     pub(super) fn add(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled
-            || self
-                .inputs()
-                .into_iter()
-                .any(|input| input.read(cx).paste_failed() || input.read(cx).is_pasting())
-        {
+        if !self.enabled || paste_blocks_submit(self.inputs(), cx) {
             return;
         }
         if blank(&self.time_input, cx) {
@@ -155,13 +128,13 @@ impl TimerList {
             cx.notify();
             return;
         }
-        let Some((name, secs)) = self.addable(cx) else {
+        let (_, Some(timer)) = self.draft(cx) else {
             return;
         };
         if self.edit(cx, |notes| {
-            notes.save_timer(&name, secs);
+            notes.save_timer(&timer.name, timer.total_secs);
         }) {
-            for input in [&self.name_input, &self.time_input] {
+            for input in self.inputs() {
                 input.update(cx, |input, cx| input.set_text("", cx));
             }
         }
@@ -234,7 +207,14 @@ impl TimerList {
         }
     }
 
-    fn row(&self, index: usize, timer: &SavedTimer, scale: f32, cx: &Context<Self>) -> Div {
+    fn row(
+        &self,
+        index: usize,
+        timer: &SavedTimer,
+        same: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
         let id = format!("qol-delete-timer-{}", timer.name);
         let (selector, name) = if timer.name.is_empty() {
@@ -257,7 +237,6 @@ impl TimerList {
                     }
                 }),
             );
-        let same = self.same_timer(cx) == Some(index);
         let line = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()
@@ -302,12 +281,13 @@ impl Render for TimerList {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let model = self.model.read(cx);
+        let (check, addable) = self.draft(cx);
         let mut rows: Vec<Div> = model
             .notes
             .timers
             .iter()
             .enumerate()
-            .map(|(index, timer)| self.row(index, timer, scale, cx))
+            .map(|(index, timer)| self.row(index, timer, check.duplicate == Some(index), scale, cx))
             .collect();
         if let Some(deleted) = self
             .deleted
@@ -326,7 +306,7 @@ impl Render for TimerList {
             let line = widgets::settings_card_row(theme, scale).child(line);
             rows.insert(deleted.index.min(rows.len()), line);
         }
-        let full = self.is_full(cx);
+        let full = check.full;
         // 적던 것이 있으면 지울 수 있게 잠그지 않는다.
         let locked = full
             && self
@@ -336,25 +316,13 @@ impl Render for TimerList {
         let can_add = if blank(&self.time_input, cx) {
             !full
         } else {
-            self.addable(cx).is_some()
+            addable.is_some()
         };
         let time_level = if self.time_missing {
             Some(NoticeLevel::Error)
         } else {
-            self.same_timer(cx).map(|_| NoticeLevel::Warning)
+            check.duplicate.map(|_| NoticeLevel::Warning)
         };
-        // 누를 때 포커스를 잃으면 붙여넣기가 취소되고 뗄 때 이전 값이 저장된다.
-        let guard_paste = cx.listener(|this, event: &MouseDownEvent, window, cx| {
-            if event.button == MouseButton::Left
-                && this
-                    .inputs()
-                    .into_iter()
-                    .any(|input| input.read(cx).is_pasting())
-            {
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-        });
         let add = div()
             .flex()
             .items_center()
@@ -398,7 +366,7 @@ impl Render for TimerList {
                     cx,
                     Self::add,
                 )
-                .capture_any_mouse_down(guard_paste),
+                .capture_any_mouse_down(guard_paste(cx, Self::inputs)),
             );
         rows.push(add);
         let restore = div().flex().justify_end().child(hold_button(

@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 
 use super::{
     editing::with_help,
-    qol::{enter_button, note_input, page_button},
+    qol::{enter_button, guard_paste, note_input, page_button, paste_blocks_submit},
 };
 use crate::{
     copy::menu,
@@ -54,11 +54,7 @@ impl QuickNoteForm {
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled
-            || self.too_long(cx)
-            || self.input.read(cx).paste_failed()
-            || self.input.read(cx).is_pasting()
-        {
+        if !self.enabled || self.too_long(cx) || paste_blocks_submit([self.input()], cx) {
             return;
         }
         let text = self.input.read(cx).text().to_owned();
@@ -109,16 +105,7 @@ impl Render for QuickNoteForm {
                             cx,
                             Self::show,
                         )
-                        .capture_any_mouse_down(cx.listener(
-                            |this, event: &MouseDownEvent, window, cx| {
-                                if event.button == MouseButton::Left
-                                    && this.input.read(cx).is_pasting()
-                                {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                }
-                            },
-                        )),
+                        .capture_any_mouse_down(guard_paste(cx, |form| [form.input()])),
                         "퀵메모는 앱을 재시작하면 사라집니다.",
                     ))
                     .child(page_button(

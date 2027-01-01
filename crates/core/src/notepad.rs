@@ -98,10 +98,25 @@ impl SavedTimer {
     }
 
     fn duplicate_in(&self, timers: &[Self]) -> Option<usize> {
-        timers.iter().position(|other| {
-            self.name == other.name
-                && (!self.name.is_empty() || self.total_secs == other.total_secs)
-        })
+        timer_index(timers, &self.name, Some(self.total_secs))
+    }
+}
+
+fn timer_index(timers: &[SavedTimer], name: &str, secs: Option<u64>) -> Option<usize> {
+    timers.iter().position(|timer| {
+        timer.name == name && (!name.is_empty() || Some(timer.total_secs) == secs)
+    })
+}
+
+pub struct TimerCheck {
+    pub full: bool,
+    pub duplicate: Option<usize>,
+    replace: Option<usize>,
+}
+
+impl TimerCheck {
+    pub fn has_conflict(&self) -> bool {
+        self.full || self.duplicate.is_some()
     }
 }
 
@@ -400,24 +415,37 @@ impl NotepadStore {
         }
     }
 
+    /// 이름은 timer_name으로 정리한 값이다. 시간을 입력하기 전에도 목록이 가득 찼는지 확인한다.
+    pub fn check_timer(&self, name: &str, secs: Option<u64>) -> TimerCheck {
+        let found = timer_index(&self.timers, name, secs);
+        let (replace, duplicate) = if name.is_empty() {
+            (None, found)
+        } else {
+            (found, None)
+        };
+        TimerCheck {
+            full: self.timers.len() >= MAX_SAVED_TIMERS && replace.is_none(),
+            duplicate,
+            replace,
+        }
+    }
+
     /// 타이머를 저장한다. 이름이 있으면 같은 이름의 시간을 덮어쓰고, 이름이 비면 같은 시간의
     /// 이름 없는 타이머와 중복을 막는다.
     pub fn save_timer(&mut self, name: &str, total_secs: u64) -> bool {
         let Some(timer) = SavedTimer::new(name, total_secs) else {
             return false;
         };
-        match timer.duplicate_in(&self.timers) {
-            Some(_) if timer.name.is_empty() => false,
-            Some(index) => {
-                self.timers[index].total_secs = total_secs;
-                true
-            }
-            None if self.timers.len() >= MAX_SAVED_TIMERS => false,
-            None => {
-                self.timers.push(timer);
-                true
-            }
+        let check = self.check_timer(&timer.name, Some(total_secs));
+        if check.has_conflict() {
+            return false;
         }
+        if let Some(index) = check.replace {
+            self.timers[index].total_secs = total_secs;
+        } else {
+            self.timers.push(timer);
+        }
+        true
     }
 
     pub fn delete_timer(&mut self, index: usize) -> Option<SavedTimer> {
@@ -1475,6 +1503,30 @@ mod tests {
         assert_eq!(notes.delete_timer(0).unwrap().name, "플라스크");
         assert_eq!(notes.timers.len(), MAX_SAVED_TIMERS - 1);
         assert!(notes.save_timer("하나 더", 60));
+    }
+
+    #[test]
+    fn full_timers_keep_duplicate_and_replacement_feedback_independent() {
+        let mut notes = NotepadStore::default();
+        let seconds = notes.timers[0].total_secs;
+        for i in notes.timers.len()..MAX_SAVED_TIMERS {
+            assert!(notes.save_timer(&format!("이름{i}"), seconds));
+        }
+        let duplicate = notes.check_timer("", Some(seconds));
+        assert!(duplicate.full);
+        assert_eq!(duplicate.duplicate, Some(0));
+        assert!(duplicate.has_conflict());
+        assert!(!notes.save_timer("", seconds));
+        assert!(!notes.save_timer("", 37));
+        assert!(notes.check_timer("", None).duplicate.is_none());
+        assert!(notes.check_timer("새 이름", None).full);
+        let last = format!("이름{}", MAX_SAVED_TIMERS - 1);
+        assert!(!notes.check_timer(&last, None).full);
+        assert!(notes.save_timer(&last, 37));
+        assert_eq!(notes.timers.len(), MAX_SAVED_TIMERS);
+        let updated = notes.timers.last().unwrap();
+        assert_eq!(updated.name, last);
+        assert_eq!(updated.total_secs, 37);
     }
 
     #[test]

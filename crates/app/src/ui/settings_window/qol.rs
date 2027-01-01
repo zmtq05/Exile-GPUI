@@ -80,6 +80,33 @@ pub(super) fn enter_button<V: 'static>(
         .child(widgets::key_combo("Enter", theme, scale))
 }
 
+pub(super) fn paste_blocks_submit<const N: usize>(
+    inputs: [&Entity<TextInput>; N],
+    cx: &App,
+) -> bool {
+    inputs.into_iter().any(|input| {
+        let input = input.read(cx);
+        input.is_pasting() || input.paste_failed()
+    })
+}
+
+// GPUI는 누를 때 포커스를 옮기고 뗄 때 클릭을 처리하므로, 붙여넣기가 취소되기 전에 누름을 막는다.
+pub(super) fn guard_paste<V: 'static, const N: usize>(
+    cx: &Context<V>,
+    inputs: fn(&V) -> [&Entity<TextInput>; N],
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+        if event.button == MouseButton::Left
+            && inputs(this)
+                .into_iter()
+                .any(|input| input.read(cx).is_pasting())
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    })
+}
+
 pub(super) fn note_input(
     id: &'static str,
     input: &Entity<TextInput>,
