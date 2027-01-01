@@ -16,6 +16,7 @@ use exile_core::{
         view::try_guide_acts_in,
     },
     settings::Settings,
+    state::store::saving_backup_path,
 };
 
 use crate::{app, diag_export, dirs::AppDirs, pack_loader};
@@ -102,7 +103,7 @@ fn diagnostic_settings(home: &Path) -> Settings {
     let path = AppDirs::settings_path(home);
     // 실행 중인 앱이 설정을 교체하는 동안 백업을 원래 위치로 옮기지 않는다.
     std::fs::read_to_string(&path)
-        .or_else(|_| std::fs::read_to_string(home.join("settings.toml.saving-backup")))
+        .or_else(|_| std::fs::read_to_string(saving_backup_path(&path)))
         .ok()
         .and_then(|text| Settings::parse(&path, &text).ok())
         .unwrap_or_default()
@@ -124,8 +125,7 @@ fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
         if !diagnostic {
             dirs.ensure()?;
         }
-        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-            .try_init()?;
+        crate::logging::builder().try_init()?;
         log::info!("게임 감지: {} ({game_source})", game.label());
         if diagnostic {
             if !settings.paths.game_dir.is_empty() {

@@ -6,6 +6,9 @@ use std::{
 use exile_core::{game::Game, paths, settings::Paths};
 use exile_platform::game::find_game;
 
+pub(crate) const SEARCH_STRINGS_FILE: &str = "search_strings.toml";
+const STATE_DIR: &str = "state";
+
 pub struct AppDirs {
     pub home: PathBuf,
     pub game_home: PathBuf,
@@ -30,16 +33,16 @@ impl AppDirs {
 
     pub fn new(home: PathBuf, game: Game) -> Self {
         let game_home = paths::game_home(&home, game);
-        let state = game_home.join("state");
+        let state = game_home.join(STATE_DIR);
         Self {
             slots: state.join("slots"),
-            calibration_file: state.join("calibration.json"),
-            calibration_dir: state.join("calibration"),
+            calibration_file: Self::calibration_file_path(&state),
+            calibration_dir: Self::calibration_dir_path(&state),
             logs: home.join("logs"),
             settings_file: Self::settings_path(&home),
-            search_strings_file: game_home.join("search_strings.toml"),
-            user_guide: game_home.join("guide"),
-            guide_copies_file: state.join("guide_copies.json"),
+            search_strings_file: game_home.join(SEARCH_STRINGS_FILE),
+            user_guide: Self::user_guide_path(&game_home),
+            guide_copies_file: Self::guide_copies_path(&game_home),
             state,
             game_home,
             home,
@@ -48,6 +51,26 @@ impl AppDirs {
 
     pub(crate) fn settings_path(home: &Path) -> PathBuf {
         home.join("settings.toml")
+    }
+
+    pub(crate) fn user_guide_path(game_home: &Path) -> PathBuf {
+        game_home.join("guide")
+    }
+
+    pub(crate) fn guide_copies_path(game_home: &Path) -> PathBuf {
+        game_home.join(STATE_DIR).join("guide_copies.json")
+    }
+
+    pub(crate) fn calibration_for_search(search_file: &Path) -> PathBuf {
+        Self::calibration_file_path(&search_file.with_file_name(STATE_DIR))
+    }
+
+    pub(crate) fn calibration_file_path(state: &Path) -> PathBuf {
+        state.join("calibration.json")
+    }
+
+    pub(crate) fn calibration_dir_path(state: &Path) -> PathBuf {
+        state.join("calibration")
     }
 
     pub(crate) fn last_game_path(home: &Path) -> PathBuf {
@@ -75,7 +98,7 @@ pub(crate) fn guide_at_risk(home: &Path, game: Game, configured: &str) -> bool {
     let managed = |dir: &Path| guide_in_managed_pack(home, dir, &[game]);
     if Game::ALL
         .iter()
-        .any(|&owner| managed(&paths::game_home(home, owner).join("guide")))
+        .any(|&owner| managed(&AppDirs::user_guide_path(&paths::game_home(home, owner))))
     {
         return true;
     }
@@ -169,6 +192,21 @@ pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_calibration_uses_the_sibling_state_directory() {
+        for (path, state) in [
+            ("search_strings.toml", "state"),
+            ("poe2/search_strings.toml", "poe2/state"),
+            ("/", "/state"),
+            ("..", "../state"),
+        ] {
+            assert_eq!(
+                AppDirs::calibration_for_search(Path::new(path)),
+                Path::new(state).join("calibration.json")
+            );
+        }
+    }
 
     #[test]
     fn missing_guide_paths_match_only_the_selected_games_managed_folders() {

@@ -6,9 +6,10 @@ use std::{
 use exile_core::{
     diag_bundle::{DiagnosticInput, RedactionContext, format_bundle},
     game::Game,
+    state::safety,
 };
 
-use crate::{dirs::AppDirs, logging::BUILD_COMMIT};
+use crate::{dirs::AppDirs, logging};
 
 fn read_optional(path: PathBuf) -> Option<String> {
     match fs::read(path) {
@@ -39,15 +40,16 @@ fn collect_with_context(
     max_log_lines: usize,
     mut ctx: RedactionContext,
 ) -> String {
+    let log_path = dirs.logs.join(logging::LOG_FILE);
     let input = DiagnosticInput {
         app_version: env!("CARGO_PKG_VERSION").into(),
-        build_commit: BUILD_COMMIT.into(),
+        build_commit: logging::BUILD_COMMIT.into(),
         game_label: game.label().into(),
         os_summary: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        crash_marker: read_optional(dirs.logs.join("crash-marker")),
-        safety_json: read_optional(dirs.state.join("safety.json")),
-        prev_log: read_optional(dirs.logs.join("exile-gpui.log.1")),
-        current_log: read_optional(dirs.logs.join("exile-gpui.log")),
+        crash_marker: read_optional(dirs.logs.join(logging::CRASH_MARKER)),
+        safety_json: read_optional(dirs.state.join(safety::FILE)),
+        prev_log: read_optional(logging::backup_path(&log_path)),
+        current_log: read_optional(log_path),
     };
     ctx.home_dir = Some(dirs.home.to_string_lossy().into_owned());
     ctx.game_dirs = game_dirs
@@ -69,6 +71,23 @@ pub fn write_bundle(path: &Path, content: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn diagnostics_read_both_files_after_log_rotation() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::new(temp.path().to_owned(), Game::Poe1);
+        dirs.ensure().unwrap();
+        let path = dirs.logs.join(logging::LOG_FILE);
+        fs::write(&path, "old").unwrap();
+        let mut writer = logging::RotatingWriter::open(path, 4).unwrap();
+        writer.write_all(b"!").unwrap();
+        writer.write_all(b"new").unwrap();
+        drop(writer);
+        let report = collect_with_context(&dirs, Game::Poe1, &[], 10, RedactionContext::default());
+        assert!(report.contains("[exile-gpui.log.1 (tail)]\nold!"));
+        assert!(report.contains("[exile-gpui.log (tail)]\nnew"));
+    }
 
     #[test]
     fn damaged_logs_keep_readable_lines_and_distinguish_read_errors_from_absence() {

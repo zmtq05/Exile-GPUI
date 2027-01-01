@@ -29,6 +29,7 @@ use super::super::{
     CalibrationTestResult, FailedSearch, SearchSaveResult, SettingsStore, SettingsWindow,
     TextInput, TextInputEvent, persistence::SearchSaveMode, undo::moved_index,
 };
+use crate::dirs::AppDirs;
 use crate::omni::{CalibrationNeed, CalibrationTarget, TemplateCache};
 
 pub(in crate::ui::settings_window) struct SearchEdits {
@@ -990,7 +991,7 @@ fn load_file(path: &Path, game: Game) -> Result<ReadyState, String> {
     })?;
     let mut ready = ReadyState::new(loaded, disk);
     // 게임에 연결하기 전에는 화면 보정 캐시가 비어 있다. 그림은 읽지 않는다.
-    if let Ok(bytes) = fs::read(path.with_file_name("state").join("calibration.json"))
+    if let Ok(bytes) = fs::read(AppDirs::calibration_for_search(path))
         && let Ok(saved) = serde_json::from_slice::<exile_core::state::calibration::Calibration>(
             bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
         )

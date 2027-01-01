@@ -18,6 +18,7 @@ use exile_core::{
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _, event::ModifyKind};
 
 use crate::{
+    dirs::{AppDirs, SEARCH_STRINGS_FILE},
     omni,
     session::{NoticeLevel, Session, UiNotice},
 };
@@ -31,7 +32,7 @@ pub enum Target {
 pub fn classify(path: &Path, guide_dirs: &[PathBuf], home: &Path) -> Option<Target> {
     let parent = path.parent()?;
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    if same_path(parent, home) && name == "search_strings.toml" {
+    if same_path(parent, home) && name == SEARCH_STRINGS_FILE {
         return Some(Target::SearchStrings);
     }
     if guide_dirs.iter().any(|dir| same_path(parent, dir)) && act_number(&name).is_some() {
@@ -95,7 +96,8 @@ impl Debounce {
     fn reload(&mut self, target: Target, cfg: &WatchConfig, now: Instant) -> Option<WatchResult> {
         Some(match target {
             Target::Guide => {
-                let _lock = match try_read_copies(&cfg.home.join("state/guide_copies.json")) {
+                let copies = AppDirs::guide_copies_path(&cfg.home);
+                let _lock = match try_read_copies(&copies) {
                     Ok(lock) => lock,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         self.touch(target, now);

@@ -523,6 +523,22 @@ fn drain_ctrl_release_without_menu() {
 }
 
 #[test]
+fn drain_stops_after_five_failed_releases_and_keeps_ownership() {
+    let mut ctrl = CtrlHoldGuard { held: true };
+    let mut attempts = 0;
+    futures::executor::block_on(ctrl.drain_ctrl_release_with(
+        || std::future::ready(()),
+        |guard| {
+            attempts += 1;
+            guard.release_with(|| false)
+        },
+    ));
+    assert_eq!(attempts, 5);
+    assert!(ctrl.is_held());
+    assert!(ctrl.release_with(|| true));
+}
+
+#[test]
 fn mismatched_controller_mode_skips_ctrl_and_ocr() {
     let app = gpui::TestAppContext::single();
     let cx = app.to_async();

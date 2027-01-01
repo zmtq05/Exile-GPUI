@@ -163,8 +163,12 @@ impl<T> PresetFile<T> {
         Ok(changed)
     }
 
+    fn ready_to_save(&self, now: Instant) -> bool {
+        self.dirty && self.pending_generation.is_none() && self.retry_at.is_none_or(|at| now >= at)
+    }
+
     fn has_due_retry(&self, now: Instant) -> bool {
-        self.dirty && self.pending_generation.is_none() && self.retry_at.is_some_and(|at| now >= at)
+        self.retry_at.is_some() && self.ready_to_save(now)
     }
 
     fn enqueue_dirty(
@@ -174,10 +178,7 @@ impl<T> PresetFile<T> {
         now: Instant,
         serialize: impl FnOnce(&PresetBook<T>) -> Vec<u8>,
     ) {
-        if self.dirty
-            && self.pending_generation.is_none()
-            && self.retry_at.is_none_or(|at| now >= at)
-        {
+        if self.ready_to_save(now) {
             self.enqueue(queue, target, serialize);
         }
     }
@@ -512,6 +513,7 @@ mod tests {
         let queue = SaveQueue::start(tx);
         let now = Instant::now();
         model.map_mods.add("first").unwrap();
+        assert!(!model.has_due_retry(now));
         model.enqueue_dirty(&queue, now);
         let failed = rx.recv_blocking().unwrap();
         model.map_mods.add("second").unwrap();

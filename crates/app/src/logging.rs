@@ -15,9 +15,21 @@ pub const BUILD_COMMIT: &str = match option_env!("EXILE_BUILD_COMMIT") {
     None => "local",
 };
 
-const CRASH_MARKER: &str = "crash-marker";
-
+pub(crate) const CRASH_MARKER: &str = "crash-marker";
+pub(crate) const LOG_FILE: &str = "exile-gpui.log";
 const ROTATION_RETRY_DELAY: Duration = Duration::from_millis(250);
+
+pub(crate) fn backup_path(path: &Path) -> PathBuf {
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".1");
+    backup.into()
+}
+
+fn open_append(path: &Path) -> io::Result<(File, u64)> {
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    let len = file.metadata()?.len();
+    Ok((file, len))
+}
 
 pub struct RotatingWriter {
     path: PathBuf,
@@ -30,13 +42,10 @@ pub struct RotatingWriter {
 
 impl RotatingWriter {
     pub fn open(path: PathBuf, limit: u64) -> io::Result<RotatingWriter> {
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let len = file.metadata()?.len();
-        let mut backup = path.as_os_str().to_os_string();
-        backup.push(".1");
+        let (file, len) = open_append(&path)?;
         Ok(Self {
+            backup: backup_path(&path),
             path,
-            backup: backup.into(),
             file: Some(file),
             len,
             limit,
@@ -67,11 +76,8 @@ impl Write for RotatingWriter {
                 .map(|_| Instant::now() + ROTATION_RETRY_DELAY);
         }
         if self.file.is_none() {
-            let file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)?;
-            self.len = file.metadata()?.len();
+            let (file, len) = open_append(&self.path)?;
+            self.len = len;
             self.file = Some(file);
         }
         let written = self.file.as_mut().expect("log file opened").write(bytes)?;
@@ -87,9 +93,13 @@ impl Write for RotatingWriter {
     }
 }
 
-pub fn init(dirs: &AppDirs) -> anyhow::Result<()> {
-    let writer = RotatingWriter::open(dirs.logs.join("exile-gpui.log"), 1 << 20)?;
+pub(crate) fn builder() -> env_logger::Builder {
     env_logger::Builder::from_env(Env::default().default_filter_or("info"))
+}
+
+pub fn init(dirs: &AppDirs) -> anyhow::Result<()> {
+    let writer = RotatingWriter::open(dirs.logs.join(LOG_FILE), 1 << 20)?;
+    builder()
         .target(Target::Pipe(Box::new(writer)))
         .try_init()?;
     let default_hook = panic::take_hook();

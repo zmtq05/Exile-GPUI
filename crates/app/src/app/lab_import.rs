@@ -1,6 +1,5 @@
 use std::{
-    fs,
-    io::{self, Write as _},
+    fs, io,
     path::{Path, PathBuf},
     pin::pin,
     sync::{
@@ -201,10 +200,7 @@ fn copy_or_clear(source: &Path, target: &Path) -> io::Result<()> {
 fn stage(path: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     let dir = path.parent().expect("미궁 자료 폴더");
     fs::create_dir_all(dir)?;
-    let mut temp = NamedTempFile::new_in(dir)?;
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
-    Ok(temp)
+    exile_core::state::store::stage_bytes_in(dir, bytes)
 }
 
 fn persist(staged: NamedTempFile, path: &Path) -> io::Result<()> {
