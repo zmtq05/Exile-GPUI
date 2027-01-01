@@ -847,6 +847,10 @@ impl SearchEdits {
         }
     }
 
+    pub(in crate::ui::settings_window) fn page_scroll(&self) -> &ScrollHandle {
+        &self.page.scroll
+    }
+
     pub(in crate::ui::settings_window) fn inputs(
         &self,
     ) -> impl Iterator<Item = &Entity<TextInput>> {

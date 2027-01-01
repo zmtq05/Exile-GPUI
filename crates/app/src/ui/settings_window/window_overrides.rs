@@ -7,7 +7,8 @@ use exile_core::settings::{
 use gpui::{Bounds, Context, Div, Pixels, SharedString, Window, canvas, div, prelude::*};
 
 use super::{
-    ButtonPress, SettingsSection, SettingsWindow, context_menu::MenuTarget, undo::Deleted,
+    ButtonPress, SettingsSection, SettingsWindow, context_menu::MenuTarget,
+    live_number::LiveNumber, undo::Deleted,
 };
 use crate::copy::{overlay_name, scope_help};
 use crate::ui::{
@@ -16,22 +17,29 @@ use crate::ui::{
 };
 
 /// 전체 값 하나와 창별 값을 함께 두는 설정.
-struct WindowValue {
-    name: &'static str,
-    kinds: &'static [OverlayKind],
-    shared: fn(&DisplaySettings) -> u8,
-    get: fn(&DisplaySettings, OverlayKind) -> Option<u8>,
-    set: fn(&mut DisplaySettings, OverlayKind, Option<u8>),
-    range: RangeInclusive<u8>,
-    step: i8,
-    unit: &'static str,
+pub(super) struct WindowValue {
+    pub(super) name: &'static str,
+    pub(super) kinds: &'static [OverlayKind],
+    pub(super) shared: fn(&DisplaySettings) -> u8,
+    pub(super) get: fn(&DisplaySettings, OverlayKind) -> Option<u8>,
+    pub(super) set: fn(&mut DisplaySettings, OverlayKind, Option<u8>),
+    pub(super) range: RangeInclusive<u8>,
+    pub(super) step: i8,
+    pub(super) unit: &'static str,
 }
 
-impl WindowValue {
-    fn stepped(&self, current: u8, delta: i8) -> u8 {
-        current
-            .saturating_add_signed(delta)
-            .clamp(*self.range.start(), *self.range.end())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WindowField {
+    FontSize,
+    Opacity,
+}
+
+impl WindowField {
+    pub(super) fn value(self) -> &'static WindowValue {
+        match self {
+            Self::FontSize => &FONT_SIZE,
+            Self::Opacity => &OPACITY,
+        }
     }
 }
 
@@ -218,7 +226,7 @@ impl SettingsWindow {
             let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
             let drawn = bounds.clone();
             let id = "settings-window-add";
-            widgets::settings_card_row(theme, scale).child(
+            widgets::settings_card_row(theme, scale).child(widgets::tab_stop(
                 widgets::settings_add("창 추가", true, theme, scale)
                     .relative()
                     .child(
@@ -235,7 +243,9 @@ impl SettingsWindow {
                             this.open_menu(MenuTarget::AddWindow, position, window, cx);
                         }),
                     ),
-            )
+                true,
+                cx,
+            ))
         });
         let rows = header.into_iter().chain(rows).chain(add);
         let card = if layout == Layout::Table {
@@ -261,6 +271,7 @@ impl SettingsWindow {
             cx,
             move |this, cx| this.remove_window_row(kind, cx),
         );
+        let remove = widgets::tab_stop(remove, true, cx);
         let name = self
             .setting_label(
                 overlay_name(kind, self.game()),
@@ -269,7 +280,8 @@ impl SettingsWindow {
                 scale,
             )
             .flex_1();
-        let cell = |value: &'static WindowValue, label: &'static str| {
+        let number = |field| self.live_number(LiveNumber::Window(field, kind), true, scale, cx);
+        let cell = |field: WindowField, label: &'static str| {
             div()
                 .flex()
                 .flex_col()
@@ -285,12 +297,7 @@ impl SettingsWindow {
                             .child(label),
                     )
                 })
-                .children(
-                    value
-                        .kinds
-                        .contains(&kind)
-                        .then(|| self.window_value(value, kind, scale, cx)),
-                )
+                .children(field.value().kinds.contains(&kind).then(|| number(field)))
         };
         let values = div()
             .flex()
@@ -298,9 +305,9 @@ impl SettingsWindow {
             .when(layout == Layout::Stacked, |row| row.flex_col())
             .when(
                 layout == Layout::Table || FONT_SIZE.kinds.contains(&kind),
-                |row| row.child(cell(&FONT_SIZE, "글자 크기")),
+                |row| row.child(cell(WindowField::FontSize, "글자 크기")),
             )
-            .child(cell(&OPACITY, "불투명도"));
+            .child(cell(WindowField::Opacity, "불투명도"));
         let row = div()
             .flex()
             .debug_selector(move || format!("settings-window-{}", kind.name()));
@@ -328,57 +335,6 @@ impl SettingsWindow {
                 window.focus(&this.focus_handle, cx);
                 this.update_live(cx, |live| live.ui.overlay_opacity = *value as u8);
             }),
-        )
-    }
-
-    /// 정하지 않은 값은 전체 값을 흐리게 보이고, 바꾼 값만 저장한다.
-    fn window_value(
-        &self,
-        value: &'static WindowValue,
-        kind: OverlayKind,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        let shown = move |ui: &DisplaySettings| (value.get)(ui, kind).unwrap_or((value.shared)(ui));
-        let ui = &self.live(cx).ui;
-        let own = (value.get)(ui, kind).is_some();
-        let current = shown(ui);
-        let button = |sign: &'static str, delta: i8, limit: u8| {
-            let id = format!("settings-window-{}-{sign}-{}", value.name, kind.name());
-            let selector = id.clone();
-            let enabled = current != limit;
-            Self::bind_button(
-                widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
-                    .debug_selector(move || selector),
-                SharedString::from(id),
-                enabled,
-                ButtonPress::Action,
-                cx,
-                move |this, cx| {
-                    this.update_live(cx, |live| {
-                        let next = value.stepped(shown(&live.ui), delta);
-                        (value.set)(&mut live.ui, kind, Some(next));
-                    });
-                },
-            )
-        };
-        widgets::number_stepper(
-            button("minus", -value.step, *value.range.start()),
-            widgets::settings_stepper_value(theme, scale)
-                .when(!own, |shown| shown.text_color(theme.colors.muted_text))
-                .debug_selector(move || {
-                    let state = if own { "own" } else { "shared" };
-                    format!(
-                        "settings-window-{}-{}:{state}:{current}",
-                        value.name,
-                        kind.name()
-                    )
-                })
-                .child(format!("{current}{}", value.unit)),
-            button("plus", value.step, *value.range.end()),
-            theme,
-            scale,
         )
     }
 }

@@ -4,12 +4,12 @@ use crate::ui::widgets::Pressable as _;
 use exile_core::game::Game;
 use exile_core::settings::{
     Feature, FieldError, HotkeyTarget, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey,
-    SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
+    SettingKey::*, VendorAlert as VendorAlertMode, binding_label,
 };
 use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 
 use super::{
-    super::{SettingsSection, SettingsWindow},
+    super::{SettingsSection, SettingsWindow, live_number::LiveNumber},
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
     LOOKAHEAD, NumberField, PACK_PATH, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, chat_group_title,
     reorder::{self, DraggedRow},
@@ -106,29 +106,33 @@ impl SettingsWindow {
         .filter(|&(.., section)| !self.feature_is_off(section))
         .map(|(key, label, section)| {
             let checked = key.flag(self.edits.pending.pending());
-            Self::bind_button(
-                widgets::filter_chip_content(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.px(5., scale))
-                        .child(widgets::section_icon(section, theme.px(14., scale)))
-                        .child(label),
-                    widgets::ChipState::on(checked),
+            widgets::tab_stop(
+                Self::bind_button(
+                    widgets::filter_chip_content(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.px(5., scale))
+                            .child(widgets::section_icon(section, theme.px(14., scale)))
+                            .child(label),
+                        widgets::ChipState::on(checked),
+                        ready,
+                        widgets::Surface::Settings,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
+                    (gpui::ElementId::from(key.section()), key.name()),
                     ready,
-                    widgets::Surface::Settings,
-                    theme,
-                    scale,
-                )
-                .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
-                (gpui::ElementId::from(key.section()), key.name()),
+                    ButtonPress::Edit,
+                    cx,
+                    move |this, cx| {
+                        this.edits.set(key, PendingValue::Bool(!checked));
+                        cx.notify();
+                    },
+                ),
                 ready,
-                ButtonPress::Edit,
                 cx,
-                move |this, cx| {
-                    this.edits.set(key, PendingValue::Bool(!checked));
-                    cx.notify();
-                },
             )
             .when_some(value_help(key, self.game()), with_help)
         })
@@ -162,47 +166,34 @@ impl SettingsWindow {
                     let id = format!("settings-recall-{}", label.to_lowercase());
                     let selected = hold == value;
                     let selector = format!("{id}:{selected}");
-                    Self::bind_button(
-                        widgets::joined_cell(
-                            label,
-                            selected,
+                    widgets::tab_stop(
+                        Self::bind_button(
+                            widgets::joined_cell(
+                                label,
+                                selected,
+                                ready,
+                                widgets::Surface::Settings,
+                                theme,
+                                scale,
+                            )
+                            .debug_selector(move || selector),
+                            SharedString::from(id),
                             ready,
-                            widgets::Surface::Settings,
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(move || selector),
-                        SharedString::from(id),
+                            ButtonPress::Edit,
+                            cx,
+                            move |this, cx| {
+                                cx.stop_propagation();
+                                this.edits.set(MapInfoRecallHold, PendingValue::Bool(value));
+                                cx.notify();
+                            },
+                        ),
                         ready,
-                        ButtonPress::Edit,
                         cx,
-                        move |this, cx| {
-                            cx.stop_propagation();
-                            this.edits.set(MapInfoRecallHold, PendingValue::Bool(value));
-                            cx.notify();
-                        },
                     )
                 }),
             )
         });
         self.labeled_key_row(MapInfoRecall, feature::MAP_RECALL, mode, scale, cx)
-    }
-
-    fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
-        let settings = self.edits.pending.pending();
-        if settings.vendor_alert == VendorAlertMode::Off || self.is_applying(cx) {
-            return;
-        }
-        let level = settings
-            .vendor_alert_max_level
-            .saturating_add_signed(i32::from(delta))
-            .clamp(
-                *VENDOR_ALERT_MAX_LEVEL_RANGE.start(),
-                *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
-            );
-        self.edits
-            .set(SettingKey::VendorAlertMaxLevel, PendingValue::Number(level));
-        cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn vendor_alert_rows(
@@ -214,7 +205,6 @@ impl SettingsWindow {
         let settings = self.edits.pending.pending();
         let ready = !self.is_applying(cx);
         let mode = settings.vendor_alert;
-        let level = settings.vendor_alert_max_level;
         let enabled = ready && mode != VendorAlertMode::Off;
         let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale).children(
             [
@@ -231,31 +221,32 @@ impl SettingsWindow {
                 ),
             ]
             .map(|(choice, label, id)| {
-                Self::bind_button(
-                    widgets::joined_cell(
-                        label,
-                        choice == mode,
+                widgets::tab_stop(
+                    Self::bind_button(
+                        widgets::joined_cell(
+                            label,
+                            choice == mode,
+                            ready,
+                            widgets::Surface::Settings,
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(move || id.into()),
+                        id,
                         ready,
-                        widgets::Surface::Settings,
-                        theme,
-                        scale,
-                    )
-                    .debug_selector(move || id.into()),
-                    id,
+                        ButtonPress::Action,
+                        cx,
+                        move |this, cx| {
+                            this.edits
+                                .set(SettingKey::VendorAlert, PendingValue::VendorMode(choice));
+                            cx.notify();
+                        },
+                    ),
                     ready,
-                    ButtonPress::Action,
                     cx,
-                    move |this, cx| {
-                        this.edits
-                            .set(SettingKey::VendorAlert, PendingValue::VendorMode(choice));
-                        cx.notify();
-                    },
                 )
             }),
         );
-        let step = |delta, enabled, id| {
-            Self::step_button(delta, enabled, id, Self::step_vendor_alert_level, scale, cx)
-        };
         [
             self.finder_row(VendorAlert, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
@@ -265,24 +256,8 @@ impl SettingsWindow {
             widgets::settings_sub_rows([self.finder_row(VendorAlertMaxLevel, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
-                    .child(
-                        widgets::number_stepper(step(
-                                -1,
-                                enabled && level > *VENDOR_ALERT_MAX_LEVEL_RANGE.start(),
-                                "settings-vendor-alert-level-minus",
-                            ),widgets::settings_stepper_value(theme, scale)
-                                    .when(!enabled, |value| {
-                                        value.text_color(theme.colors.muted_text)
-                                    })
-                                    .debug_selector(move || {
-                                        format!("settings-vendor-alert-level:{level}")
-                                    })
-                                    .child(level.to_string()),step(
-                                1,
-                                enabled && level < *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
-                                "settings-vendor-alert-level-plus",
-                            ), theme, scale),
-                    ).disabled(!enabled),
+                    .child(self.live_number(LiveNumber::VendorAlertLevel, enabled, scale, cx))
+                    .disabled(!enabled),
             ))], theme, scale),
         ]
     }
@@ -1292,14 +1267,15 @@ pub(super) fn bind_edit_button(
     click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> gpui::Stateful<Div> {
     let element_id = SharedString::from(id.clone());
-    SettingsWindow::bind_button(
+    let button = SettingsWindow::bind_button(
         base.debug_selector(move || id),
         element_id,
         enabled,
         ButtonPress::Edit,
         cx,
         click,
-    )
+    );
+    widgets::tab_stop(button, enabled, cx)
 }
 
 pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {

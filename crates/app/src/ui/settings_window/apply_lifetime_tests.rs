@@ -3775,6 +3775,48 @@ fn rc01_quick_note_draft_warns_only_when_enabled() {
 }
 
 #[test]
+fn a_number_being_typed_holds_the_restart_until_it_is_stored() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "typed-number");
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    activate(cx);
+    handle
+        .update(cx, |view, window, cx| {
+            view.select_section(SettingsSection::General, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked_with_frame();
+    let in_progress = |cx: &mut VisualTestContext| {
+        handle
+            .read_with(cx, |view, cx| view.has_input_in_progress(cx))
+            .unwrap()
+    };
+    click(cx, "settings-auto-close-input");
+    assert!(!in_progress(cx));
+    cx.simulate_input("37");
+    assert!(in_progress(cx));
+    handle
+        .read_with(cx, |view, cx| {
+            assert!(view.blocks_exit(super::ExitKind::GameSwitch, cx));
+        })
+        .unwrap();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked_with_frame();
+    assert!(!in_progress(cx));
+
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("42");
+    let stored = handle
+        .update(cx, |view, _, cx| {
+            view.warn_before_close(cx);
+            view.settings.read(cx).live().app.auto_close_minutes
+        })
+        .unwrap();
+    assert_eq!(stored, 42);
+}
+
+#[test]
 fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
     use exile_platform::hook::TextKey;
@@ -4825,6 +4867,69 @@ fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
     assert!(cx.debug_bounds("settings-apply").is_some());
     click(cx, "settings-apply");
     assert!(settings.read_with(cx, |store, _| store.is_applying()));
+}
+
+#[test]
+fn tab_to_a_long_note_shows_the_line_with_the_caret() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "note-tab-caret");
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked_with_frame();
+    activate(cx);
+    click(cx, "qol-body");
+    for _ in 0..30 {
+        cx.simulate_input("가");
+        cx.simulate_keystrokes("enter");
+    }
+    cx.run_until_parked_with_frame();
+    let body = handle
+        .read_with(cx, |view, cx| view.notes.read(cx).inputs()[1].clone())
+        .unwrap();
+    let end = body.read_with(cx, |body, _| body.selection().end);
+    let field = cx.debug_bounds("qol-body").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: field.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(5000.))),
+        ..Default::default()
+    });
+    click(cx, "qol-title");
+    for _ in 0..40 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked_with_frame();
+        if body.update_in(cx, |body, window, cx| {
+            gpui::Focusable::focus_handle(body, cx).is_focused(window)
+        }) {
+            break;
+        }
+    }
+    let field = cx.debug_bounds("qol-body").unwrap();
+    cx.simulate_click(
+        point(field.left() + px(20.), field.bottom() - px(14.)),
+        Modifiers::default(),
+    );
+    let shown = body.read_with(cx, |body, _| body.selection().end);
+    assert!(end - shown <= 8, "{shown} {end}");
+
+    cx.update(|_, cx| cx.global_mut::<Theme>().font_size = 48);
+    cx.simulate_resize(size(px(1152.), px(768.)));
+    cx.simulate_keystrokes("ctrl-home");
+    cx.run_until_parked_with_frame();
+    cx.simulate_keystrokes("tab shift-tab");
+    cx.run_until_parked_with_frame();
+    let page = handle
+        .read_with(cx, |view, _| view.content_scroll.bounds())
+        .unwrap();
+    body.update_in(cx, |body, window, cx| {
+        assert!(gpui::Focusable::focus_handle(body, cx).is_focused(window));
+        let crate::ui::widgets::FocusedStop::At(caret) = body.tab_stop() else {
+            panic!("메모 본문이 꺼져 있습니다");
+        };
+        assert!(
+            caret.top() >= page.top() && caret.bottom() <= page.bottom(),
+            "{caret:?} {page:?}"
+        );
+    });
 }
 
 #[test]

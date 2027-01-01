@@ -625,14 +625,18 @@ mod tests {
             }
             for query in ["룬형성 시세", "룬형성 시ㅅ"] {
                 let rows = matches(game, query);
-                assert!(matches!(
-                    rows.first().map(|row| row.hit),
-                    Some(Hit::Section(SettingsSection::RuneNinja))
-                ));
+                let shown = game == Game::Poe2;
+                assert_eq!(
+                    matches!(
+                        rows.first().map(|row| row.hit),
+                        Some(Hit::Section(SettingsSection::RuneNinja))
+                    ),
+                    shown
+                );
                 assert_eq!(
                     rows.iter()
                         .any(|row| matches!(row.hit, Hit::Key(SettingKey::RuneNinjaEnabled))),
-                    game == Game::Poe2
+                    shown
                 );
             }
         }

@@ -36,6 +36,7 @@ mod rich_text;
 mod scroll;
 mod section_icon;
 mod settings;
+mod tab_stop;
 mod typed_search;
 
 pub use controls::*;
@@ -56,6 +57,7 @@ pub(crate) use rich_text::*;
 pub(crate) use scroll::*;
 pub(crate) use section_icon::section_icon;
 pub(crate) use settings::*;
+pub(crate) use tab_stop::*;
 pub(crate) use typed_search::{SearchChange, SearchInput, typed_search};
 
 #[cfg(test)]

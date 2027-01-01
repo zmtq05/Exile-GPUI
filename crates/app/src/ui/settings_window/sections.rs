@@ -9,10 +9,7 @@ use exile_core::guide::{
     transfer::{ExportError, ImportError, export_text, import_text},
 };
 
-use exile_core::settings::{
-    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
-    SettingKey, ThemePreset,
-};
+use exile_core::settings::{FONT_SIZE_RANGE, Feature, LiveSettings, SettingKey, ThemePreset};
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, Window, canvas, div, prelude::*};
 
@@ -20,6 +17,7 @@ use super::finder_routes::{FinderLive, shown_in_game};
 use super::{
     GuideTab, SettingsSection, SettingsWindow, SizeAnchor,
     editing::{plain_setting_label, with_help},
+    live_number::LiveNumber,
 };
 use crate::copy::{action, display, feature, status};
 use crate::dirs::AppDirs;
@@ -47,18 +45,22 @@ impl SettingsWindow {
     where
         Open: FnOnce() -> Result<(), String> + Send + 'static,
     {
-        Self::bind_button(
-            widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
-                .self_start()
-                .debug_selector(move || id.into()),
-            id,
+        widgets::tab_stop(
+            Self::bind_button(
+                widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
+                    .self_start()
+                    .debug_selector(move || id.into()),
+                id,
+                true,
+                ButtonPress::Action,
+                cx,
+                move |this, cx| {
+                    let open = prepare(this, cx);
+                    this.run_shortcut(label, open, cx);
+                },
+            ),
             true,
-            ButtonPress::Action,
             cx,
-            move |this, cx| {
-                let open = prepare(this, cx);
-                this.run_shortcut(label, open, cx);
-            },
         )
     }
 
@@ -98,14 +100,18 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let button = |label: &'static str, id: &'static str, import: bool, help| {
             with_help(
-                Self::bind_button(
-                    widgets::settings_control(label, ButtonKind::Normal, theme, scale)
-                        .debug_selector(move || id.into()),
-                    id,
+                widgets::tab_stop(
+                    Self::bind_button(
+                        widgets::settings_control(label, ButtonKind::Normal, theme, scale)
+                            .debug_selector(move || id.into()),
+                        id,
+                        true,
+                        ButtonPress::Action,
+                        cx,
+                        move |this, cx| this.transfer_guide(import, cx),
+                    ),
                     true,
-                    ButtonPress::Action,
                     cx,
-                    move |this, cx| this.transfer_guide(import, cx),
                 ),
                 help,
             )
@@ -387,72 +393,30 @@ impl SettingsWindow {
         });
     }
 
-    fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
-        let seconds = self
-            .live(cx)
-            .guide
-            .guide_fade_seconds
-            .saturating_add_signed(delta)
-            .clamp(
-                *GUIDE_FADE_SECONDS_RANGE.start(),
-                *GUIDE_FADE_SECONDS_RANGE.end(),
-            );
-        self.update_live(cx, |live| live.guide.guide_fade_seconds = seconds);
-    }
-
-    fn step_auto_close(&mut self, delta: i8, cx: &mut Context<Self>) {
-        let auto_close_minutes = self
-            .live(cx)
-            .app
-            .auto_close_minutes
-            .saturating_add_signed(i16::from(delta))
-            .clamp(
-                *AUTO_CLOSE_MINUTES_RANGE.start(),
-                *AUTO_CLOSE_MINUTES_RANGE.end(),
-            );
-        self.update_live(cx, |live| live.app.auto_close_minutes = auto_close_minutes);
-    }
-
-    pub(super) fn step_button(
-        delta: i8,
-        enabled: bool,
-        selector: &'static str,
-        step: fn(&mut Self, i8, &mut Context<Self>),
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let theme = cx.global::<Theme>();
-        Self::bind_button(
-            widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
-                .debug_selector(move || selector.into()),
-            selector,
-            enabled,
-            ButtonPress::Action,
-            cx,
-            move |this, cx| step(this, delta, cx),
-        )
-    }
-
     pub(super) fn display_card(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let selected = self.live(cx).ui.theme_preset;
         let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale).children(
             ThemePreset::ALL.map(|preset| {
-                Self::bind_button(
-                    widgets::joined_cell(
-                        display::preset_name(preset),
-                        preset == selected,
+                widgets::tab_stop(
+                    Self::bind_button(
+                        widgets::joined_cell(
+                            display::preset_name(preset),
+                            preset == selected,
+                            true,
+                            widgets::Surface::Settings,
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(move || format!("settings-theme-{}", preset.token())),
+                        preset.token(),
                         true,
-                        widgets::Surface::Settings,
-                        theme,
-                        scale,
-                    )
-                    .debug_selector(move || format!("settings-theme-{}", preset.token())),
-                    preset.token(),
+                        ButtonPress::Action,
+                        cx,
+                        move |this, cx| this.update_live(cx, |live| live.ui.theme_preset = preset),
+                    ),
                     true,
-                    ButtonPress::Action,
                     cx,
-                    move |this, cx| this.update_live(cx, |live| live.ui.theme_preset = preset),
                 )
             }),
         );
@@ -542,35 +506,10 @@ impl SettingsWindow {
 
     pub(super) fn general_section(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label("게임 종료 후 자동 종료", None, theme, scale))
-                .child(widgets::number_stepper(
-                    Self::step_button(
-                        -5,
-                        minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
-                        "settings-auto-close-minus",
-                        Self::step_auto_close,
-                        scale,
-                        cx,
-                    ),
-                    widgets::settings_stepper_value(theme, scale).child(if minutes == 0 {
-                        status::OFF.into()
-                    } else {
-                        format!("{minutes}분")
-                    }),
-                    Self::step_button(
-                        5,
-                        minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
-                        "settings-auto-close-plus",
-                        Self::step_auto_close,
-                        scale,
-                        cx,
-                    ),
-                    theme,
-                    scale,
-                )),
+                .child(self.live_number(LiveNumber::AutoClose, true, scale, cx)),
         );
         let auto_close = self.live_row(FinderLive::AutoClose, auto_close);
         let [league, controller_mode] = self.price_rows(window, scale, cx);
@@ -723,19 +662,23 @@ impl SettingsWindow {
                         .when(copied, |done| {
                             done.debug_selector(|| "settings-copy-diagnostics-done".into())
                         })
-                        .child(Self::bind_button(
-                            widgets::settings_control_content(
-                                feedback,
-                                ButtonKind::Normal,
-                                theme,
-                                scale,
-                            )
-                            .debug_selector(|| "settings-copy-diagnostics".into()),
-                            "settings-copy-diagnostics",
+                        .child(widgets::tab_stop(
+                            Self::bind_button(
+                                widgets::settings_control_content(
+                                    feedback,
+                                    ButtonKind::Normal,
+                                    theme,
+                                    scale,
+                                )
+                                .debug_selector(|| "settings-copy-diagnostics".into()),
+                                "settings-copy-diagnostics",
+                                true,
+                                ButtonPress::Action,
+                                cx,
+                                Self::copy_diagnostics,
+                            ),
                             true,
-                            ButtonPress::Action,
                             cx,
-                            Self::copy_diagnostics,
                         )),
                 )
                 .when(self.diagnostics_feedback.failed(), |row| {
@@ -872,12 +815,6 @@ impl SettingsWindow {
 
     fn guide_general(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let seconds = self.live(cx).guide.guide_fade_seconds;
-        let fade_label = if seconds == 0 {
-            status::OFF.to_owned()
-        } else {
-            format!("{seconds}초")
-        };
         let ready = !self.feature_is_off(SettingsSection::Guide) && !self.is_applying(cx);
         let toggle_row = |field, label, checked, id: &'static str, edit: fn(&mut LiveSettings)| {
             let switch = Self::bind_button(
@@ -895,9 +832,6 @@ impl SettingsWindow {
             );
             self.live_row(field, row)
         };
-        let step = |delta, enabled, id| {
-            Self::step_button(delta, enabled, id, Self::step_guide_fade_seconds, scale, cx)
-        };
         let fade = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
@@ -906,20 +840,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 ))
-                .child(widgets::number_stepper(
-                    step(-1, seconds > 0, "settings-guide-fade-minus"),
-                    widgets::settings_stepper_value(theme, scale)
-                        .w(theme.px(78., scale))
-                        .child(fade_label.clone())
-                        .debug_selector(move || format!("settings-guide-fade-value:{fade_label}")),
-                    step(
-                        1,
-                        seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
-                        "settings-guide-fade-plus",
-                    ),
-                    theme,
-                    scale,
-                )),
+                .child(self.live_number(LiveNumber::GuideFade, true, scale, cx)),
         );
         let display_rows = [
             self.live_row(FinderLive::GuideFade, fade),

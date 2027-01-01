@@ -642,7 +642,6 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         "settings-section-map-events",
         "settings-section-cheatsheets",
         "settings-section-anoints",
-        "settings-section-rune-ninja",
         "settings-section-stash-ninja",
         "settings-section-memo",
         "settings-section-alarm",
@@ -2533,11 +2532,11 @@ fn map_events_have_their_own_page_only_in_poe1() {
 }
 
 #[test]
-fn rune_ninja_poe1_only_shows_a_notice() {
-    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    o.open_section("rune-ninja");
-    assert!(o.shows("rune-poe2-only"));
+fn rune_ninja_has_its_page_only_in_poe2() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::RuneNinja);
+    assert!(!o.shows("settings-section-rune-ninja"));
     assert!(!o.shows("settings-rune_ninja-enabled"));
+    assert!(o.shows("settings-font-select"), "없는 화면 대신 홈을 연다");
 }
 
 #[test]
@@ -2645,9 +2644,6 @@ fn main_switches_sit_at_the_right_end_of_the_title_row() {
         let window = opened.cx.update(|window, _| window.viewport_size());
         assert!(window.width - switch.right() < gpui::px(30.), "{section:?}");
     }
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, RuneNinja);
-    assert!(opened.shows("rune-poe2-only"));
-    assert!(!opened.shows("settings-rune_ninja-enabled"));
 }
 
 #[test]

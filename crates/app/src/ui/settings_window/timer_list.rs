@@ -237,6 +237,7 @@ impl TimerList {
                     }
                 }),
             );
+        let trash = widgets::tab_stop(trash, true, cx);
         let line = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()

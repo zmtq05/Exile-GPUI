@@ -588,13 +588,15 @@ pub(crate) fn joined_cell(
             scale,
         );
     }
+    let focus_ring = border_width(scale);
     let cell = div()
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
         .h(theme.px(24., scale))
-        .px(theme.px(10., scale))
+        .border(focus_ring)
+        .px(theme.px(10., scale) - focus_ring)
         .rounded(theme.radius(Radius::Key, scale))
         .whitespace_nowrap()
         .font_weight(FontWeight::SEMIBOLD)

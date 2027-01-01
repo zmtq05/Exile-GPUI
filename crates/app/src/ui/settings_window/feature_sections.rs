@@ -106,34 +106,38 @@ impl SettingsWindow {
                 .untracked_mechanics
                 .iter()
                 .any(|untracked| untracked == id);
-            widgets::filter_chip(
-                mechanic.label(),
-                widgets::ChipState::on(tracked),
+            widgets::tab_stop(
+                widgets::filter_chip(
+                    mechanic.label(),
+                    widgets::ChipState::on(tracked),
+                    ready,
+                    widgets::Surface::Settings,
+                    theme,
+                    scale,
+                )
+                .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
+                .pressable(
+                    id,
+                    ready,
+                    cx.listener(move |this, _, _, cx| {
+                        if !this.is_applying(cx) {
+                            this.edits.edit_string_list(
+                                SettingKey::MapTrackerUntrackedMechanics,
+                                |list| {
+                                    if tracked {
+                                        list.push(id.to_owned());
+                                        list.sort_unstable();
+                                    } else {
+                                        list.retain(|untracked| untracked != id);
+                                    }
+                                },
+                            );
+                            cx.notify();
+                        }
+                    }),
+                ),
                 ready,
-                widgets::Surface::Settings,
-                theme,
-                scale,
-            )
-            .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
-            .pressable(
-                id,
-                ready,
-                cx.listener(move |this, _, _, cx| {
-                    if !this.is_applying(cx) {
-                        this.edits.edit_string_list(
-                            SettingKey::MapTrackerUntrackedMechanics,
-                            |list| {
-                                if tracked {
-                                    list.push(id.to_owned());
-                                    list.sort_unstable();
-                                } else {
-                                    list.retain(|untracked| untracked != id);
-                                }
-                            },
-                        );
-                        cx.notify();
-                    }
-                }),
+                cx,
             )
         });
         self.field_row(
@@ -234,18 +238,22 @@ impl SettingsWindow {
         let kind = ButtonKind::Normal.enabled(enabled);
         let user_sheet_button =
             |label: &'static str, id: &'static str, run: fn(&mut Self, &mut Context<Self>)| {
-                widgets::settings_control(label, kind, theme, scale)
-                    .debug_selector(move || id.into())
-                    .pressable(
-                        id,
-                        enabled,
-                        cx.listener(move |this, _, _, cx| {
-                            if this.feature_on(Feature::CheatSheets) {
-                                run(this, cx);
-                                cx.notify();
-                            }
-                        }),
-                    )
+                widgets::tab_stop(
+                    widgets::settings_control(label, kind, theme, scale)
+                        .debug_selector(move || id.into())
+                        .pressable(
+                            id,
+                            enabled,
+                            cx.listener(move |this, _, _, cx| {
+                                if this.feature_on(Feature::CheatSheets) {
+                                    run(this, cx);
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    enabled,
+                    cx,
+                )
             };
         let open = user_sheet_button(
             "이미지 폴더 열기",

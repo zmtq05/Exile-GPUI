@@ -101,17 +101,21 @@ impl SettingsWindow {
 
     pub(super) fn font_dropdown(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let button = widgets::select_box(
-            self.live(cx).ui.font_family.clone(),
-            Some(self.font_list_open),
-            theme,
-            scale,
-        )
-        .debug_selector(|| "settings-font-select".into())
-        .pressable(
-            "settings-font-select",
+        let button = widgets::tab_stop(
+            widgets::select_box(
+                self.live(cx).ui.font_family.clone(),
+                Some(self.font_list_open),
+                theme,
+                scale,
+            )
+            .debug_selector(|| "settings-font-select".into())
+            .pressable(
+                "settings-font-select",
+                true,
+                cx.listener(|this, _, window, cx| this.open_font_list(window, cx)),
+            ),
             true,
-            cx.listener(|this, _, window, cx| this.open_font_list(window, cx)),
+            cx,
         );
         let panel = self
             .font_list_open

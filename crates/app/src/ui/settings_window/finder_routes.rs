@@ -53,20 +53,17 @@ pub(super) fn destination(game: Game, key: SettingKey) -> Option<SettingsSection
     let section = key_section(key);
     let shown = section.shown_in(game)
         && match game {
-            Game::Poe1 => {
-                section != SettingsSection::RuneNinja
-                    && !matches!(
-                        key,
-                        PricesLeague
-                            | VendorAlert
-                            | VendorAlertMaxLevel
-                            | StashNinjaShowExalt
-                            | StashNinjaOpenBreachTab
-                            | StashNinjaOpenDeliriumTab
-                            | StashNinjaOpenRitualTab
-                            | StashNinjaOpenAbyssTab
-                    )
-            }
+            Game::Poe1 => !matches!(
+                key,
+                PricesLeague
+                    | VendorAlert
+                    | VendorAlertMaxLevel
+                    | StashNinjaShowExalt
+                    | StashNinjaOpenBreachTab
+                    | StashNinjaOpenDeliriumTab
+                    | StashNinjaOpenRitualTab
+                    | StashNinjaOpenAbyssTab
+            ),
             Game::Poe2 => !matches!(key, PricesLeaguePoe1 | MapInfoMinQuantity | GamePassiveTree),
         };
     shown.then_some(section)

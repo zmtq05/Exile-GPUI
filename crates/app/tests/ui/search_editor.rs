@@ -253,6 +253,29 @@ impl Editor {
         self.cx.run_until_parked_with_frame();
     }
 
+    fn tab_from_name_to_value(&mut self, scrolled: Pixels) {
+        use gpui::Focusable as _;
+
+        activate_window(&mut self.cx);
+        let name = self.input("search-entry-name");
+        let value = self.input("search-value");
+        name.update_in(&mut self.cx, |input, window, cx| {
+            window.focus(&input.focus_handle(cx), cx);
+        });
+        self.cx.run_until_parked_with_frame();
+        self.scroll_entries(scrolled);
+        for _ in 0..10 {
+            self.keys("tab");
+            if value.update_in(&mut self.cx, |input, window, cx| {
+                input.focus_handle(cx).is_focused(window)
+            }) {
+                self.cx.run_until_parked_with_frame();
+                return;
+            }
+        }
+        panic!("Tab으로 search-value에 닿지 못했습니다");
+    }
+
     fn entries_offset(&mut self) -> Pixels {
         self.bounds("search-list-0").top() - self.bounds("search-entries").top()
     }
@@ -1626,6 +1649,57 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
     entries.push(template);
     assert_eq!(editor.parsed_disk(), expected);
     assert!(!editor.shows("search-dirty"));
+}
+
+#[test]
+fn tab_shows_the_caret_of_an_expression_longer_than_the_list() {
+    let mut editor = Editor::open_scrollable(SOURCE);
+    editor.click("search-string-0");
+    editor.replace("search-value", &"가".repeat(3000));
+    editor.tab_from_name_to_value(px(10_000.));
+    let field = editor.bounds("search-string-input-0");
+    let view = editor.bounds("search-entries");
+    assert!(field.size.height > view.size.height);
+    assert!(
+        field.bottom() <= view.bottom() + px(8.),
+        "{field:?} {view:?}"
+    );
+}
+
+#[test]
+fn tab_scrolls_the_list_to_the_next_field() {
+    let mut editor = Editor::open_scrollable(&long_lists());
+    editor.tab_from_name_to_value(px(-10_000.));
+    let field = editor.bounds("search-value");
+    let view = editor.bounds("search-entries");
+    assert!(field.top() >= view.top() && field.bottom() <= view.bottom());
+}
+
+#[test]
+fn tab_scrolls_both_the_list_and_the_page_around_it_at_the_largest_font() {
+    let mut editor = Editor::open(Some(&long_lists()));
+    editor
+        .cx
+        .update(|_, cx| cx.global_mut::<Theme>().font_size = 48);
+    editor.cx.simulate_resize(gpui::size(px(1152.), px(768.)));
+    editor.cx.run_until_parked_with_frame();
+    editor.tab_from_name_to_value(px(10_000.));
+    let field = editor.bounds("search-value");
+    let page = editor.bounds("settings-content-scrollbar");
+    assert!(
+        field.top() >= page.top() && field.bottom() <= page.bottom(),
+        "{field:?} {page:?}"
+    );
+
+    editor.replace("search-value", &"가".repeat(3000));
+    editor.keys("home");
+    editor.tab_from_name_to_value(px(-10_000.));
+    let field = editor.bounds("search-string-input-0");
+    assert!(field.size.height > page.size.height);
+    assert!(
+        field.top() >= page.top() - px(8.) && field.top() < page.bottom() - px(48.),
+        "{field:?} {page:?}"
+    );
 }
 
 #[test]

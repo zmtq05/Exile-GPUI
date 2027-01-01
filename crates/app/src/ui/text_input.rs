@@ -328,6 +328,7 @@ pub struct TextInput {
     clipboard_focus: Option<(Subscription, Subscription)>,
     last_layout: Option<TextRows>,
     last_bounds: Option<Bounds<Pixels>>,
+    in_disabled: bool,
     scroll_x: Pixels,
     is_selecting: bool,
     style: InputStyle,
@@ -375,7 +376,7 @@ impl TextInput {
         content.retain(|ch| !ch.is_control());
         let end = content.len();
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: content.into(),
             max_chars: None,
             selected_range: end..end,
@@ -387,6 +388,7 @@ impl TextInput {
             clipboard_focus: None,
             last_layout: None,
             last_bounds: None,
+            in_disabled: false,
             scroll_x: Pixels::ZERO,
             is_selecting: false,
             style: InputStyle::Field,
@@ -402,6 +404,30 @@ impl TextInput {
     pub(super) fn with_note(mut self, note: fn(&str) -> Option<FieldNote>) -> Self {
         self.note = note;
         self
+    }
+
+    pub(super) fn tab_stop(&self) -> widgets::FocusedStop {
+        if self.in_disabled {
+            widgets::FocusedStop::Disabled
+        } else {
+            widgets::FocusedStop::At(self.caret_row_or_field())
+        }
+    }
+
+    fn caret_row_or_field(&self) -> Bounds<Pixels> {
+        let field = self.last_bounds.unwrap_or_default();
+        let (Some(wrap), Some(rows)) = (&self.wrap, &self.last_layout) else {
+            return field;
+        };
+        let mut top = field.top() + rows.position(self.cursor_offset()).y;
+        if self.multiline.is_some() {
+            let view = wrap.page.scroll.bounds();
+            top = top.min(view.bottom() - rows.line_height()).max(view.top());
+        }
+        Bounds::new(
+            point(field.left(), top),
+            size(field.size.width, rows.line_height()),
+        )
     }
 
     /// 지금 글에 붙는 말. 조합이 끝나지 않은 글은 틀렸다고 하지 않는다.
@@ -607,6 +633,13 @@ impl TextInput {
             && let Some(wrap) = &mut self.wrap
         {
             wrap.follow_caret = false;
+        }
+    }
+
+    pub(super) fn reveal_caret(&mut self, cx: &mut Context<Self>) {
+        if let Some(wrap) = &mut self.wrap {
+            wrap.follow_caret = true;
+            cx.notify();
         }
     }
 
@@ -1591,6 +1624,7 @@ struct PrepaintState {
     cursor: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
     scroll_x: Pixels,
+    in_disabled: bool,
 }
 
 impl TextInput {
@@ -1789,6 +1823,7 @@ impl Element for TextElement {
             cursor,
             selection,
             scroll_x,
+            in_disabled: widgets::TabStops::in_disabled(cx),
         }
     }
 
@@ -1842,7 +1877,9 @@ impl Element for TextElement {
         {
             window.paint_quad(cursor);
         }
+        let in_disabled = prepaint.in_disabled;
         self.input.update(cx, |input, _| {
+            input.in_disabled = in_disabled;
             input.last_layout = Some(rows);
             input.last_bounds = Some(bounds);
             input.scroll_x = prepaint.scroll_x;

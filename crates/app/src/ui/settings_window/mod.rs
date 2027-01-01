@@ -1,13 +1,5 @@
 use futures::lock::Mutex;
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    io,
-    path::PathBuf,
-    rc::Rc,
-    sync::Arc,
-    time::Instant,
-};
+use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
 use exile_core::{
     datapack::DataPack,
@@ -58,6 +50,7 @@ mod font_list;
 mod frame;
 mod home;
 mod layers;
+mod live_number;
 mod map_notes;
 mod messages;
 mod note_editor;
@@ -227,9 +220,13 @@ impl SettingsSection {
             .find(|section| section.token() == token)
     }
 
-    /// 홈과 설정 찾기에 표시할 화면. 맵 이벤트 알림은 PoE1에만 있다.
+    /// 홈과 설정 찾기에 표시할 화면.
     fn shown_in(self, game: Game) -> bool {
-        self != Self::MapEvents || game == Game::Poe1
+        if self == Self::MapEvents {
+            game == Game::Poe1
+        } else {
+            self != Self::RuneNinja || game == Game::Poe2
+        }
     }
 
     fn label(self, game: Game) -> &'static str {
@@ -410,15 +407,9 @@ enum SizeBlur {
     ApplyOnRelease,
 }
 
-struct ControlFocus {
-    handle: FocusHandle,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-}
-
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     feature_switch_focus: FocusHandle,
-    control_focus: RefCell<HashMap<gpui::ElementId, ControlFocus>>,
     finder: Finder,
     reveal: Option<(finder_routes::RevealTarget, gpui::ScrollAnchor)>,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -452,6 +443,7 @@ pub struct SettingsWindow {
     current_font_names: Vec<String>,
     font_error: bool,
     size_input: Entity<TextInput>,
+    number_inputs: Vec<live_number::NumberInput>,
     size_blur: SizeBlur,
     size_error: bool,
     /// `창별 설정`에 넣었지만 아직 값을 바꾸지 않은 창. 화면을 떠나면 사라진다.
@@ -617,6 +609,7 @@ impl SettingsWindow {
         let message_band_height = Rc::new(Cell::new(gpui::px(0.)));
         let search = SearchEdits::new(message_band_height.clone(), window, cx);
         let focus_handle = cx.focus_handle();
+        cx.set_global(widgets::TabStops::new(focus_handle.clone()));
         let subscriptions = vec![
             cx.subscribe_in(
                 &input,
@@ -792,7 +785,6 @@ impl SettingsWindow {
             page_hold_scroll_y: gpui::px(0.),
             focus_handle,
             feature_switch_focus: cx.focus_handle().tab_stop(true),
-            control_focus: RefCell::default(),
             finder: Finder::new(window, cx),
             reveal: None,
             rendered_text_input: None,
@@ -822,6 +814,7 @@ impl SettingsWindow {
             current_font_names: Vec::new(),
             font_error: false,
             size_input,
+            number_inputs: Vec::new(),
             size_blur: SizeBlur::Idle,
             size_error: false,
             added_windows: Vec::new(),
@@ -871,6 +864,7 @@ impl SettingsWindow {
             this.load_ocr_languages(cx);
         }
         this.watch_note_pages(window, cx);
+        this.watch_number_inputs(window, cx);
         this.forward_page_events(cx);
         window.focus(&this.focus_handle, cx);
         this
@@ -915,7 +909,7 @@ impl SettingsWindow {
         use gpui::prelude::*;
         let id = id.into();
         let selector = id.clone();
-        Self::bind_button(
+        let button = Self::bind_button(
             widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
                 .debug_selector(move || selector.to_string()),
             id,
@@ -923,7 +917,8 @@ impl SettingsWindow {
             ButtonPress::Action,
             cx,
             action,
-        )
+        );
+        widgets::tab_stop(button, kind.interactive(), cx)
     }
 
     fn bind_button(
@@ -1009,6 +1004,7 @@ impl SettingsWindow {
 
     pub(crate) fn warn_before_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_preset_rename(cx);
+        self.commit_numbers(cx);
         if self.character.read(cx).has_tracked_draft(cx) {
             self.character.update(cx, CharacterSettings::submit_tracked);
         }
@@ -1046,6 +1042,7 @@ impl SettingsWindow {
     /// 저장소가 재시작 직전에 자신을 고치는 동안 부르므로 `settings`를 읽지 않는다.
     fn has_input_in_progress(&self, cx: &App) -> bool {
         self.has_typed_drafts(cx)
+            || self.has_typed_numbers(cx)
             || self.text_inputs(cx).any(|input| {
                 let input = input.read(cx);
                 input.is_pasting() || input.is_composing()
@@ -1072,6 +1069,7 @@ impl SettingsWindow {
             || (exit.blocks(Notes) && self.has_unsaved_notes(cx))
             || (exit.blocks(RestartInput)
                 && (self.has_note_input(cx)
+                    || self.has_typed_numbers(cx)
                     || self
                         .text_inputs(cx)
                         .any(|input| input.read(cx).is_composing())

@@ -74,6 +74,29 @@ fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opene
     open_with_in(&mut TestAppContext::single(), live, path, hotkey)
 }
 
+fn focused(o: &mut Opened, id: &'static str) -> bool {
+    let Some(bounds) = o.cx.debug_bounds(id) else {
+        return false;
+    };
+    o.cx.update(|window, cx| {
+        let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
+        window.painted_quads().iter().any(|quad| {
+            quad.bounds == bounds.scale(window.scale_factor()) && quad.border_color == focus
+        })
+    })
+}
+
+fn tab_to(o: &mut Opened, id: &'static str) {
+    for _ in 0..80 {
+        o.cx.simulate_keystrokes("tab");
+        o.cx.run_until_parked_with_frame();
+        if focused(o, id) {
+            return;
+        }
+    }
+    panic!("Tab으로 {id}에 닿지 못했습니다");
+}
+
 fn open_with_in(
     app: &mut TestAppContext,
     live: LiveSettings,

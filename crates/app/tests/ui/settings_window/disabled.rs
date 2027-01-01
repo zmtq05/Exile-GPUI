@@ -240,8 +240,7 @@ fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
     let switch = o.cx.debug_bounds("settings-map_info-enabled").unwrap();
     let label = o.cx.debug_bounds("settings-switch-state:끔").unwrap();
     assert!(switch.contains(&label.center()));
-    o.cx.simulate_keystrokes("tab");
-    o.cx.run_until_parked_with_frame();
+    tab_to(&mut o, "settings-map_info-enabled");
     o.cx.update(|window, cx| {
         let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
         assert!(window.painted_quads().iter().any(|quad| {
@@ -273,7 +272,7 @@ fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
         let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
         input.update(&mut o.cx, |input, cx| input.set_text("1000", cx));
         o.cx.run_until_parked_with_frame();
-        o.cx.simulate_keystrokes("tab");
+        tab_to(&mut o, "settings-map_info-enabled");
         assert_key_consumed(&mut o, stroke, false);
         assert!(o.shows("settings-close-warning"), "{name}");
         assert_key_consumed(&mut o, stroke, true);
@@ -347,8 +346,7 @@ fn tab_reveals_an_offscreen_feature_switch() {
         o.cx.debug_bounds(id)
             .is_none_or(|bounds| bounds.bottom() < before.top())
     );
-    o.cx.simulate_keystrokes("tab");
-    o.cx.run_until_parked_with_frame();
+    tab_to(&mut o, id);
     assert_eq!(o.cx.debug_bounds(id), Some(before));
 }
 
@@ -380,8 +378,8 @@ fn settings_switch_home_tab_reveals_and_toggles_without_opening_the_page() {
     let (mut o, _dir, path) = open_pending("[map_info]\nenabled = false\n");
     o.cx.simulate_resize(size(px(440.), px(320.)));
     o.cx.run_until_parked_with_frame();
+    tab_to(&mut o, "settings-section-guide");
     for id in [
-        "settings-section-guide",
         "settings-guide-enabled",
         "settings-section-map-info",
         "settings-map_info-enabled",
@@ -406,17 +404,9 @@ fn settings_switch_home_tab_reveals_and_toggles_without_opening_the_page() {
 
 #[test]
 fn tab_reveals_both_home_controls_above_the_apply_band() {
-    for (first, id, next) in [
-        (
-            "tab",
-            "settings-section-guide",
-            "settings-section-map-events",
-        ),
-        (
-            "tab tab",
-            "settings-guide-enabled",
-            "settings-map_events-enabled",
-        ),
+    for (id, next) in [
+        ("settings-section-guide", "settings-section-map-events"),
+        ("settings-guide-enabled", "settings-map_events-enabled"),
     ] {
         let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
         edit_path(&mut o, SettingKey::DatapackDir, "restart-pack");
@@ -431,7 +421,7 @@ fn tab_reveals_both_home_controls_above_the_apply_band() {
                 .is_none_or(|bounds| bounds.bottom() > band.top())
         );
 
-        o.cx.simulate_keystrokes(first);
+        tab_to(&mut o, id);
         assert_control_focus(&mut o, id);
         let control = o.cx.debug_bounds(id).unwrap();
         assert!(control.bottom() <= band.top(), "{id} {control:?} {band:?}");
@@ -450,7 +440,7 @@ fn settings_switch_detail_space_saves_and_tab_skips_disabled_children() {
         "[map_events]\nenabled = true\nhideout = true\ninfamous = true\n",
         SettingsSection::MapEvents,
     );
-    o.cx.simulate_keystrokes("tab tab");
+    tab_to(&mut o, "settings-hideout");
     assert_control_focus(&mut o, "settings-hideout");
     press_space(&mut o);
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -468,10 +458,54 @@ fn settings_switch_off_page_only_exposes_the_main_switch() {
         "[map_events]\nenabled = false\nhideout = true\n",
         SettingsSection::MapEvents,
     );
-    o.cx.simulate_keystrokes("tab tab");
-    assert_control_focus(&mut o, "settings-map_events-enabled");
+    tab_to(&mut o, "settings-map_events-enabled");
+    for _ in 0..8 {
+        o.cx.simulate_keystrokes("tab");
+        o.cx.run_until_parked_with_frame();
+        assert!(!focused(&mut o, "settings-hideout"));
+    }
+    tab_to(&mut o, "settings-map_events-enabled");
     press_space(&mut o);
     assert!(o.shows("settings-switch-state:켬"));
     o.cx.simulate_keystrokes("tab");
     assert_control_focus(&mut o, "settings-hideout");
+}
+
+#[test]
+fn tab_reaches_list_buttons_and_skips_them_while_the_page_is_off() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Alarm);
+    for id in ["qol-delete-timer-secs-60", "qol-add-timer"] {
+        tab_to(&mut o, id);
+        assert_control_focus(&mut o, id);
+    }
+    tab_to(&mut o, "qol-delete-timer-secs-60");
+    press_space(&mut o);
+    assert!(o.shows("settings-deleted:1분"));
+    tab_to(&mut o, "settings-alarm_enabled");
+    press_space(&mut o);
+    for _ in 0..20 {
+        o.cx.simulate_keystrokes("tab");
+        o.cx.run_until_parked_with_frame();
+        assert!(!focused(&mut o, "qol-add-timer"));
+    }
+}
+
+#[test]
+fn tab_reaches_the_slot_switch_and_guide_conditions() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    o.click("settings-guide-tab-character");
+    for id in ["character-slot-switch", "character-condition-league-start"] {
+        tab_to(&mut o, id);
+        assert_control_focus(&mut o, id);
+    }
+}
+
+#[test]
+fn escape_leaves_the_page_right_after_a_button_click() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Alarm);
+    o.click("qol-delete-timer-secs-60");
+    o.click("settings-undo");
+    o.cx.simulate_keystrokes("escape");
+    o.cx.run_until_parked_with_frame();
+    assert!(o.shows("settings-home-tiles"));
 }

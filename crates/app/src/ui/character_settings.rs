@@ -291,22 +291,29 @@ impl CharacterSettings {
                     scale,
                 ))
                 .child(
-                    widgets::settings_control_hover(
-                        widgets::settings_toggle(on, theme, scale),
-                        false,
-                        theme,
-                    )
-                    .debug_selector(|| "character-slot-switch".into())
-                    .pressable(
-                        "slot-switch",
+                    widgets::switch_stop(
+                        widgets::settings_control_hover(
+                            widgets::settings_toggle(on, theme, scale),
+                            false,
+                            theme,
+                        )
+                        .debug_selector(|| "character-slot-switch".into())
+                        .pressable(
+                            "slot-switch",
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.update(cx, |store, cx| {
+                                    let mut live = store.live().clone();
+                                    live.guide.slot_switch = !live.guide.slot_switch;
+                                    store.apply_live(live, cx);
+                                });
+                            }),
+                        ),
+                        display::SLOT_SWITCH,
+                        on,
                         true,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings.update(cx, |store, cx| {
-                                let mut live = store.live().clone();
-                                live.guide.slot_switch = !live.guide.slot_switch;
-                                store.apply_live(live, cx);
-                            });
-                        }),
+                        scale,
+                        cx,
                     ),
                 ),
         )
@@ -596,8 +603,9 @@ impl CharacterSettings {
             .items_center()
             .self_stretch()
             .min_h(theme.px(28., scale))
-            .pl(theme.px(8., scale))
-            .pr(theme.px(10., scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
+            .pl(theme.px(8., scale) - theme::border_width(scale))
+            .pr(theme.px(10., scale) - theme::border_width(scale))
             .gap(theme.px(6., scale))
             .flex_1()
             .min_w_0()
@@ -658,11 +666,10 @@ impl CharacterSettings {
                     this.request_menu(number, generation, event.position, cx);
                 }),
             )
-            .child(Self::action(
-                pick,
-                CharacterEvent::Select(number),
-                generation,
+            .child(widgets::framed_tab_stop(
+                Self::action(pick, CharacterEvent::Select(number), generation, true, cx),
                 true,
+                scale,
                 cx,
             ))
     }
@@ -787,6 +794,13 @@ impl CharacterSettings {
                     }),
                 )
         };
+        let condition = |id, label, checked, conditions| {
+            let toggle = condition_toggle(label, checked, writable, theme, scale);
+            let toggle = stage(id, toggle, conditions);
+            let focus_ring = theme::border_width(scale);
+            widgets::switch_stop(toggle, label, checked, writable, scale, cx)
+                .when(writable, |toggle| toggle.my(-focus_ring))
+        };
         let mut summaries = session.slot_summaries();
         let can_add = summaries.iter().any(|summary| !summary.occupied);
         let active_summary = &summaries[usize::from(active - 1)];
@@ -852,7 +866,7 @@ impl CharacterSettings {
                 .debug_selector(|| "character-pob-card".into())
                 .child(info)
                 .when(gems.flatten().is_some(), |card| {
-                    card.child(
+                    card.child(widgets::tab_stop(
                         widgets::settings_control(
                             feature::GEM_PLAN,
                             ButtonKind::Normal,
@@ -867,15 +881,21 @@ impl CharacterSettings {
                                 cx.emit(CharacterModal::Gems);
                             }),
                         ),
-                    )
+                        true,
+                        cx,
+                    ))
                 })
                 .child(replace)
         } else {
             div().w_full().child(
-                Self::action(
-                    widgets::settings_add("PoB 붙여넣기", true, theme, scale),
-                    CharacterEvent::Import(ImportTarget::Current),
-                    generation,
+                widgets::tab_stop(
+                    Self::action(
+                        widgets::settings_add("PoB 붙여넣기", true, theme, scale),
+                        CharacterEvent::Import(ImportTarget::Current),
+                        generation,
+                        actions_writable,
+                        cx,
+                    ),
                     actions_writable,
                     cx,
                 )
@@ -956,15 +976,19 @@ impl CharacterSettings {
                             ),
                         )
                         .child(
-                            widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
-                                .debug_selector(|| "character-open-bonuses".into())
-                                .pressable(
-                                    "open-permanent-bonuses",
-                                    true,
-                                    cx.listener(|_, _, _, cx| {
-                                        cx.emit(CharacterModal::PermanentBonuses);
-                                    }),
-                                ),
+                            widgets::tab_stop(
+                                widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
+                                    .debug_selector(|| "character-open-bonuses".into())
+                                    .pressable(
+                                        "open-permanent-bonuses",
+                                        true,
+                                        cx.listener(|_, _, _, cx| {
+                                            cx.emit(CharacterModal::PermanentBonuses);
+                                        }),
+                                    ),
+                                true,
+                                cx,
+                            ),
                         ),
                 )
             })
@@ -989,17 +1013,21 @@ impl CharacterSettings {
                                             Bandit::Oak => "오크",
                                         };
                                         let selected = bandit == draft.bandit;
-                                        stage(
-                                            label,
-                                            widgets::joined_cell(
+                                        widgets::tab_stop(
+                                            stage(
                                                 label,
-                                                selected,
-                                                writable,
-                                                widgets::Surface::Settings,
-                                                theme,
-                                                scale,
+                                                widgets::joined_cell(
+                                                    label,
+                                                    selected,
+                                                    writable,
+                                                    widgets::Surface::Settings,
+                                                    theme,
+                                                    scale,
+                                                ),
+                                                Conditions { bandit, ..draft },
                                             ),
-                                            Conditions { bandit, ..draft },
+                                            writable,
+                                            cx,
                                         )
                                     }),
                                 ),
@@ -1009,9 +1037,10 @@ impl CharacterSettings {
             })
             .child(
                 control_row(theme, scale)
-                    .child(stage(
+                    .child(condition(
                         "league-start",
-                        condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
+                        "리그 시작",
+                        draft.league_start,
                         Conditions {
                             league_start: !draft.league_start,
                             ..draft
@@ -1022,9 +1051,10 @@ impl CharacterSettings {
             .when(session.guide_uses_optionals(), |section| {
                 section.child(
                     control_row(theme, scale)
-                        .child(stage(
+                        .child(condition(
                             "optionals",
-                            condition_toggle("선택사항", draft.optionals, writable, theme, scale),
+                            "선택사항",
+                            draft.optionals,
                             Conditions {
                                 optionals: !draft.optionals,
                                 ..draft
@@ -1036,9 +1066,10 @@ impl CharacterSettings {
             .when(poe1, |section| {
                 section.child(
                     control_row(theme, scale)
-                        .child(stage(
+                        .child(condition(
                             "library",
-                            condition_toggle("도서관", draft.library, writable, theme, scale),
+                            "도서관",
+                            draft.library,
                             Conditions {
                                 library: !draft.library,
                                 ..draft
@@ -1048,10 +1079,14 @@ impl CharacterSettings {
                 )
             });
         let add = div().pt(theme.px(theme::SETTINGS_GAP, scale)).child(
-            Self::action(
-                widgets::settings_add("슬롯 추가", can_add, theme, scale),
-                CharacterEvent::Add,
-                generation,
+            widgets::tab_stop(
+                Self::action(
+                    widgets::settings_add("슬롯 추가", can_add, theme, scale),
+                    CharacterEvent::Add,
+                    generation,
+                    can_add,
+                    cx,
+                ),
                 can_add,
                 cx,
             )

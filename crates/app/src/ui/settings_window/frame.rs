@@ -1,10 +1,10 @@
 use crate::ui::widgets::Pressable as _;
 use gpui::{
-    Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, Render, Window,
-    WindowControlArea, canvas, div, point, prelude::*, px,
+    App, Context, EntityInputHandler as _, Focusable as _, FontWeight, ModifiersChangedEvent,
+    Render, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
-use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, layers::Layer};
+use super::{LocalKey, SettingsSection, SettingsWindow, TextInput, closes_settings, layers::Layer};
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     theme::{self, Theme},
@@ -12,6 +12,7 @@ use crate::ui::{
 };
 
 pub(super) const PAGE_INSET: f32 = 16.;
+const MAX_DISABLED_TAB_SKIPS: usize = 300;
 
 impl SettingsWindow {
     /// 창 어디를 누르든 [`Self::press_anywhere`]를 먼저 부른다. 띠, 모달, 떠 있는 목록이 뒤쪽의
@@ -50,7 +51,7 @@ impl SettingsWindow {
         }
         if event.button == gpui::MouseButton::Left {
             if self.feature_switch_focus.is_focused(window)
-                || self.focused_control(window).is_some()
+                || cx.global::<widgets::TabStops>().focused(window).is_some()
             {
                 window.focus(&self.focus_handle, cx);
             }
@@ -314,38 +315,77 @@ impl SettingsWindow {
             if self.top_layer().is_some() {
                 return;
             }
-            if modifiers == gpui::Modifiers::shift() {
-                window.focus_prev(cx);
-            } else if modifiers == gpui::Modifiers::default() {
-                window.focus_next(cx);
-            } else {
+            let back = modifiers == gpui::Modifiers::shift();
+            if !back && modifiers != gpui::Modifiers::default() {
                 return;
             }
             cx.stop_propagation();
+            let mut bounds = None;
+            for _ in 0..MAX_DISABLED_TAB_SKIPS {
+                if back {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                match self.focused_stop(window, cx) {
+                    Some(widgets::FocusedStop::Disabled) => {}
+                    Some(widgets::FocusedStop::At(at)) => {
+                        bounds = Some(at);
+                        break;
+                    }
+                    None => break,
+                }
+            }
             if self.feature_switch_focus.is_focused(window) {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
-            } else if let Some(bounds) = self.focused_control(window) {
-                let viewport = self.content_scroll.bounds();
-                let bottom = viewport.bottom() - self.message_band_height.get();
+            } else if let Some(mut visible) = bounds {
                 let margin = cx.global::<Theme>().px(6., window.scale_factor());
-                let shift = (viewport.top() + margin - bounds.top()).max(px(0.))
-                    + (bottom - margin - bounds.bottom()).min(px(0.));
-                if shift != px(0.) {
-                    self.content_scroll
-                        .set_offset(self.content_scroll.offset() + point(px(0.), shift));
-                    window.refresh();
+                for scroll in self.page_scrolls(cx) {
+                    let viewport = scroll.bounds();
+                    let bottom = viewport.bottom() - self.message_band_height.get();
+                    let shift = (viewport.top() + margin - visible.top()).max(px(0.))
+                        + (bottom - margin - visible.bottom()).min(px(0.));
+                    if shift != px(0.) {
+                        scroll.set_offset(scroll.offset() + point(px(0.), shift));
+                        window.refresh();
+                    }
+                    visible.origin.y += shift;
+                    visible = visible.intersect(&viewport);
+                }
+                if let Some(input) = self.focused_body_input(window, cx).cloned() {
+                    input.update(cx, TextInput::reveal_caret);
                 }
             }
         }
     }
 
-    fn focused_control(&self, window: &Window) -> Option<gpui::Bounds<gpui::Pixels>> {
-        self.control_focus
-            .borrow()
-            .values()
-            .find(|slot| slot.handle.is_focused(window))
-            .map(|slot| slot.bounds.get())
+    fn page_scrolls(&self, cx: &App) -> impl Iterator<Item = &gpui::ScrollHandle> + use<'_> {
+        let search_page =
+            self.section.get() == SettingsSection::SearchStrings && !self.is_finding(cx);
+        search_page
+            .then(|| self.search.page_scroll())
+            .into_iter()
+            .chain([&self.content_scroll])
+    }
+
+    fn focused_body_input<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<&'a gpui::Entity<TextInput>> {
+        self.text_inputs(cx)
+            .filter(|&input| *input != self.finder.input)
+            .find(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    fn focused_stop(&self, window: &Window, cx: &App) -> Option<widgets::FocusedStop> {
+        cx.global::<widgets::TabStops>()
+            .focused(window)
+            .or_else(|| {
+                self.focused_body_input(window, cx)
+                    .map(|input| input.read(cx).tab_stop())
+            })
     }
 
     pub(super) fn option_switch(
@@ -357,46 +397,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let theme = cx.global::<Theme>();
-        let border = theme::border_width(scale);
-        let inset = theme.px(4., scale);
-        button
-            .role(gpui::Role::Switch)
-            .aria_label(label)
-            .aria_toggled(checked.into())
-            .when(enabled, |button| {
-                let button = button
-                    .rounded(theme.radius(theme::Radius::Control, scale))
-                    .px(inset)
-                    .mx(-(inset + border));
-                self.focusable_control(button, scale, cx)
-            })
-    }
-
-    pub(super) fn focusable_control(
-        &self,
-        button: gpui::Stateful<gpui::Div>,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let color = cx.global::<Theme>().colors.focus_border;
-        let id = gpui::Element::id(&button).expect("설정 단추의 ID");
-        let mut controls = self.control_focus.borrow_mut();
-        let slot = controls.entry(id).or_insert_with(|| super::ControlFocus {
-            handle: cx.focus_handle().tab_stop(true),
-            bounds: Default::default(),
-        });
-        let bounds = slot.bounds.clone();
-        button
-            .track_focus(&slot.handle)
-            .border(theme::border_width(scale))
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |style| style.border_color(color))
-            .child(
-                canvas(move |area, _, _| bounds.set(area), |_, (), _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
+        widgets::switch_stop(button, label, checked, enabled, scale, cx)
     }
 
     fn navigation_button(
