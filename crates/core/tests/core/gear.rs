@@ -192,8 +192,9 @@ fn rings_compare_with_both_hands_in_two_columns() {
 fn saved_item_is_recognized_replaced_and_cleared() {
     let pack = pack(Game::Poe2);
     let mut gear = SavedGear::new();
-    let crossbow = include_str!("../fixtures/items/poe2-crossbow-unusable.txt");
-    press(crossbow, 0, &pack, &mut gear);
+    let crossbow =
+        include_str!("../fixtures/items/poe2-crossbow-unusable.txt").replace("\r\n", "\n");
+    press(&crossbow, 0, &pack, &mut gear);
     let usable = crossbow
         .replace("아이템 착용 불가. 아이템 효과 미적용\n--------\n", "")
         .replace(" (unmet)", "")
