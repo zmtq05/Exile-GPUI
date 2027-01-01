@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "9d4d6e47c8255433911caefd1a44dab9",
+  "request_id": "abb197ba8da152f7d6496be3a2f5f191",
   "pr_number": 482,
-  "head_sha": "4c4101c4f5dde4d79c33c7d0909ceae0217ecb4b",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4c4101c`\n\n새 P2 지적이 1건 있습니다. 이전 메모 커서 문제는 일반 크기에서 해결됐지만 큰 글자 크기로 메모 입력 칸 자체가 바깥쪽 화면보다 커지면, 본문 첫 줄에 커서를 둔 뒤 Tab으로 재진입할 때 커서가 여전히 바깥쪽에서 가려질 수 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_window/apply_lifetime_tests.rs",
-      "line": 4891,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> 신규 시험의 사용 중단된 이벤트 타입이 필수 Clippy 검사에서 오류가 됩니다**\n\n고정된 GPUI 버전에서 `ScrollWheelEvent`는 `#[deprecated]`로 표시된 타입입니다. 필수 Windows Clippy 검사는 `--all-targets -- -D warnings`로 시험 코드에도 경고를 오류로 처리하므로 이 타입을 사용하는 신규 시험이 검사 통과를 막습니다."
-    }
-  ]
+  "head_sha": "58fbce866e6c718851dc2ba7c042498868fc0180",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `58fbce8`\n\n이전 메모 커서 P3 지적이 부분적으로 해결됐습니다. 일반 글자 크기에서는 정상적으로 노출되지만, 큰 글씨로 본문이 바깥쪽 화면보다 커지면 첫 줄에 커서를 둔 뒤 제목에서 Tab으로 돌아올 때 커서가 여전히 가려질 수 있습니다. 새 지적은 없습니다.",
+  "comments": []
 }
