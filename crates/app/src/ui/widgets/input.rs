@@ -2,7 +2,7 @@ use gpui::{App, Div, Entity, SharedString, div, prelude::*};
 
 use super::{
     super::{text_input::TextInput, theme::*},
-    settings::{settings_field, settings_field_inset},
+    settings::{level_frame, settings_field, settings_field_inset},
 };
 
 pub(crate) fn input_field(
@@ -12,14 +12,32 @@ pub(crate) fn input_field(
     scale: f32,
     cx: &App,
 ) -> Div {
+    limited_input_field(input, placeholder, None, editable, scale, cx)
+}
+
+/// 더할 수 없으면 칸을 잠그고 까닭을 칸 안에 적는다. 적던 글이 있으면 지울 수 있게 열어 두고
+/// 까닭은 글 옆에 적는다.
+pub(crate) fn limited_input_field(
+    input: &Entity<TextInput>,
+    placeholder: Option<&'static str>,
+    blocked: Option<&'static str>,
+    editable: bool,
+    scale: f32,
+    cx: &App,
+) -> Div {
     let theme = cx.global::<Theme>();
     let state = input.read(cx);
-    if !editable {
-        return state.read_only(placeholder, theme, scale);
+    let blocked = blocked.filter(|_| editable);
+    state.set_blocked(blocked);
+    let empty = state.text().is_empty();
+    let locked = blocked.filter(|_| empty);
+    if !editable || locked.is_some() {
+        return state.read_only(locked.or(placeholder), theme, scale);
     }
-    input_with_placeholder(
-        input.clone(),
-        placeholder.filter(|_| state.text().is_empty()),
+    let field = input_with_placeholder(input.clone(), placeholder.filter(|_| empty), theme, scale);
+    level_frame(
+        field,
+        state.note().and_then(|note| note.level),
         theme,
         scale,
     )

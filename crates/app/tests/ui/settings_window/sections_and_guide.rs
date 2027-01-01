@@ -1412,7 +1412,33 @@ fn enter_in_the_alarm_time_input_adds_an_unnamed_timer() {
     opened.cx.simulate_input("7");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked_with_frame();
-    assert!(opened.shows("qol-error"));
+    let row = opened.cx.debug_bounds("qol-delete-timer-secs-420").unwrap();
+    let same = opened.cx.debug_bounds("same-entry").unwrap();
+    assert!(same.contains(&row.center()));
+    assert!(!opened.shows("qol-error"));
+}
+
+#[test]
+fn a_full_timer_list_locks_the_inputs_until_a_row_is_deleted() {
+    const FULL: &str = "read-only:타이머 12개를 모두 채웠습니다";
+    let (mut opened, _dir) = open_alarm();
+    let add = opened.cx.debug_bounds("qol-add-timer").unwrap();
+    for minutes in 31..43 {
+        if opened.shows(FULL) {
+            break;
+        }
+        opened.click("qol-timer-time-input");
+        opened.cx.simulate_input(&minutes.to_string());
+        opened.cx.simulate_keystrokes("enter");
+        opened.cx.run_until_parked_with_frame();
+    }
+    assert!(opened.shows(FULL));
+    assert_eq!(
+        opened.cx.debug_bounds("qol-add-timer").unwrap().size,
+        add.size
+    );
+    opened.click("qol-delete-timer-secs-300");
+    assert!(!opened.shows(FULL));
 }
 
 #[test]
@@ -1477,10 +1503,7 @@ fn alarm_time_field_previews_what_it_reads() {
         opened.cx.simulate_keystrokes("ctrl-a");
         opened.cx.simulate_input(text);
         opened.cx.run_until_parked_with_frame();
-        assert!(
-            opened.shows(format!("qol-timer-time-read:= {label}").leak()),
-            "{text}"
-        );
+        assert!(opened.shows(format!("input-note:{label}").leak()), "{text}");
     }
 }
 
@@ -2058,13 +2081,13 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
     opened.cx.simulate_input("오니");
     opened.click("qol-timer-time-input");
     opened.cx.simulate_input("5:");
-    assert!(!opened.shows("qol-timer-time-read:= 5분"));
+    assert!(opened.shows("input-note:예: 5분, 1:30"));
     opened.click("qol-add-timer");
     assert!(!opened.shows("qol-delete-timer-오니"));
 
     opened.click("qol-timer-time-input");
     opened.cx.simulate_input("00");
-    assert!(opened.shows("qol-timer-time-read:= 5분"));
+    assert!(opened.shows("input-note:5분"));
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-delete-timer-오니"));
@@ -2198,26 +2221,42 @@ fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
 fn timer_input_errors_stay_on_the_alarm_page() {
     let (mut opened, _dir) = open_alarm();
     let outlined = |opened: &mut Opened, field: &'static str| {
-        opened.shows("qol-error")
+        opened.shows("input-invalid")
             && opened.cx.debug_bounds("input-invalid").unwrap()
                 == opened.cx.debug_bounds(field).unwrap()
     };
     let (name, time) = ("qol-timer-name-input", "qol-timer-time-input");
+    let fields = |opened: &mut Opened| {
+        [name, time, "qol-add-timer", "qol-reset-timers"]
+            .map(|field| opened.cx.debug_bounds(field).unwrap())
+    };
+    let before = fields(&mut opened);
     assert!(!opened.shows("input-invalid"));
     opened.click("qol-add-timer");
     assert!(outlined(&mut opened, time));
-    // 고치는 동안에도 테두리가 남는다.
     opened.click(time);
     opened.cx.simulate_input("5");
+    assert!(!opened.shows("input-invalid"));
+    opened.cx.simulate_input(":");
     assert!(outlined(&mut opened, time));
+    assert!(opened.shows("input-note:예: 5분, 1:30"));
+    opened.cx.simulate_keystrokes("backspace");
     opened.click(name);
-    opened.commit_text(&"가".repeat(exile_core::notepad::MAX_TIMER_NAME_CHARS + 1));
-    opened.click("qol-add-timer");
+    let max = exile_core::notepad::MAX_TIMER_NAME_CHARS;
+    opened.commit_text(&"가".repeat(max + 1));
     assert!(outlined(&mut opened, name));
+    assert!(opened.shows("input-note:25/24"));
+    // 말이 나타나도 칸과 아래 단추는 그 자리에 있다.
+    assert_eq!(fields(&mut opened), before);
+    assert!(!opened.shows("qol-error"));
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    opened.click(time);
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    opened.click("qol-add-timer");
+    assert!(opened.shows("input-invalid"));
     opened.open_section("memo");
-    assert!(!opened.shows("qol-error"));
     opened.open_section("alarm");
-    assert!(!opened.shows("qol-error"));
+    assert!(!opened.shows("input-invalid"));
 }
 
 #[test]
@@ -2354,6 +2393,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     let added = exile_core::rune_ninja::default_autocorrect_entries().len();
     let added: &'static str = format!("rune-delete-{added}").leak();
     set(&mut o, RuneNinjaAutocorrect, "bad");
+    assert!(o.shows("input-note:원문=>치환문 형식"));
     o.click("rune-add");
     assert!(!o.shows(added));
     set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");

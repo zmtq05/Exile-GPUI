@@ -216,7 +216,7 @@ impl SettingsWindow {
                 };
                 messages.extend(paste_failed.then(|| error(crate::copy::notice::PASTE_FAILED)));
                 if on_alarm {
-                    messages.extend(self.timers.read(cx).errors().map(error));
+                    messages.extend(self.timers.read(cx).error().map(error));
                 } else {
                     messages.extend(self.notes.read(cx).error().map(error));
                 }

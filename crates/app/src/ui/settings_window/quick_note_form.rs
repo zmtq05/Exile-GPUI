@@ -6,10 +6,10 @@ use super::{
     qol::{enter_button, note_input, page_button},
 };
 use crate::{
-    copy::{menu, notice},
+    copy::menu,
     ui::{
         notepad::QolModel,
-        text_input::{TextInput, TextInputEvent},
+        text_input::{FieldNote, TextInput, TextInputEvent},
         theme::{SETTINGS_GAP, Theme},
         widgets::ButtonKind,
     },
@@ -25,7 +25,7 @@ pub(super) struct QuickNoteForm {
 
 impl QuickNoteForm {
     pub(super) fn new(model: Entity<QolModel>, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("", cx));
+        let input = cx.new(|cx| TextInput::new("", cx).with_note(length_note));
         let subscriptions = [
             cx.observe(&model, |_, _, cx| cx.notify()),
             cx.observe(&input, |_, _, cx| cx.notify()),
@@ -50,8 +50,7 @@ impl QuickNoteForm {
     }
 
     fn too_long(&self, cx: &App) -> bool {
-        let text = self.input.read(cx).text().trim();
-        text.chars().nth(MAX_NOTE_LINE_CHARS).is_some()
+        length_note(self.input.read(cx).text()).is_some()
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
@@ -75,6 +74,10 @@ impl QuickNoteForm {
         });
         cx.notify();
     }
+}
+
+fn length_note(text: &str) -> Option<FieldNote> {
+    FieldNote::over_limit(text.trim(), MAX_NOTE_LINE_CHARS)
 }
 
 impl Render for QuickNoteForm {
@@ -127,14 +130,6 @@ impl Render for QuickNoteForm {
                         |this, cx| this.set("", cx),
                     )),
             )
-            .when(self.too_long(cx), |form| {
-                form.child(
-                    div()
-                        .debug_selector(|| "qol-quick-note-too-long".into())
-                        .text_color(theme.colors.warning_text)
-                        .child(notice::quick_note_limit()),
-                )
-            })
             .child(
                 div()
                     .text_color(theme.colors.muted_text)

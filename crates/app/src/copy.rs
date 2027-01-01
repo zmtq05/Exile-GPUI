@@ -315,11 +315,23 @@ pub(crate) mod notice {
     pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 퀵메뉴가 열립니다";
     pub const OPEN_URL_FAILED: &str = "주소를 열지 못했습니다";
 
-    pub fn quick_note_limit() -> String {
-        format!(
-            "퀵메모는 {}자까지 쓸 수 있습니다.",
-            exile_core::notepad::MAX_NOTE_LINE_CHARS
-        )
+    /// 목록이 가득 차 잠근 입력 칸 안에 적는다.
+    pub const COMMANDS_FULL: &str = "명령 9개를 모두 채웠습니다";
+    pub const MAP_NOTES_FULL: &str = "메모 8개를 모두 채웠습니다";
+    pub const TIMERS_FULL: &str = "타이머 12개를 모두 채웠습니다";
+
+    #[test]
+    fn full_list_copy_matches_the_limits() {
+        use exile_core::{
+            chat_macros::MAX_CHAT_COMMANDS, map_tracker::MAX_MAP_NOTES, notepad::MAX_SAVED_TIMERS,
+        };
+        for (text, max) in [
+            (COMMANDS_FULL, MAX_CHAT_COMMANDS),
+            (MAP_NOTES_FULL, MAX_MAP_NOTES),
+            (TIMERS_FULL, MAX_SAVED_TIMERS),
+        ] {
+            assert!(text.contains(&format!(" {max}개를")), "{text}");
+        }
     }
 }
 
