@@ -1,10 +1,10 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "683dfa4091836446e3cb712b8200e9c5",
+  "request_id": "6aef837a5827c51d306271d5439d3edf",
   "pr_number": 488,
-  "head_sha": "deaf3707a88f90becfe52a24461d90180389b0a1",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `deaf370`\n\n수정이 필요한 지적이 3건 있습니다. P2 1건, P3 2건입니다.",
+  "head_sha": "a3dd5d9662bebe85e444dff3fea0af2f597a0417",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a3dd5d9`\n\n수정이 필요한 지적이 3건 있습니다. P2 1건, P3 2건입니다.",
   "comments": [
     {
       "path": "crates/app/src/session/edits.rs",
