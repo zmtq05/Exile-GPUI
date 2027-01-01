@@ -11,6 +11,10 @@ use exile_core::{
 use exile_platform::send;
 use gpui::{AsyncApp, Task};
 use scan::RuneNinjaScanOutput;
+use std::time::Duration;
+
+const CTRL_RELEASE_RETRIES: u8 = 5;
+const CTRL_RELEASE_INTERVAL: Duration = Duration::from_millis(30);
 
 #[derive(Default)]
 struct CtrlHoldGuard {
@@ -25,7 +29,7 @@ impl CtrlHoldGuard {
         mut wait: impl FnMut() -> F,
         mut release: impl FnMut(&mut Self) -> bool,
     ) {
-        for _ in 0..5 {
+        for _ in 0..CTRL_RELEASE_RETRIES {
             wait().await;
             if release(self) {
                 break;
@@ -126,9 +130,7 @@ impl RuneNinjaController {
         };
         self.retry_id += 1;
         let id = self.retry_id;
-        let timer = cx
-            .background_executor()
-            .timer(std::time::Duration::from_millis(30));
+        let timer = cx.background_executor().timer(CTRL_RELEASE_INTERVAL);
         self.retry = Some(cx.background_executor().spawn(async move {
             timer.await;
             callback(id);
@@ -147,7 +149,7 @@ impl RuneNinjaController {
             return false;
         }
         self.attempts += 1;
-        if self.attempts == 5 {
+        if self.attempts == CTRL_RELEASE_RETRIES {
             return true;
         }
         self.schedule_retry(cx);
@@ -217,10 +219,7 @@ impl RuneNinjaController {
             self.retry = None;
             self.ctrl
                 .drain_ctrl_release_with(
-                    || {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(30))
-                    },
+                    || cx.background_executor().timer(CTRL_RELEASE_INTERVAL),
                     CtrlHoldGuard::release,
                 )
                 .await;
@@ -353,7 +352,7 @@ impl RuneNinjaController {
             let executor = cx.background_executor().clone();
             let esc = cx.background_executor().spawn(async move {
                 loop {
-                    executor.timer(std::time::Duration::from_millis(16)).await;
+                    executor.timer(Duration::from_millis(16)).await;
                     if send::escape_held() && exile_platform::game::foreground_pid() == Some(t.pid)
                     {
                         close();

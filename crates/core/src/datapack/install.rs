@@ -2,9 +2,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fmt::Write as _,
     fs::{self, File},
-    io::{self, BufWriter, Read, Write},
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU8, Ordering},
 };
@@ -14,6 +13,7 @@ use zip::ZipArchive;
 
 use super::{DataPack, LoadError, Meta, manifest::Pack};
 use crate::{
+    archive::{EntryError, copy_entry},
     game::Game,
     guide::{sources::file_hash, view::act_number},
     patch::PatchVersion,
@@ -529,27 +529,6 @@ fn check_cancel(cancel: &InstallCancellation) -> Result<(), InstallError> {
     Ok(())
 }
 
-struct HashingWriter {
-    output: BufWriter<File>,
-    hash: Sha256,
-    failed: bool,
-}
-
-impl Write for HashingWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = self
-            .output
-            .write(bytes)
-            .inspect_err(|_| self.failed = true)?;
-        self.hash.update(&bytes[..written]);
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.output.flush()
-    }
-}
-
 fn extract(
     zip_path: &Path,
     staged: &Path,
@@ -602,27 +581,20 @@ fn extract(
             .to_owned();
         fs::create_dir_all(path.parent().ok_or(InstallError::Entry)?)
             .map_err(|_| InstallError::Write)?;
-        let mut output = HashingWriter {
-            output: BufWriter::new(File::create_new(path).map_err(|_| InstallError::Write)?),
-            hash: Sha256::new(),
-            failed: false,
-        };
-        let written = io::copy(&mut (&mut entry).take(size), &mut output).map_err(|_| {
-            if output.failed {
-                InstallError::Write
-            } else {
-                InstallError::Archive
-            }
+        let mut output = BufWriter::new(File::create_new(path).map_err(|_| InstallError::Write)?);
+        let mut hash = Sha256::new();
+        copy_entry(&mut entry, size, |bytes| {
+            output.write_all(bytes)?;
+            hash.update(bytes);
+            Ok(())
+        })
+        .map_err(|error| match error {
+            EntryError::Read => InstallError::Archive,
+            EntryError::Size => InstallError::Limit,
+            EntryError::Write => InstallError::Write,
         })?;
-        if written != size || entry.read(&mut [0]).map_err(|_| InstallError::Archive)? != 0 {
-            return Err(InstallError::Limit);
-        }
         output.flush().map_err(|_| InstallError::Write)?;
-        let mut hash = String::with_capacity(64);
-        for byte in output.hash.finalize() {
-            write!(hash, "{byte:02x}").expect("writing to a string cannot fail");
-        }
-        files.insert(member, hash);
+        files.insert(member, crate::sha256_hex(hash.finalize()));
     }
     Ok(files)
 }
@@ -685,7 +657,10 @@ fn verify_hash(expected: &str, actual: &str) -> Result<(), InstallError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Cursor, path::PathBuf};
+    use std::{
+        io::{Cursor, Read as _},
+        path::PathBuf,
+    };
     use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
     const GAME: Game = Game::Poe1;
@@ -968,6 +943,27 @@ mod tests {
             );
             assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"old pack");
             assert!(!live.with_extension("prev").exists());
+        }
+    }
+
+    #[test]
+    fn extraction_distinguishes_short_entries_from_zip_read_errors() {
+        for (offset, change, expected) in [
+            (24, -1, InstallError::Archive),
+            (24, 1, InstallError::Limit),
+            (16, 1, InstallError::Archive),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let (zip, pack) = fixture_zip(home.path(), None, false);
+            let mut bytes = fs::read(&zip).unwrap();
+            let directory = bytes.windows(4).position(|s| s == b"PK\x01\x02").unwrap();
+            bytes[directory + offset] = bytes[directory + offset].wrapping_add_signed(change);
+            fs::write(&zip, bytes).unwrap();
+            assert_eq!(
+                extract_and_install(home.path(), &zip, &pack, &InstallCancellation::default()),
+                Err(expected),
+            );
+            assert!(!home.path().join(ROOT).exists());
         }
     }
 

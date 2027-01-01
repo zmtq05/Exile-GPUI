@@ -34,11 +34,10 @@ pub async fn fetch_raw(
         if !status.is_success() {
             return Err(PobError::Network(NetworkFailure::Http(status.as_u16())));
         }
-        let bytes = crate::http_body::read_limited(response.into_body(), RAW_LIMIT)
+        crate::http_body::read_text_limited(response.into_body(), RAW_LIMIT)
             .await
             .map_err(|_| PobError::Network(NetworkFailure::Transport))?
-            .ok_or(PobError::TooLarge { limit: RAW_LIMIT })?;
-        String::from_utf8(bytes).map_err(|_| PobError::Network(NetworkFailure::Transport))
+            .ok_or(PobError::TooLarge { limit: RAW_LIMIT })
     });
     let deadline = executor.timer(Duration::from_secs(10));
     match select(request, deadline).await {

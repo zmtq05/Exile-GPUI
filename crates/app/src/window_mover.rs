@@ -129,12 +129,12 @@ pub(crate) struct WindowMover {
     over_timer: bool,
 }
 
-fn contains(rect: PhysicalRect, margin: i64, point: PhysicalPoint) -> bool {
+fn near(rect: PhysicalRect, point: PhysicalPoint) -> bool {
     let (x, y) = (i64::from(point.x), i64::from(point.y));
-    x >= i64::from(rect.x) - margin
-        && x < i64::from(rect.x) + i64::from(rect.width) + margin
-        && y >= i64::from(rect.y) - margin
-        && y < i64::from(rect.y) + i64::from(rect.height) + margin
+    x >= i64::from(rect.x) - NEAR_MARGIN
+        && x < i64::from(rect.x) + i64::from(rect.width) + NEAR_MARGIN
+        && y >= i64::from(rect.y) - NEAR_MARGIN
+        && y < i64::from(rect.y) + i64::from(rect.height) + NEAR_MARGIN
 }
 
 impl WindowMover {
@@ -185,7 +185,7 @@ impl WindowMover {
         self.areas.pointer_over.set(
             bounds
                 .zip(cursor)
-                .is_some_and(|((rect, _), at)| contains(rect, 0, at)),
+                .is_some_and(|((rect, _), at)| rect.contains(at)),
         );
         let Some((guide, client)) = bounds else {
             self.drag.cancel();
@@ -196,18 +196,15 @@ impl WindowMover {
             return MoveStep::Idle;
         };
         let step = self.drag.poll_in_client(client, cursor, buttons);
-        self.near = cursor.is_some_and(|cursor| contains(guide, NEAR_MARGIN, cursor));
+        self.near = cursor.is_some_and(|cursor| near(guide, cursor));
         let over = |area: PhysicalRect| {
             cursor.is_some_and(|cursor| {
-                contains(
-                    PhysicalRect {
-                        x: guide.x.saturating_add(area.x),
-                        y: guide.y.saturating_add(area.y),
-                        ..area
-                    },
-                    0,
-                    cursor,
-                )
+                PhysicalRect {
+                    x: guide.x.saturating_add(area.x),
+                    y: guide.y.saturating_add(area.y),
+                    ..area
+                }
+                .contains(cursor)
             })
         };
         let hovering = self.areas.iter().any(over);

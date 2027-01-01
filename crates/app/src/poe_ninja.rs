@@ -59,11 +59,10 @@ async fn get(client: &ReqwestClient, url: &str) -> Result<String, String> {
 }
 
 async fn read_body(body: AsyncBody) -> Result<String, String> {
-    let bytes = crate::http_body::read_limited(body, BODY_LIMIT)
+    crate::http_body::read_text_limited(body, BODY_LIMIT)
         .await
         .map_err(|e| e.to_string())?
-        .ok_or("poe.ninja 응답 크기가 제한을 넘었습니다")?;
-    String::from_utf8(bytes).map_err(|_| "stream did not contain valid UTF-8".into())
+        .ok_or_else(|| "poe.ninja 응답 크기가 제한을 넘었습니다".into())
 }
 
 pub(crate) struct LeagueList {
@@ -265,7 +264,10 @@ mod tests {
 
     #[test]
     fn rejects_invalid_utf8() {
-        assert!(block_on(read_body(vec![0xff].into())).is_err());
+        assert_eq!(
+            block_on(read_body(vec![0xff].into())).unwrap_err(),
+            "stream did not contain valid UTF-8"
+        );
     }
 
     #[test]

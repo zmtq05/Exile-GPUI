@@ -22,6 +22,7 @@ use super::{
     editing::{plain_setting_label, with_help},
 };
 use crate::copy::{action, display, feature, status};
+use crate::dirs::AppDirs;
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
     text_input::{COPY_ERROR, TextInputClipboard},
@@ -164,8 +165,8 @@ impl SettingsWindow {
         let background = cx.background_executor().clone();
         let section = self.section.get();
         self.shortcut_task = Some(cx.spawn(async move |view, cx| {
-            let user_dir = home.join("guide");
-            let copies_file = home.join("state").join("guide_copies.json");
+            let user_dir = AppDirs::user_guide_path(&home);
+            let copies_file = AppDirs::guide_copies_path(&home);
             let run = move |text: Option<String>| {
                 let dirs = SourceDirs {
                     guide_dir: guide_dir.as_deref(),
@@ -761,7 +762,7 @@ impl SettingsWindow {
                     |this, cx| {
                         let configured = &this.edits.pending.pending().paths.guide_dir;
                         let dir = if configured.is_empty() {
-                            this.game_home(cx)?.join("guide")
+                            AppDirs::user_guide_path(&this.game_home(cx)?)
                         } else {
                             PathBuf::from(configured)
                         };

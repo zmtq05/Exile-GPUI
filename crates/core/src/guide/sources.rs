@@ -2,9 +2,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -17,7 +16,7 @@ use crate::datapack::DataPack;
 use crate::game::Game;
 use crate::state::{
     guide_copies::{GuideCopies, GuideCopy},
-    store::{update_atomic, utc_civil},
+    store::{stage_bytes_in, update_atomic, utc_civil},
 };
 use crate::{Diagnostic, DiagnosticKind, Severity};
 
@@ -201,7 +200,7 @@ pub fn review_broken_guide(dirs: &SourceDirs<'_>, pack: &DataPack) -> Option<Bro
 
 /// 파일 바이트의 SHA-256 전체를 소문자 16진수로 반환한다.
 pub fn file_hash(path: &Path) -> io::Result<String> {
-    file_digest(path).map(|digest| hash_hex(&digest))
+    file_digest(path).map(crate::sha256_hex)
 }
 
 fn file_digest(path: &Path) -> io::Result<[u8; 32]> {
@@ -216,14 +215,6 @@ fn file_digest(path: &Path) -> io::Result<[u8; 32]> {
         hash.update(&buffer[..count]);
     }
     Ok(hash.finalize().into())
-}
-
-fn hash_hex(bytes: &[u8]) -> String {
-    let mut hash = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(hash, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
-    }
-    hash
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -285,10 +276,7 @@ pub fn copy_act(
     }
     let bytes = fs::read(&source).map_err(|error| error.to_string())?;
     fs::create_dir_all(user_dir).map_err(|error| error.to_string())?;
-    let mut temp = tempfile::NamedTempFile::new_in(user_dir).map_err(|error| error.to_string())?;
-    temp.write_all(&bytes)
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(|error| error.to_string())?;
+    let temp = stage_bytes_in(user_dir, &bytes).map_err(|error| error.to_string())?;
     match temp.persist_noclobber(&target) {
         Ok(_) => {}
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -296,7 +284,7 @@ pub fn copy_act(
         }
         Err(error) => return Err(error.error.to_string()),
     }
-    let base_hash = hash_hex(&Sha256::digest(&bytes));
+    let base_hash = crate::sha256_hex(Sha256::digest(&bytes));
     let result = update_atomic::<GuideCopies>(copies_file, |copies| {
         copies.files.insert(
             name,
@@ -485,6 +473,17 @@ mod tests {
         let error =
             collect_act_files(&mut files, Origin::UserCopy, [Err(denied.into())]).unwrap_err();
         assert_eq!(error.kind(), denied);
+    }
+
+    #[test]
+    fn file_hash_keeps_leading_zeroes_and_lowercase_hex() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("example");
+        fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            file_hash(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Read as _, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -14,6 +14,7 @@ use tempfile::{NamedTempFile, TempPath};
 use zip::ZipArchive;
 
 use crate::{
+    archive::{EntryError, copy_entry},
     datapack::manifest::{valid_file, valid_hash},
     guide::sources::file_hash,
     patch::PatchVersion,
@@ -241,22 +242,12 @@ impl PartialUpdate {
             }
             let mut file = File::create_new(self.dir.join(name)).map_err(|_| UnpackError::Write)?;
             // 선언한 크기를 다 써도 실제 EOF까지 읽어야 ZIP의 CRC가 검증된다.
-            let mut remaining = size;
-            let mut buffer = [0; 8192];
-            loop {
-                let count = entry.read(&mut buffer).map_err(|_| UnpackError::Archive)?;
-                if count == 0 {
-                    break;
-                }
-                remaining = remaining
-                    .checked_sub(count as u64)
-                    .ok_or(UnpackError::Archive)?;
-                file.write_all(&buffer[..count])
-                    .map_err(|_| UnpackError::Write)?;
-            }
-            if remaining != 0 {
-                return Err(UnpackError::Archive);
-            }
+            copy_entry(&mut entry, size, |bytes| file.write_all(bytes)).map_err(
+                |error| match error {
+                    EntryError::Read | EntryError::Size => UnpackError::Archive,
+                    EntryError::Write => UnpackError::Write,
+                },
+            )?;
         }
         Ok(())
     }

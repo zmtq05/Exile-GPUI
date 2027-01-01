@@ -159,6 +159,10 @@ fn save_dir(path: &Path) -> &Path {
 
 fn prepare_save(dir: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     fs::create_dir_all(dir)?;
+    stage_bytes_in(dir, bytes)
+}
+
+pub fn stage_bytes_in(dir: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     let mut temp = NamedTempFile::new_in(dir)?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
@@ -166,14 +170,18 @@ fn prepare_save(dir: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
 }
 
 static CONDITIONAL_SAVE_LOCK: Mutex<()> = Mutex::new(());
-const SAVING_BACKUP_SUFFIX: &str = ".saving-backup";
+
+/// 조건부 저장 중 원본을 옮겨 두는 경로다. 파일을 복원하지 않는다.
+pub fn saving_backup_path(path: &Path) -> PathBuf {
+    suffixed_path(path, ".saving-backup")
+}
 
 /// Restore the previous file after an interrupted conditional save.
 pub fn recover_backup_if_missing(path: &Path) -> io::Result<bool> {
     let _guard = CONDITIONAL_SAVE_LOCK
         .lock()
         .map_err(|error| io::Error::other(error.to_string()))?;
-    restore_displaced(&suffixed_path(path, SAVING_BACKUP_SUFFIX), path)
+    restore_displaced(&saving_backup_path(path), path)
 }
 
 /// Publish only if the previous contents match, or create the file if `expected` is `None`.
@@ -187,7 +195,7 @@ pub fn save_atomic_if_matches(
         let _guard = CONDITIONAL_SAVE_LOCK
             .lock()
             .map_err(|error| io::Error::other(error.to_string()))?;
-        let backup = suffixed_path(path, SAVING_BACKUP_SUFFIX);
+        let backup = saving_backup_path(path);
         restore_displaced(&backup, path)?;
         if let Some(expected) = expected {
             match fs::read(path) {
@@ -318,10 +326,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn staging_requires_an_existing_directory_and_defers_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("private");
+        assert!(stage_bytes_in(&dir, b"new").is_err());
+        assert!(!dir.exists());
+
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("live");
+        fs::write(&path, b"old").unwrap();
+        let temp = stage_bytes_in(&dir, b"new").unwrap();
+        let staged = temp.path().to_owned();
+        assert_eq!(staged.parent(), Some(dir.as_path()));
+        assert_eq!(fs::read(&staged).unwrap(), b"new");
+        drop(temp);
+        assert!(!staged.exists());
+        assert_eq!(fs::read(path).unwrap(), b"old");
+    }
+
+    #[test]
     fn conditional_save_removes_the_backup_after_publish() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("search_strings.toml");
-        let backup = suffixed_path(&path, SAVING_BACKUP_SUFFIX);
+        let backup = dir.path().join("search_strings.toml.saving-backup");
         fs::write(&path, b"previous").unwrap();
         fs::write(&backup, b"stale backup").unwrap();
 

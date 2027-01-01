@@ -21,6 +21,7 @@ use exile_core::{
 use image::{ImageFormat, RgbaImage};
 
 use crate::{
+    dirs::AppDirs,
     session::UiNotice,
     startup_messages::{LogDetail as _, state_recovery_notice},
 };
@@ -59,7 +60,7 @@ pub struct TemplateError {
 pub type LoadedTemplates = BTreeMap<String, Vec<Result<Template, TemplateError>>>;
 
 pub fn load_templates(state_dir: &Path) -> (LoadedTemplates, Vec<UiNotice>) {
-    let loaded = load_or_default::<Calibration>(&state_dir.join("calibration.json"));
+    let loaded = load_or_default::<Calibration>(&AppDirs::calibration_file_path(state_dir));
     let notices = loaded
         .notices
         .into_iter()
@@ -111,7 +112,7 @@ fn png_path(state_dir: &Path, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
         return Err("보정 PNG 파일 이름이 올바르지 않습니다".into());
     }
-    Ok(state_dir.join("calibration").join(name))
+    Ok(AppDirs::calibration_dir_path(state_dir).join(name))
 }
 
 fn png_io_failure(operation: &'static str, error: &io::Error) -> String {
@@ -237,9 +238,9 @@ fn prepare_template_at(
         return Err("이미지 크기와 보정 영역 크기가 다릅니다".into());
     }
     let rgba = rgba_image(image)?;
-    let directory = state_dir.join("calibration");
+    let directory = AppDirs::calibration_dir_path(state_dir);
     fs::create_dir_all(&directory).map_err(|e| png_io_failure("보정 폴더 생성", &e))?;
-    let json = state_dir.join("calibration.json");
+    let json = AppDirs::calibration_file_path(state_dir);
     let loaded = load_or_default::<Calibration>(&json);
     if !loaded.writable {
         return Err(calibration_state_failure(StoreError::NotWritable(json)));
@@ -304,7 +305,7 @@ fn prepare_template_at(
 
 fn commit_template(state_dir: &Path, prepared: PreparedTemplate) -> Result<(), String> {
     let PreparedTemplate { path, stored } = prepared;
-    let json = state_dir.join("calibration.json");
+    let json = AppDirs::calibration_file_path(state_dir);
     let mut previous_pngs = Vec::new();
     let updated = update_atomic::<Calibration>(&json, |state| {
         let Some(entries) = state.entries.get_mut(&stored.entry.id) else {

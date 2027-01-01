@@ -141,6 +141,14 @@ impl CsvBatch {
         self.rows.drain(..len);
     }
 
+    fn new_file_header(&self) -> Vec<u8> {
+        let bom = "\u{FEFF}".as_bytes();
+        let mut bytes = Vec::with_capacity(bom.len() + self.header.len() + self.rows.len());
+        bytes.extend_from_slice(bom);
+        bytes.extend_from_slice(self.header.as_bytes());
+        bytes
+    }
+
     fn pending_write(&mut self, file: &mut fs::File) -> io::Result<PartialCsvWrite> {
         let position = CsvPosition::read(file)?;
         if let Some(partial) = &self.partial {
@@ -154,18 +162,18 @@ impl CsvBatch {
             self.partial = None;
         }
 
-        let mut payload = Vec::new();
-        if position.len == 0 {
-            payload.extend_from_slice("\u{FEFF}".as_bytes());
-            payload.extend_from_slice(self.header.as_bytes());
+        let payload = if position.len == 0 {
+            self.new_file_header()
         } else {
             file.seek(SeekFrom::Start(position.len - 1))?;
             let mut last = [0];
             file.read_exact(&mut last)?;
             if last != *b"\n" {
-                payload.push(b'\n');
+                vec![b'\n']
+            } else {
+                Vec::new()
             }
-        }
+        };
         Ok(PartialCsvWrite {
             start: position,
             payload,
@@ -268,7 +276,8 @@ fn save_csv_recovery(path: &Path, mut batch: CsvBatch) {
         batch.discard_written_rows(partial.complete_rows_len());
     }
     if !batch.rows.is_empty() {
-        let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows).into_bytes();
+        let mut csv = batch.new_file_header();
+        csv.extend_from_slice(batch.rows.as_bytes());
         if batch.header != MAP_RUNS_CSV_HEADER {
             save_recovery(path, "campaign-runs", "csv", &csv);
             return;
@@ -675,6 +684,19 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "\u{FEFF}date,total\n2026-01-01,1:00\n2026-01-02,2:00\n"
+        );
+    }
+
+    #[test]
+    fn recovered_campaign_matches_a_fresh_csv() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign-runs.csv");
+        let batch = || CsvBatch::from_csv(campaign_csv("첫날,1:00\n"));
+        save_csv_recovery(&path, batch());
+        append_csv(&path, &mut batch()).unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            fs::read(dir.path().join("campaign-runs-recovery-1.csv")).unwrap()
         );
     }
 

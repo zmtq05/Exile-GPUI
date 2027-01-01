@@ -12,10 +12,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use exile_core::{
-    app_release::{AppFolder, AppRelease, PartialUpdate},
-    datapack::install::InstallError,
-};
+use exile_core::app_release::{AppFolder, AppRelease, PartialUpdate};
 use reqwest_client::ReqwestClient;
 
 use crate::{
@@ -147,7 +144,7 @@ impl AppSource {
             .and_then(|bytes| Ok(AppRelease::parse(&bytes)?));
         let release = match control.cancelled_first(release) {
             Ok(release) => release,
-            Err(error) if is_cancelled(&error) => return AppUpdateState::Cancelled,
+            Err(error) if download::is_cancelled(&error) => return AppUpdateState::Cancelled,
             Err(error) => {
                 if error.downcast_ref::<http_client::StatusCode>()
                     == Some(&http_client::StatusCode::NOT_FOUND)
@@ -165,7 +162,7 @@ impl AppSource {
         let version = release.version.clone();
         match control.cancelled_first(self.stage(&release, control, cancelled, report)) {
             Ok(()) => AppUpdateState::Ready { version },
-            Err(error) if is_cancelled(&error) => {
+            Err(error) if download::is_cancelled(&error) => {
                 // 적용 표시를 쓰는 사이에 취소했으면 다음 시작 때 적용되지 않게 지운다.
                 match self.folder.discard_staged() {
                     Ok(()) => AppUpdateState::Cancelled,
@@ -239,10 +236,6 @@ fn verify(update: &PartialUpdate, version: &str, control: &UpdateControl) -> Res
         invalid("받은 앱의 버전이 릴리스와 다릅니다")
     );
     control.cancelled_first(Ok(()))
-}
-
-fn is_cancelled(error: &anyhow::Error) -> bool {
-    error.downcast_ref() == Some(&InstallError::Cancelled)
 }
 
 /// `exe --version`이 출력한 버전. 시간 안에 끝나지 않거나 취소되면 멈추고 `None`이다.
@@ -408,6 +401,7 @@ pub(crate) fn spawn_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::datapack::install::InstallError;
 
     #[cfg(windows)]
     #[test]

@@ -9,6 +9,17 @@ pub mod rewards;
 pub mod tree_index;
 pub mod vendor;
 
+pub mod table_files {
+    pub const NAMES: &str = "game/names.json";
+    pub const GEMS: &str = "game/gems.json";
+    pub const ITEMS: &str = "game/items.json";
+    pub const PASSIVES: &str = "game/passives.json";
+    pub const QUEST_REWARDS: &str = "game/quest_rewards.json";
+    pub const REGEX_KO: &str = "game/regex_ko.json";
+    pub const GEM_TIERS: &str = "game/gem_tiers.json";
+    pub const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
+}
+
 pub use gems::{GemColor, GemEntry, GemKind, Gems};
 pub use items::{BaseEntry, Items};
 pub use load::{DataPack, FREE_NODES_FILE, LoadError};
