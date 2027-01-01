@@ -493,6 +493,7 @@ fn tab_reaches_list_buttons_and_skips_them_while_the_page_is_off() {
 #[test]
 fn tab_reaches_the_slot_switch_and_guide_conditions() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    o.click("settings-guide-tab-character");
     for id in ["character-slot-switch", "character-condition-league-start"] {
         tab_to(&mut o, id);
         assert_control_focus(&mut o, id);

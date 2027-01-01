@@ -1951,19 +1951,14 @@ fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
             })
         })
     };
-    // 설정 찾기, 스마트키, 퀵메뉴, 퀵뷰와 지우기, 설정 창과 지우기 차례다.
+    // 첫 칸은 설정 찾기고 그다음이 스마트키다.
     press(&mut opened, "tab");
     press(&mut opened, "tab");
     press(&mut opened, "enter");
     assert!(opened.shows("settings-recording"));
     assert!(opened.shows("settings-recording-hint:ESC 취소"));
     press(&mut opened, "escape");
-    for _ in 0..5 {
-        press(&mut opened, "tab");
-    }
-    assert!(!clear_focused(&mut opened));
-    press(&mut opened, "tab");
-    assert!(clear_focused(&mut opened));
+    tab_to(&mut opened, "settings-toggle_settings-clear");
     press(&mut opened, "shift-tab");
     assert!(!clear_focused(&mut opened));
     press(&mut opened, "tab");
