@@ -448,8 +448,7 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(4., scale))
                     .child(self.text_field(GameExeNames, Some("파일 이름"), true, scale, cx))
-                    .child(edit_button(
-                        action::ADD,
+                    .child(add_entry_button(
                         if can_add {
                             "settings-game_exe_names-add"
                         } else {
@@ -1276,6 +1275,20 @@ pub(super) fn edit_button(
         cx,
         click,
     )
+}
+
+/// 입력칸 옆에서 적은 글을 목록에 더하는 단추. 입력칸에서 Enter를 눌러도 같다.
+pub(super) fn add_entry_button(
+    id: String,
+    enabled: bool,
+    theme: &Theme,
+    scale: f32,
+    cx: &Context<SettingsWindow>,
+    click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
+) -> gpui::Stateful<Div> {
+    edit_button(action::ADD, id, enabled, theme, scale, cx, click)
+        .gap(theme.px(theme::SETTINGS_GAP, scale))
+        .child(widgets::key_combo("Enter", theme, scale))
 }
 
 pub(super) fn bind_edit_button(

@@ -226,6 +226,8 @@ fn a_deleted_map_note_returns_to_its_place_with_its_run_count() {
     publish_notes(&mut opened, notes.to_vec(), Vec::new());
     let below = "settings-map-note-remove:셋";
     let place = opened.cx.debug_bounds(below).unwrap();
+    let add = opened.cx.debug_bounds("settings-map-note-add").unwrap();
+    assert!(place.bottom() <= add.top(), "입력칸은 목록 아래에 있다");
     opened.click("settings-map-note-remove:둘");
     assert!(
         !opened.shows("settings-undo"),

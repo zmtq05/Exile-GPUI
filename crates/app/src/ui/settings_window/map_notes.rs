@@ -359,6 +359,7 @@ impl Render for MapNotes {
             "맵 메모",
             [widgets::settings_card_row(theme, scale)
                 .gap(theme.px(6., scale))
+                .children(notes)
                 .child(add)
                 .when(enabled && display.notes_writable && duplicate, |row| {
                     row.child(
@@ -379,8 +380,7 @@ impl Render for MapNotes {
                 )
                 .when(enabled && !display.notes_writable, |row| {
                     row.child(warning(crate::copy::notice::MAP_NOTES_READ_ONLY))
-                })
-                .children(notes)]
+                })]
             .into_iter()
             .chain((!recent.is_empty() || detached.is_some()).then(|| {
                 widgets::settings_card_row(theme, scale)
