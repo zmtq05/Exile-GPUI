@@ -1188,7 +1188,8 @@ fn kakao_threads_are_properties_and_implicit_dangers_still_match() {
     let clip = "More Threads: +35% (augmented)
 --------
 { Implicit Modifier }
-Area contains extra shrines
+Area is influenced by The Originator's Memory — Unscalable Value
+Area contains unknown implicit hazard
 Monsters reflect 18% of Elemental Damage — Unscalable Value
 --------
 Unknown explicit effect
@@ -1196,7 +1197,11 @@ Unknown effect (enchant)";
     let report = parse_map(&map(), clip, &MapInfoSettings::default()).unwrap();
     assert_eq!(
         report.unknown_mods,
-        ["Unknown explicit effect", "Unknown effect (enchant)"]
+        [
+            "Area contains unknown implicit hazard",
+            "Unknown explicit effect",
+            "Unknown effect (enchant)",
+        ]
     );
     assert_eq!(report.explicit_lines, 1);
     assert_eq!(report.mods[0].id, "reflect_ele");

@@ -1548,6 +1548,11 @@ fn is_poe1_reward_line(normalized: &str) -> bool {
     )
 }
 
+fn is_benign_implicit(normalized: &str) -> bool {
+    (normalized.starts_with("지역이") && normalized.ends_with("의영향을받음"))
+        || normalized.starts_with("areaisinfluencedby")
+}
+
 pub fn effective_danger(rule: &MapModRule, overrides: &MapModOverrides) -> ModDanger {
     overrides
         .get(rule.id)
@@ -1795,8 +1800,9 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                         .matcher
                         .find_overlapping_iter(&normalized)
                         .peekable();
-                    let is_implicit = header == Some(ModKind::Implicit);
-                    if !is_implicit && matches.peek().is_none() {
+                    let is_benign =
+                        header == Some(ModKind::Implicit) && is_benign_implicit(&normalized);
+                    if !is_benign && matches.peek().is_none() {
                         report.unknown_mods.push(line.replace(['\r', '\n'], " "));
                     }
                     for found in matches {
