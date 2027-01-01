@@ -37,7 +37,7 @@ use super::{
     theme::{self, Theme},
     widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, OverlayMessage},
 };
-use crate::copy::{action, feature};
+use crate::copy::{action, feature, status};
 #[cfg(test)]
 use crate::overlay::WindowTheme;
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
@@ -893,7 +893,7 @@ struct SheetTooltip(SharedString);
 impl Render for SheetTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
-        widgets::text_tooltip(&self.0, theme::TEXT_SUB, 320., theme, window).debug_selector({
+        widgets::text_tooltip(&self.0, 320., theme, window).debug_selector({
             let full = self.0.clone();
             move || format!("cheatsheet-tooltip:{full}")
         })
@@ -1245,7 +1245,6 @@ impl Render for CheatSheetView {
         if let ActiveTab::User(index) = self.active_tab {
             let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
                 footer
-                    .px(theme.px(14., scale))
                     .debug_selector(|| "cheatsheet-user-footer".into())
                     .child(paste_footer(
                         user_sheet_hint(self.user_sheets.len(), theme, scale)
@@ -1463,16 +1462,16 @@ impl Render for CheatSheetView {
             .flex_1()
             .pr(theme::px(4., scale))
             .when(rows.is_empty(), |list| {
-                let hint = if !self.search.is_blank() {
-                    "검색 결과가 없습니다. 검색어나 필터를 바꾸세요."
+                let (empty, hint) = if !self.search.is_blank() {
+                    (status::NO_RESULTS, "검색어나 필터를 바꾸세요")
                 } else if self.high_only && trials {
-                    "중요 항목이 없습니다. ‘중요 항목만’을 끄세요."
+                    ("중요 항목 없음", "‘중요 항목만’을 끄세요")
                 } else if self.high_only {
-                    "추천 항목이 없습니다. ‘추천만’을 끄세요."
+                    ("추천 항목 없음", "‘추천만’을 끄세요")
                 } else {
-                    "필터 결과가 없습니다"
+                    return list.child(widgets::empty_state("필터 결과 없음", theme, scale));
                 };
-                list.child(widgets::empty_state(hint, theme, scale))
+                list.child(widgets::empty_state_with_hint(empty, hint, theme, scale))
             })
             .children(rows.into_iter().map(|row| {
                 let target = betrayal
@@ -1572,7 +1571,6 @@ impl Render for CheatSheetView {
             });
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
-                .px(theme.px(14., scale))
                 .gap(theme.px(10., scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text)

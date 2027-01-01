@@ -1109,14 +1109,14 @@ fn post_send_warning(
 ) -> Option<UiNotice> {
     let input = match sent {
         SendRun::Done => None,
-        SendRun::Stopped => Some("후속 키 입력이 중단됐습니다."),
-        SendRun::Blocked => Some("후속 키 입력이 차단됐습니다."),
+        SendRun::Stopped => Some("후속 키 입력이 중단됐습니다"),
+        SendRun::Blocked => Some("후속 키 입력이 차단됐습니다"),
     };
     let details = match (input, restore_error) {
         (None, None) => return None,
         (Some(input), None) => input.into(),
         (None, Some(error)) => format!("클립보드 복원 실패: {error}"),
-        (Some(input), Some(error)) => format!("{input} 클립보드 복원 실패: {error}"),
+        (Some(input), Some(error)) => format!("{input}. 클립보드 복원 실패: {error}"),
     };
     Some(UiNotice::new(
         "post-send",

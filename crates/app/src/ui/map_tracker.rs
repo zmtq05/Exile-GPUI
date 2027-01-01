@@ -1324,7 +1324,7 @@ impl Render for MapTrackerView {
                 |body| body.child(map_stat_header(theme, scale)),
             )
             .pb(theme.px(6., scale))
-            .px(theme.px(14., scale))
+            .px(theme.px(theme::TITLE_INSET, scale))
             .border_b(theme::border_width(scale))
             .border_color(theme.colors.line_strong);
         let top = widgets::scroll_area(
@@ -1338,7 +1338,7 @@ impl Render for MapTrackerView {
         let theme = &history_theme;
         let no_runs_yet = || {
             widgets::empty_state_with_hint(
-                "완료된 맵 기록이 없습니다",
+                "완료된 맵 기록 없음",
                 if self.snapshot.current.is_some() {
                     "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요"
                 } else {
@@ -1414,7 +1414,6 @@ impl Render for MapTrackerView {
             footer
                 .flex_wrap()
                 .gap(theme.px(6., scale))
-                .px(theme.px(14., scale))
                 .pt(theme.px(FOOTER_TOP, scale))
                 .pb(theme.px(FOOTER_BOTTOM, scale))
                 .debug_selector(|| "map-tracker-actions".into())

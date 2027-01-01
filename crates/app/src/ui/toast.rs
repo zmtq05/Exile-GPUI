@@ -1006,6 +1006,10 @@ fn pob_detail_line(
     }
 }
 
+fn opens_browser(action: NoticeAction) -> bool {
+    action == NoticeAction::OpenReleases
+}
+
 fn action_button_kind(action: NoticeAction) -> ButtonKind {
     match action {
         NoticeAction::DismissUpdate
@@ -1084,6 +1088,9 @@ impl Render for NoticeView {
                     if matches!(action_button_kind(*action), ButtonKind::Normal) {
                         needed += border * 2.;
                     }
+                    if opens_browser(*action) {
+                        needed += theme.px(widgets::EXTERNAL_LINK_WIDTH, scale);
+                    }
                 }
                 needed <= available
             });
@@ -1096,6 +1103,9 @@ impl Render for NoticeView {
                 .children(self.actions.iter().enumerate().map(|(index, &action)| {
                     let on_choice = self.on_choice.clone();
                     widgets::button(action.label(), action_button_kind(action), theme, scale)
+                        .when(opens_browser(action), |button| {
+                            widgets::external_link(button, theme, scale)
+                        })
                         .debug_selector(move || format!("notice-button:{}", action.label()))
                         .pressable(
                             ("notice-action", index),

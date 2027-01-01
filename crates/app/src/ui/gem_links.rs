@@ -445,7 +445,7 @@ impl Render for GemLinksView {
         let mut scroll_body =
             widgets::OverlayScroll::new(body, &self.scroll, "gem-links", scrollbar)
                 .padding(
-                    theme::PADDING,
+                    theme::TITLE_INSET,
                     theme::PANEL_PADDING_Y,
                     theme::PANEL_PADDING_Y,
                 )

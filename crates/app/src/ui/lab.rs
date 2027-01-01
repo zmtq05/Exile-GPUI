@@ -164,7 +164,6 @@ impl Render for PoelabHint {
             .font(theme.font())
             .debug_selector(move || format!("lab-poelab-hint:{label}"))
             .text_size(theme.px(theme::TEXT_SUB, scale))
-            .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
             .child(label)
     }
@@ -241,7 +240,7 @@ impl Render for LabView {
                         .line_height(theme.px(17., dpi))
                         .text_color(theme.colors.muted_text)
                         .child(crate::ui::keep_all::keep_all(
-                            "Poelab에서 배치 그림과 추적 자료를 복사하면 가져옵니다.",
+                            "Poelab에서 배치 그림과 추적 자료를 복사하면 가져옵니다",
                         )),
                 )
                 .child(
@@ -269,7 +268,7 @@ impl Render for LabView {
                 );
         }
         if let Some(token) = self.snapshot.pending_token {
-            const WARNING: &str = "그림만 저장하면 기존 위치 추적 자료가 삭제됩니다.";
+            const WARNING: &str = "그림만 저장하면 기존 위치 추적 자료가 삭제됩니다";
             let span = WARNING.chars().count() as f32 * theme::TEXT_SUB;
             let max_font = (self.physical_width as f32 * theme::FONT_SIZE / span) as u8;
             let theme = &Theme {

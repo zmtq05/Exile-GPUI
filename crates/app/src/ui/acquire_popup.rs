@@ -1,6 +1,6 @@
 use super::{
     SessionModel,
-    drag_handle::{HitAreas, drag_handle, primary_press},
+    drag_handle::primary_press,
     theme::{self, Theme},
     widgets,
 };
@@ -112,12 +112,13 @@ impl Label {
     }
 }
 
+const ROW_INSET: f32 = 4.;
+
 pub struct AcquireView {
     purchase: Rc<Purchase>,
     labels: Vec<Label>,
     attribute_summary: Option<SharedString>,
     scroll: ScrollHandle,
-    grip: Rc<HitAreas>,
     client_width: u32,
     hold_digits: DigitRow,
     measured: Rc<Cell<(u32, u32)>>,
@@ -171,7 +172,6 @@ impl AcquireView {
             labels,
             attribute_summary,
             scroll: ScrollHandle::new(),
-            grip: Rc::default(),
             client_width,
             hold_digits: DigitRow::default(),
             measured,
@@ -207,7 +207,7 @@ impl Render for AcquireView {
             .w_full()
             .flex_shrink_0()
             .when(total == 0, |body| {
-                body.child(widgets::empty_state("획득 목록이 없습니다", theme, scale))
+                body.child(widgets::empty_state("획득 목록 없음", theme, scale))
             });
         for (i, label) in self.labels.iter().enumerate() {
             if i > 0 {
@@ -229,7 +229,7 @@ impl Render for AcquireView {
                     .items_center()
                     .flex_shrink_0()
                     .gap(theme.px(6., scale))
-                    .px(theme.px(4., scale))
+                    .px(theme.px(ROW_INSET, scale))
                     .py(theme.px(2., scale))
                     .rounded(theme.radius(theme::Radius::Key, scale))
                     .when(show_key, |row| {
@@ -276,16 +276,8 @@ impl Render for AcquireView {
             widgets::CloseAction::new("purchase-close", move |_, _, _| close(id, Input::Close))
                 .stop_mouse_down(),
         )
-        .middle(
-            // 누름은 배경으로 번져 창을 끌기 시작한다.
-            div().flex().flex_1().justify_center().child(
-                drag_handle(&self.grip, theme.colors.muted_text, theme, scale, |_, _| {})
-                    // ID가 없으면 커서가 드나들어도 다시 그리지 않는다.
-                    .id("purchase-grip")
-                    .hover(|grip| grip.bg(theme.colors.fill_strong))
-                    .debug_selector(|| "purchase-grip".into()),
-            ),
-        )
+        // 누름은 배경으로 번져 창을 끌기 시작한다.
+        .draggable(true, |bar| bar)
         .trailing(count_badge);
         let mut scroll_body = widgets::OverlayScroll::new(
             list,
@@ -293,7 +285,7 @@ impl Render for AcquireView {
             "acquire",
             widgets::OverlayScrollbar::InGutter,
         )
-        .padding(theme::PADDING, 6., 8.)
+        .padding(theme::TITLE_INSET - ROW_INSET, 6., 8.)
         .gap(6.);
         if let Some(summary) = self.attribute_summary.clone() {
             scroll_body = scroll_body.top(

@@ -1055,17 +1055,17 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
         );
     }
 
-    let drawn = cx.debug_bounds("pinned-drag-handle").unwrap();
+    let drawn = cx.debug_bounds("pinned-drag-area").unwrap();
     let title = cx.debug_bounds("pinned-note:가").unwrap();
-    assert!(drawn.right() <= px(300.) && drawn.left() >= title.right());
+    assert!(drawn.right() <= px(300.) && drawn.contains(&title.center()));
     let area = view.read_with(cx, |view, _| view.hit_areas().grip.get().unwrap());
     assert_eq!(area.x, (f32::from(drawn.left()) * scale).ceil() as i32);
     assert_eq!(area.y, (f32::from(drawn.top()) * scale).ceil() as i32);
     assert!(area.width > 0 && area.height > 0);
 
-    right_click(cx, "pinned-note:가");
+    right_click(cx, "pinned-note:나");
     assert!(events.borrow().is_empty());
-    right_click(cx, "pinned-drag-handle");
+    right_click(cx, "pinned-note:가");
     assert_eq!(*events.borrow(), [HandleEvent::ResetPosition]);
     cx.simulate_click(drawn.center(), Modifiers::default());
     assert!(matches!(
@@ -1075,7 +1075,7 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
 }
 
 #[test]
-fn alarm_handle_resets_the_position_without_closing_the_window() {
+fn alarm_title_bar_resets_the_position_without_closing_the_window() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -1089,16 +1089,15 @@ fn alarm_handle_resets_the_position_without_closing_the_window() {
     });
     cx.simulate_resize(size(px(420.), px(360.)));
     cx.run_frame();
-    let handle = cx.debug_bounds("alarm-drag-handle").unwrap();
+    let title_bar = cx.debug_bounds("overlay-header").unwrap();
     let close = cx.debug_bounds("alarm-close").unwrap();
-    assert!(handle.right() <= close.left());
-    cx.simulate_click(handle.center(), Modifiers::default());
+    cx.simulate_click(title_bar.center(), Modifiers::default());
     assert!(matches!(
         &events.borrow()[..],
         [AlarmEvent::Handle(HandleEvent::DragStart(_))]
     ));
     events.borrow_mut().clear();
-    right_click(&mut cx, "alarm-drag-handle");
+    right_click(&mut cx, "overlay-header");
     cx.simulate_click(close.center(), Modifiers::default());
     assert_eq!(
         *events.borrow(),

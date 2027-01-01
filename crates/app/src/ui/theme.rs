@@ -300,6 +300,7 @@ pub const BUTTON_HEIGHT: f32 = 26.;
 /// 필터 칩의 높이. 칩과 한 줄에 서는 단추도 이 높이를 쓴다.
 pub const CHIP_HEIGHT: f32 = 26.;
 pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 32.;
+pub(super) const TITLE_INSET: f32 = 14.;
 pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;

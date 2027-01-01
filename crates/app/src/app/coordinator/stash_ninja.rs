@@ -802,7 +802,7 @@ impl Coordinator {
 fn stash_regex_notice(copied: bool) -> UiNotice {
     let (text, level) = if copied {
         (
-            "북마크 정규식을 클립보드에 복사했습니다.",
+            "북마크 정규식을 클립보드에 복사했습니다",
             NoticeLevel::Success,
         )
     } else {

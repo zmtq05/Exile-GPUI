@@ -51,7 +51,6 @@ impl Render for SubmenuHint {
         widgets::panel(theme, scale)
             .font(theme.font())
             .text_size(theme.px(theme::TEXT_SUB, scale))
-            .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
             .child(widgets::hint_pair(
                 &[

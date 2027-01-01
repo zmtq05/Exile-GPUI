@@ -964,7 +964,7 @@ fn align_map_info_keeps_all_rank_controls_on_one_line_and_hidden_count_by_filter
         left = bounds.right();
     }
     assert!(hint.right() <= px(400.));
-    assert!(hint.bottom() <= copy.top());
+    assert!(hint.right() <= copy.left() || hint.bottom() <= copy.top());
 }
 
 #[test]

@@ -553,7 +553,7 @@ fn socket_focus_shows_only_matching_effects_and_recovers_from_empty_recommendati
     let weapon = "cheatsheet-cell-철 룬-무도 무기";
     let armour = "cheatsheet-cell-철 룬-방어구";
     let body_rune = "cheat-sheet-row-육신 룬";
-    let hint = "추천 항목이 없습니다. ‘추천만’을 끄세요.";
+    let hint = "추천 항목 없음";
     cx.simulate_resize(size(px(440.), px(540.)));
     cx.run_until_parked_with_frame();
     let last_chip = cx.debug_bounds("cheatsheet-filter-8").unwrap();

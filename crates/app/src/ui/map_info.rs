@@ -655,7 +655,7 @@ impl Render for MapInfoView {
             });
 
         let can_rank = !listed_mods.is_empty();
-        let hint_row = || {
+        let rank_hint = can_rank.then(|| {
             widgets::input_hint(
                 Some("커서를 둔 모드"),
                 &[
@@ -671,8 +671,9 @@ impl Render for MapInfoView {
             .flex_shrink_0()
             .h(theme.px(28., scale))
             .gap(theme.px(7., scale))
+            .mr_auto()
             .debug_selector(|| "map-info-rank-hint".into())
-        };
+        });
         let metrics_row = div()
             .flex()
             .flex_shrink_0()
@@ -723,55 +724,59 @@ impl Render for MapInfoView {
                                     }),
                                 )
                         }));
-                let mut scroll = widgets::OverlayScroll::new(
+                let scroll = widgets::OverlayScroll::new(
                     list,
                     &self.scroll,
                     "map-info",
                     widgets::OverlayScrollbar::InGutter,
                 )
                 .top(top)
-                .padding(14., 0., 0.);
-                if can_rank {
-                    scroll = scroll.bottom(hint_row());
-                }
+                .padding(theme::TITLE_INSET, 0., 0.);
                 widgets::OverlayBody::Scroll(scroll)
             } else {
-                widgets::OverlayBody::Fixed(top.flex_1().min_h_0().px(theme.px(14., scale)))
+                widgets::OverlayBody::Fixed(
+                    top.flex_1()
+                        .min_h_0()
+                        .px(theme.px(theme::TITLE_INSET, scale)),
+                )
             };
 
-        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
-            footer
-                .border_t(gpui::Pixels::ZERO)
-                .px(theme.px(14., scale))
-                .pt(theme.px(4., scale))
-                .pb(theme.px(10., scale))
-                .gap(theme.px(6., scale))
-                .flex_wrap()
-                .justify_end()
-                .child(
-                    widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
-                        .debug_selector(|| "map-info-copy".into())
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(theme.px(6., scale))
+            .child(
+                widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
+                    .debug_selector(|| "map-info-copy".into())
+                    .pressable(
+                        "map-info-copy",
+                        true,
+                        cx.listener(|_, _, _, cx| {
+                            cx.emit(MapInfoEvent::Copy(exile_platform::clipboard::sequence()));
+                        }),
+                    ),
+            )
+            .when(self.has_item_links, |buttons| {
+                buttons.child(
+                    widgets::button(feature::ITEM_LINK, ButtonKind::Normal, theme, scale)
+                        .debug_selector(|| "map-info-item-links".into())
                         .pressable(
-                            "map-info-copy",
+                            "map-info-item-links",
                             true,
                             cx.listener(|_, _, _, cx| {
-                                cx.emit(MapInfoEvent::Copy(exile_platform::clipboard::sequence()));
+                                cx.emit(MapInfoEvent::OpenItemLinks);
                             }),
                         ),
                 )
-                .when(self.has_item_links, |footer| {
-                    footer.child(
-                        widgets::button("아이템 링크 열기", ButtonKind::Normal, theme, scale)
-                            .debug_selector(|| "map-info-item-links".into())
-                            .pressable(
-                                "map-info-item-links",
-                                true,
-                                cx.listener(|_, _, _, cx| {
-                                    cx.emit(MapInfoEvent::OpenItemLinks);
-                                }),
-                            ),
-                    )
-                })
+            });
+        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer
+                .gap_x(theme.px(6., scale))
+                .flex_wrap()
+                .justify_end()
+                .children(rank_hint)
+                .child(buttons)
         });
         let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)
             .debug_selector(|| "map-info-panel".into())

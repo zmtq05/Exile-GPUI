@@ -370,11 +370,7 @@ impl Render for DebugView {
             .pr(padding.max(theme::px(widgets::TRACK_WIDTH, scale)))
             .py(theme.px(8., scale))
             .when(self.rows.is_empty(), |d| {
-                d.child(widgets::empty_state(
-                    "인식된 보상 줄이 없습니다",
-                    theme,
-                    scale,
-                ))
+                d.child(widgets::empty_state("인식된 보상 줄 없음", theme, scale))
             })
             .children(self.images.iter().enumerate().map(|(i, image)| {
                 let mut line = div()

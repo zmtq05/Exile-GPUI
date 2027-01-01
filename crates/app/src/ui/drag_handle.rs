@@ -2,15 +2,15 @@ use std::{cell::Cell, rc::Rc};
 
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
 use exile_platform::hook::PrimaryPress;
-use gpui::{App, Bounds, Div, MouseButton, Pixels, Rgba, div, prelude::*};
+use gpui::{App, Bounds, Div, MouseButton, Pixels, prelude::*};
 
 use super::theme::{self, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandleEvent {
-    /// 손잡이를 왼쪽 버튼으로 눌렀다. 화면 물리 좌표다.
+    /// 잡는 자리를 왼쪽 버튼으로 눌렀다. 화면 물리 좌표다.
     DragStart(PrimaryPress),
-    /// 손잡이를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
+    /// 잡는 자리를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
     ResetPosition,
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn primary_press(event: &gpui::MouseDownEvent, window: &gpui::Window)
     }
 }
 
-pub(crate) fn inner_physical(bounds: Bounds<Pixels>, scale: f32) -> PhysicalRect {
+fn inner_physical(bounds: Bounds<Pixels>, scale: f32) -> PhysicalRect {
     let left = (f32::from(bounds.left()) * scale).ceil();
     let top = (f32::from(bounds.top()) * scale).ceil();
     let right = (f32::from(bounds.right()) * scale).floor();
@@ -69,70 +69,61 @@ pub(crate) fn inner_physical(bounds: Bounds<Pixels>, scale: f32) -> PhysicalRect
     }
 }
 
-/// 점 여섯 개짜리 이동 손잡이. 잡는 영역은 24×20이지만 음수 여백으로 15×15만 차지해
-/// 줄 높이와 창 크기를 바꾸지 않는다. `color`는 평소 점 색이다.
-pub(crate) fn drag_handle(
+pub(crate) fn drag_area(
+    area: Div,
     areas: &Rc<HitAreas>,
-    color: Rgba,
     theme: &Theme,
     scale: f32,
     on_event: impl Fn(HandleEvent, &mut App) + Clone + 'static,
 ) -> Div {
     let state = areas.state.get();
-    let (dots, fill) = match state {
-        HandleState::Idle => (color, None),
-        HandleState::Hovered => (Rgba { a: 1., ..color }, Some(theme.colors.fill_strong)),
-        HandleState::Dragging => (theme.colors.accent_text, Some(theme.colors.accent_bg)),
+    let fill = match state {
+        HandleState::Idle => None,
+        HandleState::Hovered => Some(theme.colors.fill_strong),
+        HandleState::Dragging => Some(theme.colors.accent_bg),
     };
-    let dot = theme.px(2., scale);
-    let column = || {
-        div()
-            .flex()
-            .flex_col()
-            .gap(dot)
-            .children((0..3).map(|_| div().size(dot).bg(dots)))
-    };
-    let on_reset = on_event.clone();
-    let areas = Rc::clone(areas);
-    div()
-        .relative()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap(dot)
-        .w(theme.px(24., scale))
-        .h(theme.px(20., scale))
-        .ml(theme.px(-5., scale))
-        .mr(theme.px(-4., scale))
-        .mt(theme.px(-2., scale))
-        .mb(theme.px(-3., scale))
+    let inset = 4.;
+    let area = drag_events(area, on_event)
+        .px(theme.px(inset, scale))
+        .mx(theme.px(-inset, scale))
         .rounded(theme.radius(theme::Radius::Control, scale))
-        .when_some(fill, |handle, fill| handle.bg(fill))
-        .map(|handle| match state {
-            HandleState::Dragging => handle.cursor_grabbing(),
-            HandleState::Idle | HandleState::Hovered => handle.cursor_grab(),
-        })
-        .child(column())
-        .child(column())
-        .child(
-            gpui::canvas(
-                move |bounds, window, _| {
-                    areas
-                        .grip
-                        .set(Some(inner_physical(bounds, window.scale_factor())));
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
+        .when_some(fill, |area, fill| area.bg(fill))
+        .map(|area| match state {
+            HandleState::Dragging => area.cursor_grabbing(),
+            HandleState::Idle | HandleState::Hovered => area.cursor_grab(),
+        });
+    hit_area(area, areas, |areas| &areas.grip)
+}
+
+pub(crate) fn hit_area(
+    area: Div,
+    areas: &Rc<HitAreas>,
+    slot: fn(&HitAreas) -> &Cell<Option<PhysicalRect>>,
+) -> Div {
+    let areas = Rc::clone(areas);
+    area.relative().child(
+        gpui::canvas(
+            move |bounds, window, _| {
+                slot(&areas).set(Some(inner_physical(bounds, window.scale_factor())));
+            },
+            |_, (), _, _| {},
         )
-        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            on_event(HandleEvent::DragStart(primary_press(event, window)), cx);
-        })
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            on_reset(HandleEvent::ResetPosition, cx);
-        })
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
+pub(crate) fn drag_events(
+    area: Div,
+    on_event: impl Fn(HandleEvent, &mut App) + Clone + 'static,
+) -> Div {
+    let on_reset = on_event.clone();
+    area.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+        on_event(HandleEvent::DragStart(primary_press(event, window)), cx);
+    })
+    .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        on_reset(HandleEvent::ResetPosition, cx);
+    })
 }
