@@ -2260,6 +2260,33 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn failed_update_restart_keeps_the_settings_editor_available(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "update-restart-failed", |_| {
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
+    settings.update(app, ready_datapack);
+    let handle = open_window(app, &settings, &session);
+    let cx = &mut VisualTestContext::from_window(*handle, app);
+    cx.run_until_parked_with_frame();
+    click(cx, "settings-datapack-update-restart");
+    assert!(
+        cx.debug_bounds("settings-datapack-update-restart-error")
+            .is_some()
+    );
+    settings.read_with(cx, |store, _| {
+        assert!(!store.is_applying());
+        assert!(store.apply_error().is_none());
+    });
+    click(cx, "settings-copy_wait_ms-plus");
+    cx.run_until_parked();
+    assert_eq!(
+        settings.read_with(cx, |store, _| store.running().timing.copy_wait_ms),
+        110
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
 fn app_and_pack_updates_share_one_restart_button(app: &mut TestAppContext) {
     static RESTARTS: AtomicUsize = AtomicUsize::new(0);
     let before = RESTARTS.load(Ordering::Relaxed);

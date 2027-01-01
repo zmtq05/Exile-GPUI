@@ -2707,6 +2707,23 @@ fn search_menu_shows_move_keys_only_for_the_keyboard_target() {
 }
 
 #[test]
+fn deleting_other_rows_keeps_the_selected_string_as_the_keyboard_target() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-0");
+    editor.click("search-string-0");
+    let first = editor.input("search-string-input-0");
+    for row in ["search-entry-1", "search-list-1"] {
+        editor.right_click(row);
+        editor.hold_menu_delete(500);
+        assert_eq!(editor.input("search-string-input-0"), first);
+    }
+    editor.keys("alt-down");
+    editor.save();
+    assert_eq!(strings_on_disk(&editor, 0, 0), ["level", "quality"]);
+    assert_eq!(editor.input("search-string-input-1"), first);
+}
+
+#[test]
 fn search_menu_deletes_inactive_rows_without_rebinding_the_editor() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-list-0");

@@ -367,21 +367,26 @@ impl SettingsStore {
         if self.blocks_external_restart() {
             return;
         }
-        match (self.restart)(section) {
-            Ok(()) => {
-                self.apply_state = ApplyState::Restarting;
-                cx.emit(ApplyResult::RestartStarted(section));
-            }
-            Err(error) => {
-                log::warn!(
-                    "업데이트를 적용하려고 재시작하지 못했습니다 ({:?})",
-                    error.kind()
-                );
-                self.set_update_restart_failed(cx);
-                return;
-            }
+        if let Err(error) = self.start_restart(section, cx) {
+            log::warn!(
+                "업데이트를 적용하려고 재시작하지 못했습니다 ({:?})",
+                error.kind()
+            );
+            self.set_update_restart_failed(cx);
+            return;
         }
         cx.notify();
+    }
+
+    fn start_restart(
+        &mut self,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) -> io::Result<()> {
+        (self.restart)(section)?;
+        self.apply_state = ApplyState::Restarting;
+        cx.emit(ApplyResult::RestartStarted(section));
+        Ok(())
     }
 
     pub(crate) fn running_guide_hint_hold_ms(&self) -> u32 {
@@ -803,17 +808,11 @@ impl SettingsStore {
                 .and_then(WeakEntity::upgrade)
                 .is_some_and(|view| view.read(cx).has_input_in_progress(cx))
         {
-            match (self.restart)(section) {
-                Ok(()) => {
-                    self.apply_state = ApplyState::Restarting;
-                    cx.emit(ApplyResult::RestartStarted(section));
-                }
-                Err(error) => {
-                    log::warn!("저장 후 앱을 재시작하지 못했습니다 ({:?})", error.kind());
-                    self.apply_state = ApplyState::RestartFailed;
-                    self.sync_running_settings();
-                    cx.emit(ApplyResult::RestartFailed);
-                }
+            if let Err(error) = self.start_restart(section, cx) {
+                log::warn!("저장 후 앱을 재시작하지 못했습니다 ({:?})", error.kind());
+                self.apply_state = ApplyState::RestartFailed;
+                self.sync_running_settings();
+                cx.emit(ApplyResult::RestartFailed);
             }
             return false;
         }

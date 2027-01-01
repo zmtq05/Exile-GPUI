@@ -873,7 +873,8 @@ impl SettingsWindow {
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 if current(this) {
-                                    this.clear_hotkey(target, cx);
+                                    this.edits.set_hotkey(target, None);
+                                    cx.notify();
                                 }
                             }),
                         )
@@ -918,18 +919,6 @@ impl SettingsWindow {
             )
             .when(ready, |key| key.tab_index(0).focus_visible(focus));
         slot.child(button)
-    }
-
-    fn clear_hotkey(&mut self, target: HotkeyTarget, cx: &mut Context<Self>) {
-        match target {
-            HotkeyTarget::Setting(key) => self.edits.set(key, PendingValue::Hotkey(None)),
-            HotkeyTarget::ChatGroup(index) => self.edits.edit_chat_groups(|groups| {
-                if let Some(group) = groups.get_mut(index) {
-                    group.key = None;
-                }
-            }),
-        }
-        cx.notify();
     }
 
     /// 기록하는 칸 왼쪽의 안내. 취소하는 방법이거나, 방금 누른 키를 받지 않은 이유다.
@@ -1068,7 +1057,8 @@ impl SettingsWindow {
     ) -> Div {
         let key = field.key;
         let theme = cx.global::<Theme>();
-        let value = field.key.number(self.edits.pending.pending());
+        let range = key.stepper_range().expect("숫자 설정 범위");
+        let value = key.number(self.edits.pending.pending());
         let ready = enabled && !self.is_applying(cx);
         let button = |suffix, enabled, delta| {
             Self::bind_button(
@@ -1083,11 +1073,10 @@ impl SettingsWindow {
                 ButtonPress::Action,
                 cx,
                 move |this, cx| {
-                    let value = field
-                        .key
+                    let value = key
                         .number(this.edits.pending.pending())
                         .saturating_add_signed(delta)
-                        .clamp(*field.range.start(), *field.range.end());
+                        .clamp(*range.start(), *range.end());
                     this.edits.set(key, PendingValue::Number(value));
                     this.edits.field_mut(key).reset(value.to_string(), cx);
                     cx.notify();
@@ -1095,7 +1084,7 @@ impl SettingsWindow {
             )
         };
         widgets::number_stepper(
-            button("minus", ready && value > *field.range.start(), -field.step),
+            button("minus", ready && value > *range.start(), -field.step),
             widgets::settings_stepper_value(theme, scale)
                 .relative()
                 .child(self.text_field(key, None, enabled, scale, cx))
@@ -1113,7 +1102,7 @@ impl SettingsWindow {
                             .child(status::OFF),
                     )
                 }),
-            button("plus", ready && value < *field.range.end(), field.step),
+            button("plus", ready && value < *range.end(), field.step),
             theme,
             scale,
         )

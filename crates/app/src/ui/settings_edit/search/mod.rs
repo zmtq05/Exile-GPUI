@@ -317,8 +317,8 @@ impl ReadyState {
         self.draft != *self.submitted
     }
 
-    fn has_errors(&self) -> bool {
-        self.draft.issues(None).iter().any(|issue| !issue.warning)
+    fn has_valid_changes(&self) -> bool {
+        self.dirty() && self.draft.issues(None).iter().all(|issue| issue.warning)
     }
 
     /// 주석이 있는 파일을 처음 저장하거나 저장하지 못했을 때는 사용자가 저장을 눌러야 한다.
@@ -723,10 +723,10 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
             *selected = Some(index);
             true
         }
-        RowAction::Move(from, to) if from < rows.len() && to < rows.len() => {
-            let row = rows.remove(from);
-            rows.insert(to, row);
-            *selected = selected.map(|index| moved_index(index, from, to));
+        RowAction::Move(from, to) => {
+            if super::reorder::move_item(rows, from, to) {
+                *selected = selected.map(|index| moved_index(index, from, to));
+            }
             false
         }
         RowAction::Delete(removed) if removed < rows.len() => {
@@ -737,7 +737,7 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
             });
             changed
         }
-        RowAction::Select(_) | RowAction::Move(..) | RowAction::Delete(_) => false,
+        RowAction::Select(_) | RowAction::Delete(_) => false,
     }
 }
 
@@ -1339,7 +1339,7 @@ impl SettingsWindow {
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };
-        if !ready.dirty() || ready.has_errors() {
+        if !ready.has_valid_changes() {
             return;
         }
         let mode = if overwrite {
@@ -1379,8 +1379,7 @@ impl SettingsWindow {
         }
         if ready.needs_save_button()
             || matches!(ready.status, Some(SearchStatus::Stale))
-            || !ready.dirty()
-            || ready.has_errors()
+            || !ready.has_valid_changes()
         {
             return;
         }
