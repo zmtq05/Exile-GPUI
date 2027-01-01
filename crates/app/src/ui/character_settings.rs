@@ -797,7 +797,9 @@ impl CharacterSettings {
         let condition = |id, label, checked, conditions| {
             let toggle = condition_toggle(label, checked, writable, theme, scale);
             let toggle = stage(id, toggle, conditions);
+            // 초점 테두리가 줄을 높이지 않게 한다.
             widgets::switch_stop(toggle, label, checked, writable, scale, cx)
+                .when(writable, |toggle| toggle.my(-theme::border_width(scale)))
         };
         let mut summaries = session.slot_summaries();
         let can_add = summaries.iter().any(|summary| !summary.occupied);
