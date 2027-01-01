@@ -45,9 +45,7 @@ impl OcrLanguage {
             .find(|l| l.as_str() == s)
     }
 }
-pub fn parse_hex_rgb(s: &str) -> Option<u32> {
-    crate::colored_text::parse_rgb_digits(s.strip_prefix('#').unwrap_or(s))
-}
+pub use crate::colored_text::parse_hex_rgb;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutocorrectRule {

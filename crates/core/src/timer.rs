@@ -367,16 +367,7 @@ fn take_line<'a>(text: &mut &'a str) -> &'a str {
 }
 
 fn parse_time(text: &str) -> Option<u64> {
-    let mut seconds = 0u64;
-    let mut parts = 0;
-    for part in text.trim().split(':') {
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        seconds = seconds.checked_mul(60)?.checked_add(part.parse().ok()?)?;
-        parts += 1;
-    }
-    (2..=3).contains(&parts).then_some(seconds)
+    crate::number::clock_seconds(text.trim().split(':'))
 }
 
 pub fn format_time(total: u64) -> impl fmt::Display {

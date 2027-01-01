@@ -67,6 +67,14 @@ groups = [
 }
 
 #[test]
+fn only_exact_known_travel_commands_are_filtered_in_poe2() {
+    for command in ["heist", "/heist later", "/Heist", "//heist", "/custom"] {
+        assert!(command_available(command, Game::Poe2));
+        assert!(!is_travel_menu(&[command]));
+    }
+}
+
+#[test]
 fn empty_long_press_lists_and_missing_short_command() {
     let settings = Settings::parse(
         Path::new("settings.toml"),

@@ -555,19 +555,17 @@ fn detail(
     exalt: bool,
     s: &StashNinjaSettings,
 ) -> Detail {
-    let price = match price {
-        Ok(price) => price,
-        Err(missing) => {
-            return Detail {
-                x: badge.x + badge.width,
-                y: badge.y,
-                name: name.into(),
-                values: Vec::new(),
-                trend: Vec::new(),
-                missing: Some(*missing),
-                essence_key: None,
-            };
-        }
+    let mut detail = Detail {
+        x: badge.x + badge.width,
+        y: badge.y,
+        name: name.into(),
+        values: Vec::new(),
+        trend: Vec::new(),
+        missing: price.as_ref().err().copied(),
+        essence_key: None,
+    };
+    let Ok(price) = price else {
+        return detail;
     };
     let mut values: Vec<_> = [Unit::Chaos, Unit::Exalted, Unit::Divine]
         .into_iter()
@@ -578,24 +576,14 @@ fn detail(
     if values.is_empty() {
         values.push(Unit::Chaos);
     }
-    let values = values
+    detail.values = values
         .into_iter()
         .map(|unit| (unit, format!("{} ", badge_text(price, unit))))
         .collect();
-    let trend = if s.history {
-        price.trend.clone()
-    } else {
-        Vec::new()
-    };
-    Detail {
-        x: badge.x + badge.width,
-        y: badge.y,
-        name: name.into(),
-        values,
-        trend,
-        missing: None,
-        essence_key: None,
+    if s.history {
+        detail.trend.clone_from(&price.trend);
     }
+    detail
 }
 
 /// 효과 표가 있는 PoE1 에센스 칸이면 표를 여는 방법. 표를 끈 설정에서는 안내하지 않는다.

@@ -42,13 +42,9 @@ pub fn parse_game_keys(text: &str) -> GameKeys {
 
 /// `output_all_dialogue_to_chat=true`가 있으면 `true`다. 키가 없으면 `false`다.
 pub fn dialogue_to_chat(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.split_once('=').is_some_and(|(name, value)| {
-            name.trim()
-                .eq_ignore_ascii_case("output_all_dialogue_to_chat")
-                && value.trim().eq_ignore_ascii_case("true")
-        })
-    })
+    text.lines()
+        .filter_map(|line| setting_value(line, "output_all_dialogue_to_chat"))
+        .any(|value| value.eq_ignore_ascii_case("true"))
 }
 
 /// 채팅 매크로 키와 겹쳐 매크로 키를 밀어내는 게임 키.
@@ -84,31 +80,30 @@ pub fn with_game_keys(hotkeys: &Hotkeys, keys: GameKeys) -> Hotkeys {
     hotkeys
 }
 
-fn sections<'a>(text: &'a str, wanted: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-    let mut current = "";
-    text.lines().filter_map(move |line| {
-        let line = line.trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            current = name;
-            return None;
-        }
-        current.eq_ignore_ascii_case(wanted).then_some(line)
-    })
+fn section_name(line: &str) -> Option<&str> {
+    line.trim().strip_prefix('[')?.strip_suffix(']')
 }
 
 fn has_section(text: &str, wanted: &str) -> bool {
-    text.lines().any(|line| {
-        line.trim()
-            .strip_prefix('[')
-            .and_then(|l| l.strip_suffix(']'))
-            .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
-    })
+    text.lines()
+        .filter_map(section_name)
+        .any(|name| name.eq_ignore_ascii_case(wanted))
 }
 
-fn section_value<'a>(text: &'a str, section: &'a str, key: &str) -> Option<&'a str> {
-    sections(text, section).find_map(|line| {
-        let (name, value) = line.split_once('=')?;
-        name.trim().eq_ignore_ascii_case(key).then(|| value.trim())
+fn setting_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let (name, value) = line.split_once('=')?;
+    name.trim().eq_ignore_ascii_case(key).then(|| value.trim())
+}
+
+fn section_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let mut in_section = false;
+    text.lines().find_map(|line| {
+        if let Some(name) = section_name(line) {
+            in_section = name.eq_ignore_ascii_case(section);
+        } else if in_section {
+            return setting_value(line, key);
+        }
+        None
     })
 }
 

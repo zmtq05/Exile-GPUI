@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     colored_text::ColoredText,
+    number::{clock_seconds, parse_digits},
     state::{
         Versioned,
         store::{self, Loaded},
@@ -124,7 +125,7 @@ pub enum AlarmKind {
 impl AlarmKind {
     fn is_valid(self) -> bool {
         match self {
-            Self::Countdown { total_secs, .. } => (1..=MAX_ALARM_SECS).contains(&total_secs),
+            Self::Countdown { total_secs, .. } => valid_alarm_secs(total_secs),
             Self::Stopwatch => true,
         }
     }
@@ -174,6 +175,13 @@ impl Versioned for NotepadStore {
     const SUPPORTED_FORMAT: u32 = NOTEPAD_FORMAT;
 }
 
+fn default_timers() -> impl Iterator<Item = SavedTimer> {
+    DEFAULT_TIMERS.into_iter().map(|total_secs| SavedTimer {
+        name: String::new(),
+        total_secs,
+    })
+}
+
 impl Default for NotepadStore {
     fn default() -> Self {
         let mut store = Self {
@@ -181,34 +189,17 @@ impl Default for NotepadStore {
             tabs: Vec::new(),
             active_tab: 0,
             alarms: Vec::new(),
-            timers: DEFAULT_TIMERS
-                .into_iter()
-                .map(|total_secs| SavedTimer {
-                    name: String::new(),
-                    total_secs,
-                })
-                .collect(),
+            timers: default_timers().collect(),
         };
         store.add_tab();
         store
     }
 }
 
-/// `RRGGBB`(앞의 `#`은 있어도 됨)를 읽는다.
-pub fn parse_hex(text: &str) -> Option<u32> {
-    let text = text.trim();
-    crate::colored_text::parse_rgb_digits(text.strip_prefix('#').unwrap_or(text))
-}
-
-pub fn hex_label(rgb: u32) -> String {
-    format!("{:06X}", rgb & 0xFF_FFFF)
-}
+pub use crate::colored_text::{hex_label, parse_hex};
 
 pub fn single_line(text: &str) -> String {
-    text.chars()
-        .filter(|c| !matches!(c, '\r' | '\n'))
-        .take(MAX_NOTE_LINE_CHARS)
-        .collect()
+    crate::colored_text::single_line_text(text, MAX_NOTE_LINE_CHARS)
 }
 
 /// An alarm length as people say it: `45초`, `5분`, `1시간 30분`, `1분 30초`.
@@ -273,15 +264,10 @@ pub fn parse_alarm_time(text: &str) -> Option<u64> {
     let text = text.trim();
     let secs = if text.contains(['시', '분', '초']) {
         parse_unit_secs(text)?
+    } else if text.contains([':', ' ']) {
+        clock_seconds(text.split([':', ' ']))?
     } else {
-        let parts = text.split([':', ' ']).collect::<Vec<_>>();
-        match parts[..] {
-            [mins] => parse_digits(mins)?.checked_mul(60)?,
-            [_, _] | [_, _, _] => parts.iter().try_fold(0u64, |secs, part| {
-                secs.checked_mul(60)?.checked_add(parse_digits(part)?)
-            })?,
-            _ => return None,
-        }
+        parse_digits(text)?.checked_mul(60)?
     };
     valid_alarm_secs(secs).then_some(secs)
 }
@@ -297,13 +283,6 @@ fn parse_unit_secs(text: &str) -> Option<u64> {
         }
     }
     rest.trim().is_empty().then_some(secs)
-}
-
-fn parse_digits(text: &str) -> Option<u64> {
-    text.bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| text.parse().ok())
-        .flatten()
 }
 
 impl NotepadStore {
@@ -475,15 +454,7 @@ impl NotepadStore {
             .filter(|timer| !timer.name.is_empty())
             .collect();
         let room = MAX_SAVED_TIMERS.saturating_sub(named.len());
-        self.timers = DEFAULT_TIMERS
-            .into_iter()
-            .take(room)
-            .map(|total_secs| SavedTimer {
-                name: String::new(),
-                total_secs,
-            })
-            .chain(named)
-            .collect();
+        self.timers = default_timers().take(room).chain(named).collect();
     }
 
     pub fn pinned_tabs(&self) -> impl Iterator<Item = &NoteTab> {
@@ -1400,6 +1371,25 @@ mod tests {
         );
         assert!(clock.expired(deadline).is_empty());
         assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
+    }
+
+    #[test]
+    fn alarm_input_and_countdowns_share_the_same_time_limits() {
+        for (text, secs) in [
+            ("0:00", 0),
+            ("0:01", 1),
+            ("12:00:00", MAX_ALARM_SECS),
+            ("12:00:01", MAX_ALARM_SECS + 1),
+        ] {
+            assert_eq!(
+                parse_alarm_time(text).is_some(),
+                countdown(secs, true).is_valid()
+            );
+        }
+        assert_eq!(parse_alarm_time("1 00"), Some(60));
+        assert_eq!(parse_alarm_time("1:00 00"), Some(3600));
+        assert_eq!(parse_alarm_time("+1:00"), None);
+        assert_eq!(parse_alarm_time("18446744073709551615:00"), None);
     }
 
     #[test]

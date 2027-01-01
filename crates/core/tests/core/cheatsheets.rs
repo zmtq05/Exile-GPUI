@@ -78,6 +78,10 @@ fn filter_matches_names_subtitles_headers_and_cell_text_ignoring_case_and_space(
         filter_tab_rows(tab, false, Some(" GrAv ICIuS "), None)[0].name,
         "그라비시우스"
     );
+    assert_eq!(
+        filter_tab_rows(tab, false, Some("GrA\u{3000}vI\tcIus"), None),
+        filter_tab_rows(tab, false, Some("gravicius"), None)
+    );
     let rows = &sheet(tab).rows;
     assert_eq!(
         filter_tab_rows(tab, false, Some(" 연 구 "), None).as_slice(),

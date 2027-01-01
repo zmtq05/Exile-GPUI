@@ -95,11 +95,19 @@ pub fn notable_title(en: &str, pack: &DataPack) -> String {
     }
 }
 
+const POE1_CRAFTABLE: u8 = 13;
+const POE2_CRAFTABLE: u8 = 10;
+
 pub fn max_craftable_tier(game: Game) -> u8 {
     match game {
-        Game::Poe1 => 13,
-        Game::Poe2 => 10,
+        Game::Poe1 => POE1_CRAFTABLE,
+        Game::Poe2 => POE2_CRAFTABLE,
     }
+}
+
+fn valid_tiers(oils: &[u8], max_tier: usize) -> bool {
+    oils.iter()
+        .all(|&tier| (1..=max_tier).contains(&usize::from(tier)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,12 +156,7 @@ impl AnointDatabase {
         let db: Self = crate::datapack::parse_object(json)?;
         for (recipes, count) in [(&db.amulets, 3), (&db.rings, 2)] {
             for recipe in recipes {
-                if recipe.oils.len() != count
-                    || recipe
-                        .oils
-                        .iter()
-                        .any(|&tier| tier == 0 || usize::from(tier) > tiers(game).len())
-                {
+                if recipe.oils.len() != count || !valid_tiers(&recipe.oils, tiers(game).len()) {
                     return Err(serde::de::Error::custom(format!(
                         "Invalid anoint recipe: {:?} {:?}",
                         recipe.name, recipe.oils
@@ -256,18 +259,14 @@ fn backup_corrupt_stock(path: &Path, backup: &Path, bytes: &[u8]) -> io::Result<
 
 pub fn can_craft(oils: &[u8], stock: &[u32], reforge: bool, max_craftable_tier: u8) -> bool {
     let max_tier = match max_craftable_tier {
-        13 => tiers(Game::Poe1).len(),
-        10 => tiers(Game::Poe2).len(),
+        POE1_CRAFTABLE => tiers(Game::Poe1).len(),
+        POE2_CRAFTABLE => tiers(Game::Poe2).len(),
         _ => stock
             .len()
             .max(usize::from(max_craftable_tier))
             .min(usize::from(u8::MAX)),
     };
-    if oils.is_empty()
-        || oils
-            .iter()
-            .any(|&tier| tier == 0 || usize::from(tier) > max_tier)
-    {
+    if oils.is_empty() || !valid_tiers(oils, max_tier) {
         return false;
     }
     let mut need = [0u64; 256];

@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use crate::{
     game::Game,
-    typed_text::{Reading, TypedField, TypedText},
+    typed_text::{Reading, TypedField, TypedText, normalized_chars},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -259,12 +259,6 @@ pub fn sheet(tab: SheetTab) -> &'static CheatSheet {
         SheetTab::CampaignRewards => &POE2_CAMPAIGN,
         SheetTab::EndgameMechanics => &POE2_ENDGAME,
     }
-}
-
-fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
-    text.chars()
-        .filter(|ch| !ch.is_whitespace())
-        .flat_map(char::to_lowercase)
 }
 
 /// 행마다 이름, 부제, 그리고 칸의 머리글과 글이 차례로 들어 있다.
