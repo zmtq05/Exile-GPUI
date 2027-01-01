@@ -1,28 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "6aef837a5827c51d306271d5439d3edf",
+  "request_id": "d3ad43e3a189b30ca44c030977f5ae7b",
   "pr_number": 488,
-  "head_sha": "a3dd5d9662bebe85e444dff3fea0af2f597a0417",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a3dd5d9`\n\n수정이 필요한 지적이 3건 있습니다. P2 1건, P3 2건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/session/edits.rs",
-      "line": 272,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> 캐릭터가 확인되지 않아도 다른 캐릭터의 장비가 변경될 수 있습니다**\n\n가이드 사용이 비활성화됐거나 해당 가이드가 없으면 `can_use_slot_for_omni`는 현재 캐릭터가 확인되지 않은 슬롯도 허용합니다. 이전 캐릭터 A의 슬롯이 활성 상태인 채 다른 캐릭터에서 장비를 저장하거나 지우면 A의 장비 기록이 변경되고 슬롯 파일에도 저장됩니다."
-    },
-    {
-      "path": "crates/core/src/gear.rs",
-      "line": 521,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 복사한 텍스트가 같은 두 장비를 각각 저장할 수 없습니다**\n\n반지나 한손 무기를 한쪽에 저장한 뒤 복사한 텍스트가 완전히 같은 다른 장비에서 창을 열면, 저장된 텍스트가 일치한다는 이유로 삭제 메뉴만 표시됩니다. 실제로 별개의 장비가 양쪽에 장착돼 있어도 다른 쪽에 저장할 수 없습니다."
-    },
-    {
-      "path": "crates/core/src/gear.rs",
-      "line": 346,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 장비 옵션으로 추가되는 에너지 보호막이 비교에서 누락됩니다**\n\n에너지 보호막 등 방어 수치는 아이템의 기본 속성 영역에서만 읽고, 수치를 직접 더하는 옵션을 해석하는 `flat_stats`에는 포함하지 않습니다. 따라서 에너지 보호막 최대치 옵션이 +6인 반지와 +45인 반지를 비교해도 +39 차이가 표시되지 않으며 다른 비교 수치가 같으면 변화가 없는 것으로 표시됩니다."
-    }
-  ]
+  "head_sha": "e7666272cd26011dc1e5d742e436fecb8f9189ae",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e766627`\n\n이전 방어 수치 비교 누락은 해결됐습니다. 기존 P2 1건과 P3 1건은 남아 있습니다. 새 지적은 없습니다.",
+  "comments": []
 }
