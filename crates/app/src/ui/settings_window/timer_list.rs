@@ -127,16 +127,18 @@ impl TimerList {
         Some((notepad::timer_name(name.trim()), secs))
     }
 
+    /// 이름이 같은 타이머는 시간만 바꾸므로 가득 차도 저장한다.
     fn is_full(&self, cx: &App) -> bool {
-        self.model.read(cx).notes.timers.len() >= notepad::MAX_SAVED_TIMERS
+        let timers = &self.model.read(cx).notes.timers;
+        let name = notepad::timer_name(self.name_input.read(cx).text().trim());
+        timers.len() >= notepad::MAX_SAVED_TIMERS
+            && (name.is_empty() || timers.iter().all(|timer| timer.name != name))
     }
 
-    /// 저장할 타이머. 이름이 같은 타이머는 시간을 바꾸므로 가득 차도 저장한다.
+    /// 저장할 타이머. 이미 있는 것과 같거나 목록이 가득 찼으면 `None`이다.
     fn addable(&self, cx: &App) -> Option<(String, u64)> {
-        let (name, secs) = self.draft(cx)?;
-        let timers = &self.model.read(cx).notes.timers;
-        let updates = !name.is_empty() && timers.iter().any(|timer| timer.name == name);
-        (updates || !self.is_full(cx) && self.same_timer(cx).is_none()).then_some((name, secs))
+        self.draft(cx)
+            .filter(|_| !self.is_full(cx) && self.same_timer(cx).is_none())
     }
 
     pub(super) fn add(&mut self, cx: &mut Context<Self>) {
@@ -324,19 +326,22 @@ impl Render for TimerList {
             let line = widgets::settings_card_row(theme, scale).child(line);
             rows.insert(deleted.index.min(rows.len()), line);
         }
-        // 적던 것이 있으면 지울 수 있게 잠그지 않는다.
         let full = self.is_full(cx);
-        let drafting = self
-            .inputs()
-            .into_iter()
-            .any(|input| !input.read(cx).text().is_empty());
-        let locked = full && !drafting;
-        let same = self.same_timer(cx).is_some();
-        let can_add = !locked && (blank(&self.time_input, cx) || self.addable(cx).is_some());
+        // 적던 것이 있으면 지울 수 있게 잠그지 않는다.
+        let locked = full
+            && self
+                .inputs()
+                .into_iter()
+                .all(|input| input.read(cx).text().is_empty());
+        let can_add = if blank(&self.time_input, cx) {
+            !full
+        } else {
+            self.addable(cx).is_some()
+        };
         let time_level = if self.time_missing {
             Some(NoticeLevel::Error)
         } else {
-            (same || full && self.draft(cx).is_some() && !can_add).then_some(NoticeLevel::Warning)
+            self.same_timer(cx).map(|_| NoticeLevel::Warning)
         };
         // 누를 때 포커스를 잃으면 붙여넣기가 취소되고 뗄 때 이전 값이 저장된다.
         let guard_paste = cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -357,14 +362,11 @@ impl Render for TimerList {
             .pt(theme.px(6., scale))
             .pb(theme.px(4., scale))
             .child(
-                widgets::input_field(
+                widgets::limited_input_field(
                     &self.name_input,
-                    Some(if locked {
-                        notice::TIMERS_FULL
-                    } else {
-                        "이름 (선택)"
-                    }),
-                    !locked,
+                    Some("이름 (선택)"),
+                    full.then_some(notice::TIMERS_FULL),
+                    true,
                     scale,
                     cx,
                 )
@@ -442,7 +444,7 @@ fn time_note(text: &str) -> Option<FieldNote> {
     Some(match notepad::parse_alarm_time(text) {
         Some(secs) => FieldNote {
             text: notepad::duration_label(secs).into(),
-            error: false,
+            level: None,
         },
         None => FieldNote::error("예: 5분, 1:30"),
     })

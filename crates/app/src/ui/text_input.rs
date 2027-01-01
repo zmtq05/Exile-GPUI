@@ -1,7 +1,13 @@
 // 원본: zed-industries/zed b54cc1d crates/gpui/examples/input.rs, Apache-2.0,
 // Copyright 2022 - 2025 Zed Industries, Inc. 이 저장소에서 고쳐 썼다(THIRD_PARTY_NOTICES.md).
 
-use std::{borrow::Cow, cell::RefCell, collections::VecDeque, future::Future, ops::Range};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    future::Future,
+    ops::Range,
+};
 
 use async_channel::Sender;
 use exile_core::colored_text::ColoredText;
@@ -19,7 +25,7 @@ use gpui::{
 use super::text_rows::TextRows;
 use super::theme;
 use super::widgets;
-use crate::copy::notice;
+use crate::{copy::notice, session::NoticeLevel};
 
 const CLIPBOARD_QUEUE_CAPACITY: usize = 8;
 const UNDO_LIMIT: usize = 100;
@@ -295,20 +301,22 @@ pub struct TextInput {
     background: Option<u32>,
     multiline: Option<Multiline>,
     note: fn(&str) -> Option<FieldNote>,
+    /// 글과 상관없이 지금 더할 수 없는 까닭. 칸을 가진 화면이 그릴 때마다 적는다.
+    blocked: Cell<Option<&'static str>>,
 }
 
-/// 입력 칸 안 오른쪽 끝에 적는 짧은 말. 틀린 값이면 칸을 빨갛게 두른다.
+/// 입력 칸 안 오른쪽 끝에 적는 짧은 말. 단계가 있으면 그 색으로 칸을 두른다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FieldNote {
     pub(super) text: SharedString,
-    pub(super) error: bool,
+    pub(super) level: Option<NoticeLevel>,
 }
 
 impl FieldNote {
     pub(super) fn error(text: impl Into<SharedString>) -> Self {
         Self {
             text: text.into(),
-            error: true,
+            level: Some(NoticeLevel::Error),
         }
     }
 
@@ -351,6 +359,7 @@ impl TextInput {
             background: None,
             multiline: None,
             note: |_| None,
+            blocked: Cell::new(None),
         }
     }
 
@@ -362,7 +371,17 @@ impl TextInput {
 
     /// 지금 글에 붙는 말. 조합이 끝나지 않은 글은 틀렸다고 하지 않는다.
     pub(super) fn note(&self) -> Option<FieldNote> {
-        (self.note)(self.text()).filter(|note| !note.error || !self.is_composing())
+        if let Some(blocked) = self.blocked.get().filter(|_| !self.text().is_empty()) {
+            return Some(FieldNote {
+                text: blocked.into(),
+                level: Some(NoticeLevel::Warning),
+            });
+        }
+        (self.note)(self.text()).filter(|note| note.level.is_none() || !self.is_composing())
+    }
+
+    pub(super) fn set_blocked(&self, blocked: Option<&'static str>) {
+        self.blocked.set(blocked);
     }
 
     /// Enter로 줄을 나누는 입력. `with_max_chars`는 한 줄의 글자 수를 제한한다.
@@ -1481,11 +1500,11 @@ impl Render for TextInput {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(theme.px(theme::TEXT_SUB, scale))
-                                    .text_color(if note.error {
-                                        theme.colors.danger_text
-                                    } else {
-                                        theme.colors.muted_text
-                                    })
+                                    .text_color(
+                                        note.level.map_or(theme.colors.muted_text, |level| {
+                                            widgets::notice_look(level, theme).text
+                                        }),
+                                    )
                                     .debug_selector(|| format!("input-note:{}", note.text))
                                     .child(note.text.clone()),
                             ),
