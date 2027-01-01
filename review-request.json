@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "3611922c6f36260954d642560d72ffc7",
+  "request_id": "97e71f4d6c743dd8b33fdd4ad1b00bfd",
   "pr_number": 482,
-  "head_sha": "a1179ff797dce4cd21fbd2eedad41fb86e1a0978",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a1179ff`\n\n이전 자동 게임 전환 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_window/frame.rs",
-      "line": 343,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 큰 글자 크기에서 Tab 포커스가 실제 화면 밖에 남습니다**\n\n글자 크기가 48이고 작업 영역이 1152×768인 경우처럼 정규식 내부 목록 높이가 바깥쪽 스크롤 영역보다 커지면, Tab의 커서 노출 처리는 내부 스크롤 영역만 기준으로 계산합니다. 포커스된 입력 칸이 내부 목록에는 들어 있지만 바깥쪽 화면에서 잘린 경우 스크롤하지 않아 입력 칸과 커서를 볼 수 없습니다."
-    }
-  ]
+  "head_sha": "256a697728f2cd52b1aecd5b1c345eae8cbb780c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `256a697`\n\n이전 P3 지적 1건이 부분적으로 해결됐습니다. 큰 글자 크기에서도 짧은 칸은 정상적으로 노출됩니다. 다만 내부·외부 스크롤 영역보다 긴 정규식의 시작에 커서를 둔 뒤 Tab으로 다시 해당 칸에 진입하면, 내부 스크롤만 커서 위치에 재조정되어 바깥쪽 화면에서 커서가 가려질 수 있습니다. 새 지적은 없습니다.",
+  "comments": []
 }
