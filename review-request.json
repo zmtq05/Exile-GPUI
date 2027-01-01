@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "dba01041c4c5e731edd8e0e467e226de",
-  "pr_number": 470,
-  "head_sha": "c391b8038869d02cfb989c6f102b55f6de81f303",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c391b80`\n\n새 지적은 없습니다.",
-  "comments": []
+  "request_id": "3db040149ba40293a7fbb6d92d0d61dd",
+  "pr_number": 471,
+  "head_sha": "14552d88db58a18d168a24033fc4e8e279c48ad6",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `14552d8`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/menu/calibration.rs",
+      "line": 220,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 새 템플릿을 적용한 뒤 이전 검사 결과가 표시됩니다**\n\n이전 템플릿으로 검사를 진행하던 중 감지 설정과 이미지 크기는 유지한 채 템플릿 이미지만 교체하고 설정을 다시 저장하면, 새 템플릿 적용 시 화면의 검사 결과만 지워집니다. 진행 중인 검사의 ID와 컨텍스트가 그대로이므로 이전 이미지에 대한 결과가 뒤늦게 도착하면 새 템플릿의 검사 결과처럼 표시됩니다."
+    }
+  ]
 }
