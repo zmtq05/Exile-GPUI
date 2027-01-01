@@ -168,7 +168,7 @@ const DEBUG_FLAGS: [(SettingKey, &str); 2] = [
 const SAVE_FAILED_CAPTURE_LABEL: &str = "실패 캡처 저장";
 #[derive(Clone, Copy)]
 enum SettingHint {
-    Text(&'static str),
+    Text(widgets::HelpText),
     Keys(&'static [&'static [crate::copy::hotkey::HintPart<'static>]]),
 }
 
@@ -179,7 +179,7 @@ impl widgets::HoverHint for SettingHint {
         let scale = window.scale_factor();
         const MAX_WIDTH: f32 = 280.;
         match self {
-            Self::Text(text) => widgets::text_hint(panel, text, MAX_WIDTH, theme, window),
+            Self::Text(text) => widgets::text_hint(panel, text.text(), MAX_WIDTH, theme, window),
             Self::Keys(rows) => panel
                 .w(theme.px(MAX_WIDTH, scale))
                 .flex()
@@ -298,7 +298,7 @@ impl SettingsWindow {
     pub(super) fn setting_label(
         &self,
         label: &'static str,
-        help: Option<&'static str>,
+        help: Option<widgets::HelpText>,
         theme: &Theme,
         scale: f32,
     ) -> Div {
@@ -306,7 +306,10 @@ impl SettingsWindow {
     }
 }
 
-pub(in crate::ui) fn plain_setting_label(label: &'static str, help: Option<&'static str>) -> Div {
+pub(in crate::ui) fn plain_setting_label(
+    label: &'static str,
+    help: Option<widgets::HelpText>,
+) -> Div {
     div()
         .flex()
         .min_w_0()
@@ -323,7 +326,7 @@ pub(in crate::ui) fn plain_setting_label(label: &'static str, help: Option<&'sta
 
 pub(in crate::ui) fn setting_label(
     label: &'static str,
-    help: Option<&'static str>,
+    help: Option<widgets::HelpText>,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -356,7 +359,7 @@ fn hint_label(
 }
 
 /// 이름이 없는 줄에서는 그 줄의 단추가 설명을 보인다.
-pub(super) fn with_help(button: Stateful<Div>, help: &'static str) -> Stateful<Div> {
+pub(super) fn with_help(button: Stateful<Div>, help: widgets::HelpText) -> Stateful<Div> {
     button.hover_hint(move |_| SettingHint::Text(help))
 }
 
@@ -394,14 +397,16 @@ mod tests {
     #[test]
     fn hideout_help_counts_from_detection_and_uses_the_event_delay() {
         let delay = exile_core::map_events::HIDEOUT_DELAY_SECS;
-        let help = rows::value_help(MapEventHideout, Game::Poe1).unwrap();
+        let help = rows::value_help(MapEventHideout, Game::Poe1)
+            .unwrap()
+            .text();
         assert!(help.contains(&format!("은신처 감지 {delay}초 뒤")));
         assert!(help.contains("같은 맵"));
     }
 
     #[test]
     fn quick_note_says_that_keypad_digits_need_num_lock() {
-        let help = rows::value_help(QuickNote, Game::Poe1).unwrap();
+        let help = rows::value_help(QuickNote, Game::Poe1).unwrap().text();
         assert!(help.contains("숫자패드의 숫자와 소수점은 Num Lock을 켜야 입력"));
         assert!(help.contains("꺼져 있으면 게임에 전달됩니다"));
         assert!(!help.contains("글쇠는 게임에 가지 않습니다"));
@@ -409,7 +414,7 @@ mod tests {
 
     #[test]
     fn sticky_note_shortcut_shows_or_hides_pinned_notes() {
-        let help = rows::value_help(ToggleNotepad, Game::Poe1).unwrap();
+        let help = rows::value_help(ToggleNotepad, Game::Poe1).unwrap().text();
         assert!(help.contains("고정한 스티커 메모"));
         assert!(help.contains("보여 주거나 숨깁니다"));
         assert!(help.contains("탭을 우클릭"));
@@ -424,8 +429,8 @@ mod tests {
             (Game::Poe2, "경로석", "지도"),
         ] {
             for text in [
-                rows::value_help(MapInfoRecall, game).unwrap(),
-                rows::value_help(HoldViewMapInfo, game).unwrap(),
+                rows::value_help(MapInfoRecall, game).unwrap().text(),
+                rows::value_help(HoldViewMapInfo, game).unwrap().text(),
                 crate::copy::notice::no_map_info(game),
                 crate::copy::notice::map_summary_label(game),
             ] {
@@ -437,7 +442,7 @@ mod tests {
     #[test]
     fn copy_wait_help_explains_timeout_and_immediate_read() {
         for game in Game::ALL {
-            let help = rows::value_help(CopyWaitMs, game).unwrap();
+            let help = rows::value_help(CopyWaitMs, game).unwrap().text();
             assert!(help.contains("클립보드 변경"));
             assert!(help.contains("읽기 재시도"));
             assert!(help.contains("합친 최대 시간"));
@@ -448,7 +453,7 @@ mod tests {
     #[test]
     fn lookahead_help_explains_continuations_towns_and_zero() {
         for game in Game::ALL {
-            let help = rows::value_help(LookaheadSteps, game).unwrap();
+            let help = rows::value_help(LookaheadSteps, game).unwrap().text();
             assert!(help.contains("몇 페이지까지"));
             assert!(help.contains("들어간 지역을 찾"));
             assert!(help.contains("현재 지역이 이어지는 페이지는 세지 않습니다"));
@@ -460,7 +465,11 @@ mod tests {
 
     #[test]
     fn essence_help_names_what_each_game_shows() {
-        let help = |game| rows::value_help(CheatSheetsEssenceTooltip, game).unwrap();
+        let help = |game| {
+            rows::value_help(CheatSheetsEssenceTooltip, game)
+                .unwrap()
+                .text()
+        };
         // 길게 눌러 여는 효과 표는 PoE1에만, 합금은 PoE2에만 있다.
         assert!(help(Game::Poe1).contains("효과 표"));
         assert!(!help(Game::Poe1).contains("합금"));

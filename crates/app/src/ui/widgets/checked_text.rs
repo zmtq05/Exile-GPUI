@@ -48,6 +48,23 @@ impl OverlayLine {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct HelpText(&'static str);
+
+impl HelpText {
+    pub(crate) const fn new(text: &'static str) -> Self {
+        assert!(
+            !ends_with(text, "니다") && !ends_with(text, "세요"),
+            "설정의 도움말 문장은 마침표로 끝냅니다"
+        );
+        Self(text)
+    }
+
+    pub(crate) const fn text(self) -> &'static str {
+        self.0
+    }
+}
+
 // 이름 있는 상수는 `cargo check`도 계산하지만 `const { }` 블록은 코드를 만들 때에야 계산한다.
 macro_rules! empty_label {
     ($text:expr) => {{
@@ -63,4 +80,11 @@ macro_rules! overlay_line {
     }};
 }
 
-pub(crate) use {empty_label, overlay_line};
+macro_rules! help_text {
+    ($text:expr) => {{
+        const HELP: $crate::ui::widgets::HelpText = $crate::ui::widgets::HelpText::new($text);
+        HELP
+    }};
+}
+
+pub(crate) use {empty_label, help_text, overlay_line};

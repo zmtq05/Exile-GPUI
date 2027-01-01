@@ -164,7 +164,7 @@ impl SettingsWindow {
                 ModDanger::Info => (status::RISK_INFO, theme.colors.info_text),
                 ModDanger::Safe => (status::RISK_SAFE, theme.colors.muted_text),
             };
-            Self::bind_button(
+            Self::bind_press(
                 div()
                     .relative()
                     .flex()

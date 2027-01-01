@@ -320,7 +320,7 @@ impl SettingsWindow {
             let selector = format!("settings-preset-{slug}-chip-{id}");
             let element_id = SharedString::from(selector.clone());
             let target = MenuTarget::Preset { kind, id };
-            Self::bind_button(
+            Self::bind_press(
                 tab.debug_selector(move || selector),
                 element_id,
                 writable,
@@ -334,7 +334,7 @@ impl SettingsWindow {
             .into_any_element()
         });
         let can_add = writable && view.can_add && !self.is_applying(cx);
-        let add = Self::bind_button(
+        let add = Self::bind_press(
             // 읽기 전용이면 탭 줄 전체가 흐려진다.
             widgets::add_tab(can_add || !writable, theme, scale)
                 .h(height)

@@ -5,7 +5,7 @@ use crate::ui::{
     pending_settings::PendingValue,
     settings_window::SettingsEvent,
     theme::{self, Theme},
-    widgets::{self, Pressable as _},
+    widgets::{self, Pressable as _, TabPressable as _},
 };
 use exile_core::{game::Game, rune_ninja::NinjaLeague, settings::SettingKey::*};
 use gpui::{Context, Div, ScrollHandle, SharedString, Window, div, prelude::*};
@@ -77,26 +77,23 @@ impl SettingsWindow {
                 .unwrap_or_else(|| chosen.to_owned())
                 .into()
         };
-        let button = widgets::tab_stop(
-            widgets::select_box(current_label.clone(), Some(leagues.open), theme, scale)
-                .debug_selector(move || format!("settings-{}", key.name()))
-                .pressable(
-                    "price-leagues",
-                    ready,
-                    cx.listener(|this, _, _, cx| {
-                        let opening = !this.price_leagues.open;
-                        this.price_leagues.open = opening;
-                        if opening && !this.price_leagues.loading && !this.price_leagues.loaded {
-                            this.price_leagues.loading = true;
-                            this.price_leagues.failed = false;
-                            cx.emit(SettingsEvent::LoadPriceLeagues);
-                        }
-                        cx.notify();
-                    }),
-                ),
-            ready,
-            cx,
-        );
+        let button = widgets::select_box(current_label.clone(), Some(leagues.open), theme, scale)
+            .debug_selector(move || format!("settings-{}", key.name()))
+            .tab_pressable(
+                "price-leagues",
+                ready,
+                cx,
+                cx.listener(|this, _, _, cx| {
+                    let opening = !this.price_leagues.open;
+                    this.price_leagues.open = opening;
+                    if opening && !this.price_leagues.loading && !this.price_leagues.loaded {
+                        this.price_leagues.loading = true;
+                        this.price_leagues.failed = false;
+                        cx.emit(SettingsEvent::LoadPriceLeagues);
+                    }
+                    cx.notify();
+                }),
+            );
         let panel = leagues.open.then(|| {
             let mut choices: Vec<(String, String)> =
                 Vec::with_capacity(leagues.list.len().saturating_add(2));

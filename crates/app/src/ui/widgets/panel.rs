@@ -6,10 +6,10 @@ use gpui::{
 
 use super::{
     super::{keep_all::keep_all, theme::*},
+    checked_text::{EmptyLabel, OverlayLine},
     disabled::Disable,
     interaction::Pressable,
     notice::{notice_icon, notice_look},
-    overlay_text::{EmptyLabel, OverlayLine},
     scroll::{
         TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
         vertical_scrollbar_in_gutter,

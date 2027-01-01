@@ -13,7 +13,7 @@ use crate::{
         notepad::{QolModel, unix_now},
         text_input::{FieldNote, TextInput, TextInputEvent},
         theme::Theme,
-        widgets::{self, ButtonKind, HoldConfirm, HoldOwner, Pressable as _},
+        widgets::{self, ButtonKind, HoldConfirm, HoldOwner, TabPressable as _},
     },
 };
 
@@ -228,16 +228,16 @@ impl TimerList {
         let shown = timer.clone();
         let trash = widgets::trash_button(true, theme, scale)
             .debug_selector(move || selector)
-            .pressable(
+            .tab_pressable(
                 ElementId::NamedInteger(id.into(), timer.total_secs),
                 true,
+                cx,
                 cx.listener(move |this, _, _, cx| {
                     if this.model.read(cx).notes.timers.get(index) == Some(&shown) {
                         this.delete(index, cx);
                     }
                 }),
             );
-        let trash = widgets::tab_stop(trash, true, cx);
         let line = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()

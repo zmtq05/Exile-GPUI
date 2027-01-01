@@ -143,7 +143,11 @@ impl SearchSection<'_, '_> {
                     !several,
                 )
                 .when(several, |cell| {
-                    cell.hover_hint(|_| SettingHint::Text("문자열이 하나일 때 바꿀 수 있습니다."))
+                    cell.hover_hint(|_| {
+                        SettingHint::Text(widgets::help_text!(
+                            "문자열이 하나일 때 바꿀 수 있습니다."
+                        ))
+                    })
                 }),
             )
     }

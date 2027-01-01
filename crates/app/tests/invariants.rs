@@ -1282,32 +1282,6 @@ fn settings_rows_explain_themselves_in_tooltips() {
     );
 }
 
-fn unfinished_help(source: &str) -> Vec<String> {
-    static HELP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(concat!(
-            r#"(?:\b(?:Some|Text|with_help)\(\s*(?:\w+,\s*)?|const \w*HELP\w*: &str\s*=\s*)"#,
-            r#""([^"]*(?:니다|세요))""#
-        ))
-        .unwrap()
-    });
-    HELP.captures_iter(source)
-        .map(|found| found[1].to_owned())
-        .collect()
-}
-
-#[test]
-fn settings_help_ends_with_a_period() {
-    assert_eq!(
-        unfinished_help(
-            r#"Some("바뀝니다") SettingHint::Text("고르세요.") const A_HELP: &str = "켭니다"; with_help(row, "끕니다")"#
-        ),
-        ["바뀝니다", "켭니다", "끕니다"]
-    );
-    for (file, source) in settings_sources() {
-        assert_eq!(unfinished_help(&source), Vec::<String>::new(), "{file}");
-    }
-}
-
 static ERROR_OUTLINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"\.border_color\(\s*(?:\w+\s*\.\s*)+danger\w*\b|\.\s*danger_border\b")
         .unwrap()

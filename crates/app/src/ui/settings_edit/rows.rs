@@ -1,5 +1,9 @@
 use crate::ui::settings_window::finder_routes::shown_in_game;
-use crate::ui::settings_window::{ButtonPress, page_hold::PageHold, undo::TextList};
+use crate::ui::settings_window::{
+    ButtonPress,
+    page_hold::{PageHold, below_list},
+    undo::TextList,
+};
 use crate::ui::widgets::{Hinted as _, Pressable as _};
 use exile_core::game::Game;
 use exile_core::notepad::hex_label;
@@ -61,7 +65,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let can_reset = !self.is_applying(cx) && self.edits.can_restore_hotkey_defaults();
-        div().flex().justify_end().child(self.page_hold_button(
+        below_list(self.page_hold_button(
             PageHold::Hotkeys,
             "모든 단축키를 기본값으로 복원",
             "settings-hotkeys-reset",
@@ -113,33 +117,29 @@ impl SettingsWindow {
         .filter(|&(.., section)| !self.feature_is_off(section))
         .map(|(key, label, section)| {
             let checked = key.flag(self.edits.pending.pending());
-            widgets::tab_stop(
-                Self::bind_button(
-                    widgets::filter_chip_content(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.px(5., scale))
-                            .child(widgets::section_icon(section, theme.px(14., scale)))
-                            .child(label),
-                        widgets::ChipState::on(checked),
-                        ready,
-                        widgets::Surface::Settings,
-                        theme,
-                        scale,
-                    )
-                    .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
-                    (gpui::ElementId::from(key.section()), key.name()),
+            Self::bind_button(
+                widgets::filter_chip_content(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(5., scale))
+                        .child(widgets::section_icon(section, theme.px(14., scale)))
+                        .child(label),
+                    widgets::ChipState::on(checked),
                     ready,
-                    ButtonPress::Edit,
-                    cx,
-                    move |this, cx| {
-                        this.edits.set(key, PendingValue::Bool(!checked));
-                        cx.notify();
-                    },
-                ),
+                    widgets::Surface::Settings,
+                    theme,
+                    scale,
+                )
+                .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
+                (gpui::ElementId::from(key.section()), key.name()),
                 ready,
+                ButtonPress::Edit,
                 cx,
+                move |this, cx| {
+                    this.edits.set(key, PendingValue::Bool(!checked));
+                    cx.notify();
+                },
             )
             .when_some(value_help(key, self.game()), with_help)
         })
@@ -173,29 +173,25 @@ impl SettingsWindow {
                     let id = format!("settings-recall-{}", label.to_lowercase());
                     let selected = hold == value;
                     let selector = format!("{id}:{selected}");
-                    widgets::tab_stop(
-                        Self::bind_button(
-                            widgets::joined_cell(
-                                label,
-                                selected,
-                                ready,
-                                widgets::Surface::Settings,
-                                theme,
-                                scale,
-                            )
-                            .debug_selector(move || selector),
-                            SharedString::from(id),
+                    Self::bind_button(
+                        widgets::joined_cell(
+                            label,
+                            selected,
                             ready,
-                            ButtonPress::Edit,
-                            cx,
-                            move |this, cx| {
-                                cx.stop_propagation();
-                                this.edits.set(MapInfoRecallHold, PendingValue::Bool(value));
-                                cx.notify();
-                            },
-                        ),
+                            widgets::Surface::Settings,
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(move || selector),
+                        SharedString::from(id),
                         ready,
+                        ButtonPress::Edit,
                         cx,
+                        move |this, cx| {
+                            cx.stop_propagation();
+                            this.edits.set(MapInfoRecallHold, PendingValue::Bool(value));
+                            cx.notify();
+                        },
                     )
                 }),
             )
@@ -228,41 +224,37 @@ impl SettingsWindow {
                 ),
             ]
             .map(|(choice, label, id)| {
-                widgets::tab_stop(
-                    Self::bind_button(
-                        widgets::joined_cell(
-                            label,
-                            choice == mode,
-                            ready,
-                            widgets::Surface::Settings,
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(move || id.into()),
-                        id,
+                Self::bind_button(
+                    widgets::joined_cell(
+                        label,
+                        choice == mode,
                         ready,
-                        ButtonPress::Action,
-                        cx,
-                        move |this, cx| {
-                            this.edits
-                                .set(SettingKey::VendorAlert, PendingValue::VendorMode(choice));
-                            cx.notify();
-                        },
-                    ),
+                        widgets::Surface::Settings,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(move || id.into()),
+                    id,
                     ready,
+                    ButtonPress::Action,
                     cx,
+                    move |this, cx| {
+                        this.edits
+                            .set(SettingKey::VendorAlert, PendingValue::VendorMode(choice));
+                        cx.notify();
+                    },
                 )
             }),
         );
         [
             self.finder_row(VendorAlert, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
-                    .child(self.setting_label("상인 알림 시점", Some("레벨업 직후나 레벨업 후 첫 마을 진입 때 알립니다. 설정한 레벨을 넘으면 알리지 않습니다."), theme, scale))
+                    .child(self.setting_label("상인 알림 시점", Some(widgets::help_text!("레벨업 직후나 레벨업 후 첫 마을 진입 때 알립니다. 설정한 레벨을 넘으면 알리지 않습니다.")), theme, scale))
                     .child(choices),
             )),
             widgets::settings_sub_rows([self.finder_row(VendorAlertMaxLevel, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
-                    .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
+                    .child(self.setting_label("상인 알림 레벨 상한", Some(widgets::help_text!("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다.")), theme, scale))
                     .child(self.live_number(LiveNumber::VendorAlertLevel, enabled, scale, cx))
                     .disabled(!enabled),
             ))], theme, scale),
@@ -594,7 +586,7 @@ impl SettingsWindow {
     ) -> Stateful<Div> {
         let theme = cx.global::<Theme>();
         let checked = key.flag(self.edits.pending.pending());
-        Self::bind_button(
+        Self::bind_press(
             widgets::settings_toggle(checked, theme, scale).debug_selector(move || {
                 if key.name() == "enabled" {
                     format!("settings-{}-enabled", key.section())
@@ -1059,7 +1051,7 @@ impl SettingsWindow {
         let value = key.number(self.edits.pending.pending());
         let ready = enabled && !self.is_applying(cx);
         let button = |suffix, enabled, delta| {
-            Self::bind_button(
+            Self::bind_press(
                 widgets::settings_stepper_button(delta > 0, enabled, theme, scale).debug_selector(
                     move || {
                         let state = if enabled { "" } else { "-disabled" };
@@ -1325,19 +1317,27 @@ pub(super) fn bind_edit_button(
     click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> gpui::Stateful<Div> {
     let element_id = SharedString::from(id.clone());
-    let button = SettingsWindow::bind_button(
+    SettingsWindow::bind_button(
         base.debug_selector(move || id),
         element_id,
         enabled,
         ButtonPress::Edit,
         cx,
         click,
-    );
-    widgets::tab_stop(button, enabled, cx)
+    )
 }
 
-pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
-    Some(match key {
+const _: () = {
+    let mut i = 0;
+    while i < SettingKey::ALL.len() {
+        value_help(SettingKey::ALL[i], Game::Poe1);
+        value_help(SettingKey::ALL[i], Game::Poe2);
+        i += 1;
+    }
+};
+
+pub(super) const fn value_help(key: SettingKey, game: Game) -> Option<widgets::HelpText> {
+    let text = match key {
         MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize => {
             "% 단위입니다. 0이면 검사하지 않습니다."
         }
@@ -1487,7 +1487,8 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         | CheatSheetsEnabled
         | Panel
         | SaveFailedCaptures => return None,
-    })
+    };
+    Some(widgets::HelpText::new(text))
 }
 
 pub(super) fn field_issue(error: &FieldError, theme: &Theme, scale: f32) -> gpui::Stateful<Div> {

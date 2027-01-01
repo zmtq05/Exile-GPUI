@@ -19,7 +19,7 @@ use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
     text_input::TextInputEvent,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Pressable as _, single_line},
+    widgets::{self, ButtonKind, TabPressable as _, single_line},
 };
 
 /// 설정 창에서 고칠 수 있는 지난 기록 수.
@@ -213,12 +213,13 @@ impl Render for MapNotes {
                 let same = draft.as_ref().is_some_and(|draft| draft.text == note.text);
                 let line = widgets::settings_single_row(theme, scale)
                     .child(div().min_w_0().truncate().child(note_label(note)))
-                    .child(widgets::tab_stop(
+                    .child(
                         widgets::trash_button(enabled, theme, scale)
                             .debug_selector(move || selector)
-                            .pressable(
+                            .tab_pressable(
                                 SharedString::from(id),
                                 enabled,
+                                cx,
                                 cx.listener(move |this, _, _, cx| {
                                     let action = MapNoteAction::Remove(deleted.text.clone());
                                     cx.emit(SettingsEvent::MapNote(action));
@@ -226,9 +227,7 @@ impl Render for MapNotes {
                                     cx.notify();
                                 }),
                             ),
-                        enabled,
-                        cx,
-                    ));
+                    );
                 widgets::same_entry_frame(line, same, theme, scale)
             })
             .collect();
@@ -383,7 +382,7 @@ impl Render for MapNotes {
                     cx,
                     Self::add,
                 ),
-                "맵마다 메모를 붙입니다. 앞에 3#을 쓰면 세 판 뒤 지웁니다. 1~99판까지 가능합니다.",
+                widgets::help_text!("맵마다 메모를 붙입니다. 앞에 3#을 쓰면 세 판 뒤 지웁니다. 1~99판까지 가능합니다."),
             ));
         widgets::settings_card_section(
             "맵 메모",

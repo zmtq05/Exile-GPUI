@@ -13,7 +13,7 @@ use crate::ui::{
     notepad::QolModel,
     text_input::Overflow,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Pressable as _},
+    widgets::{self, ButtonKind, TabPressable as _},
 };
 
 #[derive(Clone, Copy)]
@@ -56,14 +56,14 @@ pub(super) fn page_button<V: 'static>(
 ) -> Stateful<Div> {
     let id = id.into();
     let selector = id.clone();
-    let button = widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
+    widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
         .debug_selector(move || selector.to_string())
-        .pressable(
+        .tab_pressable(
             id,
             kind.interactive(),
+            cx,
             cx.listener(move |this, _, _, cx| action(this, cx)),
-        );
-    widgets::tab_stop(button, kind.interactive(), cx)
+        )
 }
 
 pub(super) fn enter_button<V: 'static>(

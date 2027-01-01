@@ -314,7 +314,9 @@ impl SearchSection<'_, '_> {
             .debug_selector(move || id)
             .when(!known, |chip| {
                 chip.hover_hint(|_| {
-                    SettingHint::Text("데이터 팩에 없는 지역이라 조건이 맞지 않습니다.")
+                    SettingHint::Text(widgets::help_text!(
+                        "데이터 팩에 없는 지역이라 조건이 맞지 않습니다."
+                    ))
                 })
             })
     }

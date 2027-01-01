@@ -221,12 +221,24 @@ impl SettingsSection {
             .find(|section| section.token() == token)
     }
 
-    /// 홈과 설정 찾기에 표시할 화면.
     fn shown_in(self, game: Game) -> bool {
-        if self == Self::MapEvents {
-            game == Game::Poe1
-        } else {
-            self != Self::RuneNinja || game == Game::Poe2
+        match self {
+            Self::MapEvents => game == Game::Poe1,
+            Self::RuneNinja => game == Game::Poe2,
+            Self::General
+            | Self::Hotkeys
+            | Self::Advanced
+            | Self::Windows
+            | Self::Guide
+            | Self::MapInfo
+            | Self::MapTracker
+            | Self::CheatSheets
+            | Self::Anoints
+            | Self::StashNinja
+            | Self::Memo
+            | Self::Alarm
+            | Self::ChatMacros
+            | Self::SearchStrings => true,
         }
     }
 
@@ -910,7 +922,7 @@ impl SettingsWindow {
         use gpui::prelude::*;
         let id = id.into();
         let selector = id.clone();
-        let button = Self::bind_button(
+        Self::bind_button(
             widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
                 .debug_selector(move || selector.to_string()),
             id,
@@ -918,11 +930,22 @@ impl SettingsWindow {
             ButtonPress::Action,
             cx,
             action,
-        );
-        widgets::tab_stop(button, kind.interactive(), cx)
+        )
     }
 
     fn bind_button(
+        button: gpui::Div,
+        id: impl Into<gpui::ElementId>,
+        enabled: bool,
+        mode: ButtonPress,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let button = Self::bind_press(button, id, enabled, mode, cx, action);
+        widgets::tab_stop(button, enabled, cx)
+    }
+
+    fn bind_press(
         button: gpui::Div,
         id: impl Into<gpui::ElementId>,
         enabled: bool,
