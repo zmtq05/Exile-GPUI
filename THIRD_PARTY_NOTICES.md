@@ -307,10 +307,10 @@ SOFTWARE.
 ## Exile-UI (Stash-Ninja 배치)
 
 *   프로젝트: <https://github.com/Lailloken/Exile-UI>
-*   커밋: `1562a81f8ed7920fe245637d93ff6829a080b4ce`
-*   라이선스: MIT (전문은 아래. 원본 파일 SHA-256 `97ad363797885428a90e3b4f93c39b3546a5b03c29390d0bdc68618ed7f7f84c`)
+*   커밋: `19a110512102b1679468c97dd4698aed25111a21`
+*   라이선스: MIT (전문은 아래. 원본 파일 SHA-256 `a339caeef69a71a4e0366a3df51ee788b6f5add877f787c066188996b27f65bf`)
 *   저작권: Copyright (c) 2022 Lailloken
-*   가져온 파일: `data/global/[stash-ninja] tabs 2.json` → `crates/core/data/stash-ninja/tabs-poe2.json`(바꾸지 않음). 앱 실행 파일에 들어간다.
+*   가져온 파일: `data/global/[stash-ninja] tabs 2.json` → `crates/core/data/stash-ninja/tabs-poe2.json`(`an audience the king`을 `an audience with the king`으로 고침). 앱 실행 파일에 들어간다.
 *   참고한 코드: `modules/stash-ninja.ahk`의 탭 표·좌표 규칙·프로필 기본값·시세 종류 표를 `crates/core/src/stash_ninja.rs`에 Rust로 옮겼다.
 
 ```text
