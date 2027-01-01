@@ -1044,7 +1044,7 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     });
     cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-tracker-maps-header").is_none());
-    assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_some());
+    assert!(cx.debug_bounds("완료된 맵 기록 없음").is_some());
     click(cx, "map-tracker-tab-recent");
     assert!(cx.debug_bounds("map-tracker-deaths-only").is_some());
 }

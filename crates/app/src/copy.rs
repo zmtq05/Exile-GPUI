@@ -244,7 +244,7 @@ pub(crate) mod notice {
     use super::Game;
 
     pub(crate) const DOWNLOADING: &str = "다운로드 중";
-    pub const SEARCH_LEVEL_UNKNOWN: &str = "캐릭터 레벨을 확인할 수 없습니다. 현재 캐릭터의 슬롯을 선택하세요. 레벨 기록이 없으면 다음 레벨업 뒤에 다시 시도하세요.";
+    pub const SEARCH_LEVEL_UNKNOWN: &str = "캐릭터 레벨을 확인할 수 없습니다. 현재 캐릭터의 슬롯을 선택하세요. 레벨 기록이 없으면 다음 레벨업 뒤에 다시 시도하세요";
     pub const MAP_NOTES_READ_ONLY: &str =
         "앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다.";
 
@@ -256,8 +256,8 @@ pub(crate) mod notice {
 
     pub fn no_map_info(game: Game) -> &'static str {
         match game {
-            Game::Poe1 => "다시 볼 지도가 없습니다. 먼저 지도 위에서 스마트키를 누르세요.",
-            Game::Poe2 => "다시 볼 경로석이 없습니다. 먼저 경로석 위에서 스마트키를 누르세요.",
+            Game::Poe1 => "다시 볼 지도가 없습니다. 먼저 지도 위에서 스마트키를 누르세요",
+            Game::Poe2 => "다시 볼 경로석이 없습니다. 먼저 경로석 위에서 스마트키를 누르세요",
         }
     }
 
@@ -305,9 +305,9 @@ pub(crate) mod notice {
     pub const CAPTURE_FAILED: &str =
         "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요";
     pub const SETTINGS_FOLDER_OPEN_FAILED: &str =
-        "설정 폴더를 열지 못했습니다. 폴더 접근 권한을 확인하세요.";
+        "설정 폴더를 열지 못했습니다. 폴더 접근 권한을 확인하세요";
     pub const RELEASES_OPEN_FAILED: &str =
-        "릴리스 페이지를 열지 못했습니다. 기본 브라우저 설정을 확인하세요.";
+        "릴리스 페이지를 열지 못했습니다. 기본 브라우저 설정을 확인하세요";
     pub const SETTINGS_OPEN_FAILED: &str = "설정 창을 열지 못했습니다. 다시 시도하세요";
     pub const SETTINGS_UPDATE_PAUSED: &str =
         "설정을 읽지 못해 데이터 팩 갱신을 보류했습니다. settings.toml을 고친 뒤 다시 시도하세요";

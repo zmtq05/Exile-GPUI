@@ -655,7 +655,7 @@ impl Render for MapInfoView {
             });
 
         let can_rank = !listed_mods.is_empty();
-        let hint_row = || {
+        let rank_hint = can_rank.then(|| {
             widgets::input_hint(
                 Some("커서를 둔 모드"),
                 &[
@@ -671,8 +671,9 @@ impl Render for MapInfoView {
             .flex_shrink_0()
             .h(theme.px(28., scale))
             .gap(theme.px(7., scale))
+            .mr_auto()
             .debug_selector(|| "map-info-rank-hint".into())
-        };
+        });
         let metrics_row = div()
             .flex()
             .flex_shrink_0()
@@ -723,31 +724,29 @@ impl Render for MapInfoView {
                                     }),
                                 )
                         }));
-                let mut scroll = widgets::OverlayScroll::new(
+                let scroll = widgets::OverlayScroll::new(
                     list,
                     &self.scroll,
                     "map-info",
                     widgets::OverlayScrollbar::InGutter,
                 )
                 .top(top)
-                .padding(14., 0., 0.);
-                if can_rank {
-                    scroll = scroll.bottom(hint_row());
-                }
+                .padding(theme::TITLE_INSET, 0., 0.);
                 widgets::OverlayBody::Scroll(scroll)
             } else {
-                widgets::OverlayBody::Fixed(top.flex_1().min_h_0().px(theme.px(14., scale)))
+                widgets::OverlayBody::Fixed(
+                    top.flex_1()
+                        .min_h_0()
+                        .px(theme.px(theme::TITLE_INSET, scale)),
+                )
             };
 
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
-                .border_t(gpui::Pixels::ZERO)
-                .px(theme.px(14., scale))
-                .pt(theme.px(4., scale))
-                .pb(theme.px(10., scale))
                 .gap(theme.px(6., scale))
                 .flex_wrap()
                 .justify_end()
+                .children(rank_hint)
                 .child(
                     widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
                         .debug_selector(|| "map-info-copy".into())
@@ -761,7 +760,7 @@ impl Render for MapInfoView {
                 )
                 .when(self.has_item_links, |footer| {
                     footer.child(
-                        widgets::button("아이템 링크 열기", ButtonKind::Normal, theme, scale)
+                        widgets::button("아이템 링크", ButtonKind::Normal, theme, scale)
                             .debug_selector(|| "map-info-item-links".into())
                             .pressable(
                                 "map-info-item-links",

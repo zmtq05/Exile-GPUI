@@ -407,7 +407,7 @@ impl Render for CalibrateView {
         let inset = theme::px(12., scale);
         let viewport = window.viewport_size();
         let width = theme
-            .px(192., scale)
+            .px(206., scale)
             .min((viewport.width - inset * 2.).max(gpui::px(0.)));
         let gap = theme.px(6., scale);
         let button_height = theme.px(theme::BUTTON_HEIGHT, scale);
@@ -504,7 +504,12 @@ impl Render for CalibrateView {
         )
         .gap(4.)
         .trailing(move_button);
-        let body = widgets::padded(div().flex().flex_col().gap(gap), theme, scale)
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .px(theme.px(theme::TITLE_INSET, scale))
+            .py(theme.px(theme::PANEL_PADDING_Y, scale))
             .when_some(reference, |panel, image| {
                 panel
                     .child(

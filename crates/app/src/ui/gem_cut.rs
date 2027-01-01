@@ -506,14 +506,15 @@ impl Render for GemCutView {
             }))
             .when(set.groups.is_empty(), |body| {
                 if self.only_eligible && set.has_candidates_of_kind {
-                    body.child(widgets::empty_state(
-                        "필터로 젬이 모두 숨겨졌습니다",
-                        theme,
-                        scale,
-                    ))
-                    .child(
-                        div().flex().flex_shrink_0().justify_center().child(
-                            widgets::button("모두 보기", widgets::ButtonKind::Normal, theme, scale)
+                    body.child(widgets::empty_state("필터에 맞는 젬 없음", theme, scale))
+                        .child(
+                            div().flex().flex_shrink_0().justify_center().child(
+                                widgets::button(
+                                    "모두 보기",
+                                    widgets::ButtonKind::Normal,
+                                    theme,
+                                    scale,
+                                )
                                 .debug_selector(|| "gem-cut-show-all".into())
                                 .pressable(
                                     "show-all",
@@ -522,19 +523,15 @@ impl Render for GemCutView {
                                         view.update_gems(None, cx);
                                     }),
                                 ),
-                        ),
-                    )
+                            ),
+                        )
                 } else {
-                    body.child(widgets::empty_state(
-                        "이 종류의 젬이 없습니다",
-                        theme,
-                        scale,
-                    ))
+                    body.child(widgets::empty_state("이 종류의 젬 없음", theme, scale))
                 }
             })
         } else {
             body.child(widgets::empty_state_with_hint(
-                "PoB 스킬 세트가 없습니다",
+                "PoB 스킬 세트 없음",
                 "설정 > 액트 가이드 > 슬롯에서 PoB를 가져오세요",
                 theme,
                 scale,
@@ -559,7 +556,7 @@ impl Render for GemCutView {
             widgets::OverlayScrollbar::Overlay,
         )
         .padding(
-            theme::PADDING,
+            theme::TITLE_INSET,
             theme::PANEL_PADDING_Y,
             theme::PANEL_PADDING_Y,
         )
@@ -1174,8 +1171,8 @@ pub(crate) mod tests {
         cx.run_until_parked_with_frame();
         assert_eq!(
             (
-                cx.debug_bounds("필터로 젬이 모두 숨겨졌습니다").is_some(),
-                cx.debug_bounds("이 종류의 젬이 없습니다").is_some(),
+                cx.debug_bounds("필터에 맞는 젬 없음").is_some(),
+                cx.debug_bounds("이 종류의 젬 없음").is_some(),
             ),
             (true, false),
             "the first checked set has support gems hidden by the filter"
@@ -1597,8 +1594,8 @@ pub(crate) mod tests {
             assert_eq!(session.active_state().acquired.len(), 2);
             assert!(session.active_state().gem_cut_only_eligible);
         });
-        const FILTERED: &str = "필터로 젬이 모두 숨겨졌습니다";
-        const EMPTY: &str = "이 종류의 젬이 없습니다";
+        const FILTERED: &str = "필터에 맞는 젬 없음";
+        const EMPTY: &str = "이 종류의 젬 없음";
         assert!(cx.debug_bounds(FILTERED).is_some());
         assert!(cx.debug_bounds(EMPTY).is_none());
 

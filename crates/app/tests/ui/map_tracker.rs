@@ -686,7 +686,7 @@ fn renders_both_empty_states() {
     let runs = cx.debug_bounds("map-tracker-runs").unwrap();
     for (region, selector) in [
         ("map-tracker-empty-current", "진행 중인 맵 없음"),
-        ("map-tracker-runs", "완료된 맵 기록이 없습니다"),
+        ("map-tracker-runs", "완료된 맵 기록 없음"),
     ] {
         let region = cx.debug_bounds(region).unwrap();
         let message = cx.debug_bounds(selector).unwrap();
@@ -696,10 +696,7 @@ fn renders_both_empty_states() {
     }
     for (message, hint) in [
         ("진행 중인 맵 없음", "맵에 들어가면 시간 측정을 시작합니다"),
-        (
-            "완료된 맵 기록이 없습니다",
-            "첫 맵을 완료하면 기록이 표시됩니다",
-        ),
+        ("완료된 맵 기록 없음", "첫 맵을 완료하면 기록이 표시됩니다"),
     ] {
         let message = cx.debug_bounds(message).unwrap();
         let hint = cx.debug_bounds(hint).unwrap();
@@ -720,7 +717,7 @@ fn first_map_in_progress_points_to_the_finish_button() {
     let mut snapshot = active_snapshot();
     snapshot.recent_runs.clear();
     let (_, mut cx) = open(&mut app, snapshot);
-    let message = cx.debug_bounds("완료된 맵 기록이 없습니다").unwrap();
+    let message = cx.debug_bounds("완료된 맵 기록 없음").unwrap();
     let hint = cx
         .debug_bounds("다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요")
         .unwrap();
@@ -774,7 +771,7 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
     assert!(cx.debug_bounds("map-tracker-empty-current").is_none());
     assert!(cx.debug_bounds("진행 중").is_none());
     assert!(cx.debug_bounds("대기").is_none());
-    assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_none());
+    assert!(cx.debug_bounds("완료된 맵 기록 없음").is_none());
     let first = cx.debug_bounds("map-tracker-run-0").unwrap();
     let second = cx.debug_bounds("map-tracker-run-1").unwrap();
     assert!(first.bottom() <= second.top());

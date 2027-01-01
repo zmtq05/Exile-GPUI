@@ -29,16 +29,10 @@ fn tooltip_wrap_width(
     (text_width > width - theme.px(PADDING * 2., scale)).then_some(width)
 }
 
-pub(crate) fn text_tooltip(
-    text: &str,
-    font_size: f32,
-    max_width: f32,
-    theme: &Theme,
-    window: &Window,
-) -> Div {
+pub(crate) fn text_tooltip(text: &str, max_width: f32, theme: &Theme, window: &Window) -> Div {
     let scale = window.scale_factor();
     let text = keep_all(text);
-    let font_size = theme.px(font_size, scale);
+    let font_size = theme.px(TEXT_SUB, scale);
     let mut style = window.text_style();
     style.font_family = theme.font_family.clone();
     let text_width = window
@@ -91,7 +85,7 @@ fn header_bar(
         .gap(theme.px(6., scale))
         .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
         .pt(theme.px(4., scale))
-        .pl(theme.px(14., scale))
+        .pl(theme.px(TITLE_INSET, scale))
         .pr(theme.px(6., scale))
         .children(level.map(|level| notice_icon(level, theme.px(FONT_SIZE, scale), theme)))
         .child(
@@ -115,14 +109,15 @@ fn header_bar(
         })
 }
 
-pub(crate) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div {
+pub(crate) fn empty_state(text: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+    let text = text.into();
     div()
         .flex_shrink_0()
         .py(theme.px(16., scale))
         .text_center()
         .text_color(theme.colors.muted_text)
+        .child(keep_all(&text))
         .debug_selector(move || text.into())
-        .child(keep_all(text))
 }
 
 pub(crate) fn empty_state_with_hint(
@@ -462,7 +457,7 @@ impl OverlayFooter {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .px(theme.px(12., scale))
+            .px(theme.px(TITLE_INSET, scale))
             .py(theme.px(6., scale))
             .border_t(border_width(scale))
             .border_color(theme.colors.line);

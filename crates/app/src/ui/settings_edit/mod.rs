@@ -180,11 +180,10 @@ impl gpui::Render for SettingHint {
         let theme = cx.global::<Theme>();
         const MAX_WIDTH: f32 = 280.;
         match self {
-            Self::Text(text) => {
-                widgets::text_tooltip(text, theme::FONT_SIZE, MAX_WIDTH, theme, window)
-            }
+            Self::Text(text) => widgets::text_tooltip(text, MAX_WIDTH, theme, window),
             Self::Keys(rows) => widgets::panel(theme, scale)
                 .font(theme.font())
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .w(theme.px(MAX_WIDTH, scale))
                 .flex()
                 .flex_col()

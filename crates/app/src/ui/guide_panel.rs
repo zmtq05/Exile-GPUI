@@ -15,7 +15,7 @@ use crate::session::VendorBadgeUpdate;
 
 use super::{
     SessionModel,
-    drag_handle::{HandleEvent, HitAreas, drag_handle, inner_physical},
+    drag_handle::{HandleEvent, HitAreas, drag_area, inner_physical},
     icon_set::IconSet,
     theme::{self, Theme},
     widgets::{self, ButtonKind, HoldConfirm, HoldOwner},
@@ -92,7 +92,6 @@ impl Render for ResetHint {
             .font(theme.font())
             .debug_selector(|| "guide-timer-hint".into())
             .text_size(theme.px(theme::TEXT_SUB, scale))
-            .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
             .child(widgets::hint_pair(
                 &[widgets::HintInput::Hold(widgets::MousePart::Right)],
@@ -358,24 +357,23 @@ impl Render for GuidePanel {
         } else {
             0.4
         };
-        let handle_tx = cx.weak_entity();
-        let mut footer = div().flex().items_center().gap(gap).child(
-            drag_handle(
+        let drag = cx.weak_entity();
+        let draggable = |text: Div| {
+            let drag = drag.clone();
+            drag_area(
+                div().child(text),
                 &self.areas,
-                theme.colors.text,
                 theme,
                 scale,
                 move |event, cx| {
-                    let _ = handle_tx.update(cx, |_, cx| {
-                        cx.emit(GuidePanelEvent::Handle(event));
-                    });
+                    let _ = drag.update(cx, |_, cx| cx.emit(GuidePanelEvent::Handle(event)));
                 },
             )
-            .mx(theme.px(-2., scale))
-            .my_0()
-            .opacity(icon_opacity)
-            .debug_selector(|| "guide-drag-handle".into()),
-        );
+            .py(theme.px(2., scale))
+            .my(theme.px(-2., scale))
+            .debug_selector(|| "guide-drag-area".into())
+        };
+        let mut footer = div().flex().items_center().gap(gap);
         let timer = model.session.campaign_timer_display();
         if let Some(timer) = &timer {
             let completed = match timer.status {
@@ -419,7 +417,7 @@ impl Render for GuidePanel {
                     .text_center()
                     .child(format_time(seconds).to_string())
             };
-            footer = footer.child(
+            footer = footer.child(draggable(
                 small(theme.colors.text)
                     .debug_selector(|| "guide-campaign-timer".into())
                     .flex()
@@ -428,7 +426,7 @@ impl Render for GuidePanel {
                     .child(clock(timer.current))
                     .child("|")
                     .child(clock(timer.total)),
-            );
+            ));
             if let Some(target) = model.session.campaign_target() {
                 let behind = timer.total > target;
                 footer = footer.child(
@@ -442,11 +440,11 @@ impl Render for GuidePanel {
                 );
             }
         } else {
-            footer = footer.child(
+            footer = footer.child(draggable(
                 small(theme.colors.muted_text)
                     .min_w(widths.act)
                     .child(format!("{}막", step.act)),
-            );
+            ));
         }
         if model.session.guide_xp_penalty_enabled() {
             use exile_core::xp::XpStatus;

@@ -49,23 +49,23 @@ impl LabImportGuide {
 
     fn hint(self) -> &'static str {
         match self {
-            Self::AwaitImage => "그림을 우클릭한 뒤 **이미지 복사**를 선택하세요.",
+            Self::AwaitImage => "그림을 우클릭한 뒤 **이미지 복사**를 선택하세요",
             Self::AwaitCompass(CompassStep::Copy) => {
-                "우클릭한 뒤 **링크 (주소) 복사**를 선택하세요. 그림만 쓰려면 게임으로 돌아가세요."
+                "우클릭한 뒤 **링크 (주소) 복사**를 선택하세요. 그림만 쓰려면 게임으로 돌아가세요"
             }
             Self::AwaitCompass(CompassStep::CopyOpenedTab) => {
-                "탭을 클릭한 뒤 **Ctrl+A, Ctrl+C**를 차례로 누르세요."
+                "탭을 클릭한 뒤 **Ctrl+A, Ctrl+C**를 차례로 누르세요"
             }
             Self::AwaitCompass(CompassStep::OpenFailed) => {
-                "링크를 열지 못했습니다. 페이지가 열리면 내용을 모두 복사하세요."
+                "링크를 열지 못했습니다. 페이지가 열리면 내용을 모두 복사하세요"
             }
             Self::AwaitCompass(CompassStep::Invalid) => {
-                "올바른 자료가 아닙니다. 파일 내용을 처음부터 끝까지 선택하세요."
+                "올바른 자료가 아닙니다. 파일 내용을 처음부터 끝까지 선택하세요"
             }
-            Self::Saved { with_compass: true } => "배치 그림과 추적 자료를 모두 가져왔습니다.",
+            Self::Saved { with_compass: true } => "배치 그림과 추적 자료를 모두 가져왔습니다",
             Self::Saved {
                 with_compass: false,
-            } => "배치 그림만 가져왔습니다. 위치는 추적하지 않습니다.",
+            } => "배치 그림만 가져왔습니다. 위치는 추적하지 않습니다",
         }
     }
 

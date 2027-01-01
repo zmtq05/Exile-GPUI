@@ -17,6 +17,8 @@ pub fn menu_width(font_size: u8, client_width: u32) -> u32 {
 
 const ROW_HEIGHT: f32 = 34.;
 const CONTEXT_HEIGHT: f32 = 40.;
+const LIST_PADDING_X: f32 = 8.;
+const ROW_PADDING_X: f32 = theme::TITLE_INSET - LIST_PADDING_X;
 const CONTEXT_MARGIN_TOP: f32 = 12. - theme::PANEL_PADDING_Y;
 const CONTEXT_MARGIN_BOTTOM: f32 = 8. + theme::PANEL_PADDING_Y;
 const HINTS_HEIGHT: f32 = 34.;
@@ -279,7 +281,7 @@ impl Render for SearchMenu {
                 .items_end()
                 .flex_shrink_0()
                 .h(height)
-                .px(theme.px(6., scale))
+                .px(theme.px(ROW_PADDING_X, scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .line_height(theme.px(15., scale))
                 .font_weight(FontWeight::BOLD)
@@ -343,7 +345,7 @@ impl Render for SearchMenu {
             widgets::list_row(false, theme, scale)
                 .flex_shrink_0()
                 .h(height)
-                .px(theme.px(10., scale))
+                .px(theme.px(ROW_PADDING_X, scale))
                 .gap(theme.px(if narrow { 5. } else { 12. }, scale))
                 .debug_selector(move || format!("search-row-{index}"))
                 .when(!narrow, |row| {
@@ -396,11 +398,10 @@ impl Render for SearchMenu {
             .flex_shrink_0()
             .items_center()
             .gap(theme.px(10., scale))
-            .mx(theme.px(4., scale))
             .mt(theme.px(CONTEXT_MARGIN_TOP, scale))
             .mb(theme.px(CONTEXT_MARGIN_BOTTOM, scale))
             .h(theme.px(CONTEXT_HEIGHT, scale))
-            .px(theme.px(12., scale))
+            .px(theme.px(ROW_PADDING_X, scale))
             .border_b(theme::border_width(scale))
             .border_color(theme.colors.line)
             .child(
@@ -431,7 +432,7 @@ impl Render for SearchMenu {
                 footer
                     .py_0()
                     .h(theme.px(height, scale))
-                    .px(theme.px(if narrow { 6. } else { 14. }, scale))
+                    .px(theme.px(if narrow { 6. } else { theme::TITLE_INSET }, scale))
                     .child(
                         widgets::input_hint(None, pairs, theme, scale)
                             .debug_selector(|| "search-menu-hint".into()),
@@ -453,7 +454,11 @@ impl Render for SearchMenu {
             widgets::OverlayScrollbar::InGutter,
         )
         .top(context_bar)
-        .padding(8., theme::PANEL_PADDING_Y, theme::PANEL_PADDING_Y);
+        .padding(
+            LIST_PADDING_X,
+            theme::PANEL_PADDING_Y,
+            theme::PANEL_PADDING_Y,
+        );
         if footer_start < self.rows.len() {
             scroll_body = scroll_body.bottom(
                 div()

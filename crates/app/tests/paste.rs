@@ -870,7 +870,7 @@ fn blocked_chat_notices_follow_progress() {
             ),
             ChatRun::Sent => assert_eq!(
                 receive(&rx),
-                post_send_warning("채팅 명령 입력을 보냈습니다. 후속 키 입력이 차단됐습니다."),
+                post_send_warning("채팅 명령 입력을 보냈습니다. 후속 키 입력이 차단됐습니다"),
             ),
         }
         worker.stop();
@@ -897,7 +897,7 @@ fn late_cancellation_preserves_sent_chat_and_warns_only_if_input_stopped() {
         if sent == SendRun::Stopped {
             assert_eq!(
                 receive(&rx),
-                post_send_warning("채팅 명령 입력을 보냈습니다. 후속 키 입력이 중단됐습니다."),
+                post_send_warning("채팅 명령 입력을 보냈습니다. 후속 키 입력이 중단됐습니다"),
             );
         }
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
@@ -2160,11 +2160,11 @@ fn delivered_paste_with_interrupted_release_reports_done_and_restores_once() {
     for (sent, warning) in [
         (
             SendRun::Blocked,
-            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 차단됐습니다.",
+            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 차단됐습니다",
         ),
         (
             SendRun::Stopped,
-            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 중단됐습니다.",
+            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 중단됐습니다",
         ),
     ] {
         let mut fake = Fake::new();

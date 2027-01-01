@@ -22,7 +22,7 @@ use exile_core::{
 use exile_platform::hook::{PrimaryButtons, PrimaryPress, TextKey};
 use gpui::{prelude::*, *};
 
-use super::drag_handle::{HandleEvent, HitAreas, drag_handle};
+use super::drag_handle::{HandleEvent, HitAreas, drag_area, drag_events};
 use super::theme::{self, Theme};
 use super::widgets::{self, ButtonKind};
 use crate::copy::{action, feature};
@@ -478,21 +478,19 @@ impl Render for PinnedNotepadView {
                                                 format!("pinned-note:{}", tab.title)
                                             }),
                                     )
-                                    // 창 하나에 메모가 이어 붙으므로 손잡이는 첫 메모에만 둔다.
+                                    // 창 하나에 메모가 이어 붙으므로 첫 메모의 제목만 잡는다.
                                     .when(index == 0, |title| {
                                         let view = view.clone();
-                                        title.child(
-                                            drag_handle(
-                                                &self.areas,
-                                                theme.colors.muted_text,
-                                                theme,
-                                                scale,
-                                                move |event, cx| {
-                                                    let _ = view.update(cx, |_, cx| cx.emit(event));
-                                                },
-                                            )
-                                            .debug_selector(|| "pinned-drag-handle".to_owned()),
+                                        drag_area(
+                                            title,
+                                            &self.areas,
+                                            theme,
+                                            scale,
+                                            move |event, cx| {
+                                                let _ = view.update(cx, |_, cx| cx.emit(event));
+                                            },
                                         )
+                                        .debug_selector(|| "pinned-drag-area".to_owned())
                                     }),
                             )
                             .children(tab.lines.iter().map(|line| {
@@ -739,17 +737,13 @@ impl Render for TimerHint {
         run.font = theme.font();
         let text_width = window
             .text_system()
-            .shape_line(
-                text.clone(),
-                theme.px(theme::FONT_SIZE, scale),
-                &[run],
-                None,
-            )
+            .shape_line(text.clone(), theme.px(theme::TEXT_SUB, scale), &[run], None)
             .width;
         let inset = theme.px(theme::PADDING, scale) + theme::border_width(scale);
         let width = window.viewport_size().width;
         widgets::panel(theme, scale)
             .font(theme.font())
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .when_else(
                 text_width + inset * 2. > width,
                 |panel| panel.w(width),
@@ -781,15 +775,10 @@ pub struct AlarmView {
     draft_secs: u64,
     draft_wheel: widgets::WheelSteps<u64>,
     repeat: bool,
-    areas: Rc<HitAreas>,
 }
 
 impl AlarmView {
     pub fn new(model: Entity<QolModel>, cx: &mut Context<Self>) -> Self {
-        Self::with_areas(model, Rc::default(), cx)
-    }
-
-    fn with_areas(model: Entity<QolModel>, areas: Rc<HitAreas>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {
             model,
@@ -798,7 +787,6 @@ impl AlarmView {
             draft_secs: 0,
             draft_wheel: Default::default(),
             repeat: false,
-            areas,
         }
     }
 
@@ -1246,16 +1234,6 @@ impl Render for AlarmView {
         };
         let has_timers = !timers.is_empty();
         let view = cx.weak_entity();
-        let handle = drag_handle(
-            &self.areas,
-            theme.colors.muted_text,
-            theme,
-            scale,
-            move |event, cx| {
-                let _ = view.update(cx, |_, cx| cx.emit(AlarmEvent::Handle(event)));
-            },
-        )
-        .debug_selector(|| "alarm-drag-handle".to_owned());
         let close = widgets::OverlayTitleBar::new(
             feature::ALARM,
             widgets::CloseAction::new(
@@ -1263,14 +1241,18 @@ impl Render for AlarmView {
                 cx.listener(|_, _, _, cx| cx.emit(AlarmEvent::Close)),
             ),
         )
-        .trailing(handle);
+        .draggable(true, move |bar| {
+            drag_events(bar, move |event, cx| {
+                let _ = view.update(cx, |_, cx| cx.emit(AlarmEvent::Handle(event)));
+            })
+        });
         let body = div()
             .id("alarm-body")
             .flex_1()
             .flex()
             .flex_col()
             .gap(theme.px(6., scale))
-            .px(theme.px(12., scale))
+            .px(theme.px(theme::TITLE_INSET, scale))
             .py(theme.px(10., scale))
             .when_else(
                 has_timers,
@@ -1290,7 +1272,7 @@ impl Render for AlarmView {
                         div()
                             .flex_shrink_0()
                             .text_color(theme.colors.muted_text)
-                            .child("설정 > 알람에서 타이머를 추가하세요."),
+                            .child("설정 > 알람에서 타이머를 추가하세요"),
                     )
                 },
             )
@@ -1412,15 +1394,13 @@ impl AlarmWindow {
         scale: f32,
         on_event: impl Fn(WindowId, AlarmEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let areas = Rc::default();
-        let mover = WindowMover::always_clickable(Rc::clone(&areas));
         let (window, subscription, _) = open_subscribed(
             cx,
             OverlayKind::Notepad,
             SurfaceKind::Alarm,
             scale,
             move |font| alarm_rect(client, None, font),
-            move |cx| AlarmView::with_areas(model, areas, cx),
+            move |cx| AlarmView::new(model, cx),
             move |id, event: &AlarmEvent| on_event(id, *event),
         )
         .await?;
@@ -1428,7 +1408,7 @@ impl AlarmWindow {
             window,
             _close_subscription: subscription,
             placement: TransientPlacement::Hidden,
-            mover,
+            mover: WindowMover::always_clickable(Rc::default()),
             preview: None,
         })
     }
@@ -1443,7 +1423,6 @@ impl AlarmWindow {
             draft_secs: 0,
             draft_wheel: Default::default(),
             repeat: false,
-            areas: Rc::default(),
         };
         Self {
             window: OverlayWindow::test_window(

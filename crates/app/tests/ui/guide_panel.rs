@@ -682,7 +682,7 @@ fn assert_inside(area: PhysicalRect, drawn: gpui::Bounds<gpui::Pixels>, scale: f
 }
 
 #[test]
-fn drag_handle_reports_where_it_was_drawn() {
+fn drag_area_reports_where_it_was_drawn() {
     let (mut app, model) = clickable_app(clickable_session(false));
     let presses = Rc::new(RefCell::new(Vec::new()));
     let seen = presses.clone();
@@ -699,7 +699,7 @@ fn drag_handle_reports_where_it_was_drawn() {
         GuidePanel::new(model.clone(), cx)
     });
     cx.run_until_parked_with_frame();
-    let drawn = cx.debug_bounds("guide-drag-handle").unwrap();
+    let drawn = cx.debug_bounds("guide-drag-area").unwrap();
     cx.simulate_click(drawn.center(), gpui::Modifiers::default());
     assert_eq!(presses.borrow().len(), 1);
     let areas = panel.read_with(&cx, |panel, _| panel.hit_areas());
@@ -787,7 +787,6 @@ fn align_guide_timeline_padding_and_footer_controls() {
     let first = cx.debug_bounds("guide-line-0").unwrap();
     let second = cx.debug_bounds("guide-line-1").unwrap();
     let dot = cx.debug_bounds("guide-dot-0").unwrap();
-    let handle = cx.debug_bounds("guide-drag-handle").unwrap();
     let button = cx.debug_bounds("guide-timer-button").unwrap();
     let timer = cx.debug_bounds("guide-campaign-timer").unwrap();
     assert_eq!(first.left(), px(15.));
@@ -796,7 +795,7 @@ fn align_guide_timeline_padding_and_footer_controls() {
     assert_eq!(second.top() - first.bottom(), px(8.));
     assert_eq!(button.top() - second.bottom(), px(8.));
     assert_eq!(button.size, size(px(20.), px(20.)));
-    assert_eq!(button.center().x - handle.center().x, px(28.));
+    assert_eq!(button.left(), first.left());
     assert_eq!(timer.left() - button.right(), px(8.));
 }
 
@@ -924,7 +923,7 @@ fn guide_timeline_connects_steps_and_keeps_a_single_optional_plus() {
 }
 
 #[test]
-fn guide_hover_brightens_grip_without_resizing_or_moving_click_targets() {
+fn guide_hover_keeps_the_size_and_click_targets() {
     let (mut app, model) = clickable_app(clickable_session(true));
     let sizes = Rc::new(RefCell::new(Vec::new()));
     let seen = sizes.clone();
@@ -943,31 +942,12 @@ fn guide_hover_brightens_grip_without_resizing_or_moving_click_targets() {
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let targets = areas.iter().collect::<Vec<_>>();
     assert_eq!(targets.len(), 2);
-    let grip = cx.debug_bounds("guide-drag-handle").unwrap();
-    let alpha = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|window, _| {
-            window
-                .painted_quads()
-                .into_iter()
-                .filter(|quad| {
-                    quad.bounds.origin.x.as_f32() >= grip.left().as_f32()
-                        && quad.bounds.right().as_f32() <= grip.right().as_f32()
-                        && quad.bounds.origin.y.as_f32() >= grip.top().as_f32()
-                        && quad.bounds.bottom().as_f32() <= grip.bottom().as_f32()
-                })
-                .filter_map(|quad| quad.background.as_solid().map(|fill| fill.a))
-                .reduce(f32::max)
-                .unwrap()
-        })
-    };
-    let rest = alpha(cx);
     for over in [true, false] {
         areas.pointer_over.set(over);
         panel.update(cx, |_, cx| cx.notify());
         cx.run_until_parked_with_frame();
         assert_eq!(areas.iter().collect::<Vec<_>>(), targets);
         assert!(sizes.borrow().is_empty());
-        assert_eq!(alpha(cx) > rest, over);
     }
 }
 

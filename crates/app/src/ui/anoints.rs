@@ -538,13 +538,12 @@ impl Render for AnointsView {
         );
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.as_ref());
-        let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
-            self.recipe_status.label()
-        } else if rows.is_empty() {
-            "조건에 맞는 조합이 없습니다".to_owned()
+        let empty = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
+            Some(self.recipe_status.label())
         } else {
-            format!("조합 {}개", rows.len())
+            rows.is_empty().then(|| "조건에 맞는 조합 없음".to_owned())
         };
+        let count = empty.is_none().then(|| format!("조합 {}개", rows.len()));
         let results = div()
             .id("anoints-results")
             .flex()
@@ -552,6 +551,11 @@ impl Render for AnointsView {
             .gap(theme.px(5., scale))
             .flex_1()
             .pr(theme::px(widgets::TRACK_WIDTH, scale))
+            .children(empty.map(|empty| {
+                widgets::empty_state(empty.clone(), theme, scale)
+                    .text_size(theme.px(theme::FONT_SIZE, scale))
+                    .debug_selector(move || format!("anoints-result-status:{empty}"))
+            }))
             .children(rows.iter().enumerate().flat_map(|(index, &id)| {
                 let recipe = &recipes[id];
                 let missing = track_stock.then(|| anoints::missing_oils(&recipe.oils, &self.stock));
@@ -584,8 +588,7 @@ impl Render for AnointsView {
                     .flex_col()
                     .gap(theme.px(4., scale))
                     .flex_shrink_0()
-                    .p(theme.px(7., scale))
-                    .rounded(theme.radius(theme::Radius::Card, scale))
+                    .py(theme.px(7., scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -621,7 +624,8 @@ impl Render for AnointsView {
             .flex()
             .flex_col()
             .flex_1()
-            .p(theme.px(12., scale))
+            .px(theme.px(theme::TITLE_INSET, scale))
+            .py(theme.px(12., scale))
             .gap(theme.px(7., scale))
             .text_size(theme.px(theme::TEXT_SUB, scale))
             .child(options)
@@ -630,11 +634,10 @@ impl Render for AnointsView {
             .child(widgets::divider(theme, scale))
             .child(
                 wrap(theme, scale)
-                    .child(
-                        widgets::section_title(result_header.clone(), theme, scale).debug_selector(
-                            move || format!("anoints-result-status:{result_header}"),
-                        ),
-                    )
+                    .children(count.map(|count| {
+                        widgets::section_title(count.clone(), theme, scale)
+                            .debug_selector(move || format!("anoints-result-status:{count}"))
+                    }))
                     .when(!self.search.hidden.is_empty(), |row| {
                         row.child(
                             widgets::button(
@@ -753,7 +756,7 @@ impl Render for StockHint {
             .px(unit * theme::PADDING)
             .py(unit * theme::PANEL_PADDING_Y)
             .line_height(unit * theme::LINE_HEIGHT)
-            .text_size(unit * 13.)
+            .text_size(unit * theme::TEXT_SUB)
             .bg(theme.colors.settings_chrome)
             .text_color(theme.colors.text)
             .whitespace_nowrap()

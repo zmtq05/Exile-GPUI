@@ -19,6 +19,8 @@ use super::{
 };
 use crate::copy::feature;
 
+const LINE_INSET: f32 = 5.;
+
 /// The button shown while the notes are collapsed. No panel sits behind it.
 fn collapsed_toggle(theme: &Theme, scale: f32) -> gpui::Div {
     widgets::tile_button(
@@ -174,7 +176,7 @@ impl Render for PobNotesView {
                         .debug_selector(move || format!("pob-notes-section-{index}"))
                         .children(section.lines.iter().enumerate().map(|(line, text)| {
                             note_line(text, line == 0 && section.key.is_some(), theme, scale)
-                                .px(theme.px(5., scale))
+                                .px(theme.px(LINE_INSET, scale))
                                 .when(is_current && line == 0, |title| {
                                     title
                                         .bg(widgets::Surface::Overlay.fills(theme).selected)
@@ -200,7 +202,7 @@ impl Render for PobNotesView {
                 feature::POB_NOTES,
                 widgets::CloseAction::new("pob-notes-toggle", cx.listener(toggle)),
             );
-            let padding = theme.px(12., scale);
+            let padding = theme.px(theme::TITLE_INSET - LINE_INSET, scale);
             let list = div()
                 .id("pob-notes-body")
                 .size_full()

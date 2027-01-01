@@ -261,7 +261,7 @@ struct FieldMessageTooltip(SharedString);
 impl gpui::Render for FieldMessageTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
-        super::text_tooltip(&self.0, FONT_SIZE, 280., theme, window)
+        super::text_tooltip(&self.0, 280., theme, window)
             .debug_selector({
                 let full = self.0.clone();
                 move || format!("settings-field-message-tooltip:{full}")

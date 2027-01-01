@@ -23,6 +23,8 @@ const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
 
 const WIDTH: u32 = 300;
+const LIST_PADDING_X: f32 = 8.;
+const ROW_PADDING_X: f32 = theme::TITLE_INSET - LIST_PADDING_X;
 const LIST_PADDING_Y: f32 = 4.;
 const ROW_PADDING_Y: f32 = 5.;
 const ROW_GAP: f32 = 2.;
@@ -143,7 +145,7 @@ impl Render for GuideSelect {
             .gap(theme.px(ROW_GAP, scale))
             .when(rows.is_empty(), |list| {
                 list.child(widgets::empty_state_with_hint(
-                    "저장된 슬롯이 없습니다",
+                    "저장된 슬롯 없음",
                     EMPTY_HINT,
                     theme,
                     scale,
@@ -166,7 +168,7 @@ impl Render for GuideSelect {
                 "guide-select",
                 widgets::OverlayScrollbar::InGutter,
             )
-            .padding(8., LIST_PADDING_Y, LIST_PADDING_Y),
+            .padding(LIST_PADDING_X, LIST_PADDING_Y, LIST_PADDING_Y),
         );
         let enabled = !importing && !full;
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
@@ -181,7 +183,7 @@ impl Render for GuideSelect {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .h(theme.px(theme::BUTTON_HEIGHT, scale))
-                .px(theme.px(8., scale))
+                .px(theme.px(ROW_PADDING_X, scale))
                 .rounded(theme.radius(theme::Radius::Control, scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .child(widgets::icon(widgets::Icon::Plus, theme.px(14., scale)))
@@ -203,7 +205,7 @@ impl Render for GuideSelect {
         };
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
-                .px(theme.px(8., scale))
+                .px(theme.px(LIST_PADDING_X, scale))
                 .pb(theme.px(8., scale))
                 .flex_col()
                 .items_stretch()
@@ -359,7 +361,7 @@ fn slot_row(
         .flex_col()
         .items_stretch()
         .flex_shrink_0()
-        .px(theme.px(10., scale))
+        .px(theme.px(ROW_PADDING_X, scale))
         .py(theme.px(ROW_PADDING_Y, scale))
         .debug_selector(move || format!("guide-slot-{number}"))
         .child(title)
