@@ -90,24 +90,22 @@ impl StepPos {
         }
         let mut following = view.iter().peekable();
         let mut preceding = None;
-        for file in &guide.files {
-            for page in file.sections.iter().flat_map(|section| &section.pages) {
-                for step in &page.steps {
-                    if step.id == self.step {
-                        let next = following.peek().copied();
-                        let same_page = |v: &&VisibleStep<'_>| std::ptr::eq(v.page, page);
-                        let anchor = next
-                            .filter(same_page)
-                            .or(preceding.filter(same_page))
-                            .or(next)
-                            .or(preceding)
-                            .expect("보이는 단계가 있어야 합니다");
-                        self.set(anchor);
-                        return;
-                    }
-                    if following.peek().is_some_and(|v| std::ptr::eq(v.step, step)) {
-                        preceding = following.next();
-                    }
+        for page in guide.pages() {
+            for step in &page.steps {
+                if step.id == self.step {
+                    let next = following.peek().copied();
+                    let same_page = |v: &&VisibleStep<'_>| std::ptr::eq(v.page, page);
+                    let anchor = next
+                        .filter(same_page)
+                        .or(preceding.filter(same_page))
+                        .or(next)
+                        .or(preceding)
+                        .expect("보이는 단계가 있어야 합니다");
+                    self.set(anchor);
+                    return;
+                }
+                if following.peek().is_some_and(|v| std::ptr::eq(v.step, step)) {
+                    preceding = following.next();
                 }
             }
         }

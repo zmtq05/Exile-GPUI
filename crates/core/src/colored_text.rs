@@ -2,7 +2,25 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::notepad::{hex_label, parse_hex};
+pub fn parse_hex_rgb(text: &str) -> Option<u32> {
+    parse_rgb_digits(text.strip_prefix('#').unwrap_or(text))
+}
+
+/// `RRGGBB`(앞의 `#`은 있어도 됨)를 읽는다.
+pub fn parse_hex(text: &str) -> Option<u32> {
+    parse_hex_rgb(text.trim())
+}
+
+pub fn hex_label(rgb: u32) -> String {
+    format!("{:06X}", rgb & 0xFF_FFFF)
+}
+
+pub(crate) fn single_line_text(text: &str, max_chars: usize) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\r' | '\n'))
+        .take(max_chars)
+        .collect()
+}
 
 pub(crate) fn parse_rgb_digits(text: &str) -> Option<u32> {
     if text.len() != 6 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -185,11 +203,7 @@ impl ColoredText {
         let mut line = Self::default();
         let mut room = max_chars;
         for (text, color) in self.runs() {
-            let kept = text
-                .chars()
-                .filter(|c| !matches!(c, '\r' | '\n'))
-                .take(room)
-                .collect::<String>();
+            let kept = single_line_text(text, room);
             room -= kept.chars().count();
             line.push_str(&kept, color);
         }
@@ -292,6 +306,15 @@ mod tests {
             serde_json::from_str::<ColoredText>(r#"[{"text":"불","color":"빨강"}]"#).unwrap(),
             "불".into()
         );
+    }
+
+    #[test]
+    fn only_note_colors_trim_whitespace_and_raw_digits_never_accept_a_hash() {
+        assert_eq!(parse_hex(" #ff0000 "), Some(RED));
+        assert_eq!(parse_hex_rgb("#ff0000"), Some(RED));
+        assert_eq!(parse_hex_rgb(" #ff0000 "), None);
+        assert_eq!(parse_rgb_digits("#ff0000"), None);
+        assert_eq!(parse_hex("##ff0000"), None);
     }
 
     #[test]

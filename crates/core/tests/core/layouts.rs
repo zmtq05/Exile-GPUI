@@ -89,6 +89,9 @@ fn zones_require_a_displayable_top_level_picture() {
         std::fs::write(dir.path().join(name), b"").unwrap();
     }
     std::fs::create_dir(dir.path().join("1_1_2 2.jpg")).unwrap();
+    for name in ["1_1_2 1.png", "1_1_2 z.jpg", "1_1_2 .jpg"] {
+        std::fs::write(dir.path().join(name), b"").unwrap();
+    }
     assert!(zones(dir.path()).is_empty());
     assert_eq!(zone_files(dir.path(), "1_1_2").len(), 2);
 

@@ -310,6 +310,7 @@ impl Tracker {
         let current = self.current.filter(|_| self.last_entered_name.is_some());
         name.clone_into(self.last_entered_name.get_or_insert_with(String::new));
         let same_name = |idx: usize| compass.rooms[idx].name.eq_ignore_ascii_case(name);
+        let candidate = |&idx: &usize| !self.visits[idx].has_seed() && same_name(idx);
         let backtrack = self.seed.and_then(|seed| {
             self.visits
                 .iter()
@@ -317,11 +318,7 @@ impl Tracker {
                 .position(|(idx, &visit)| visit == Visit::Live(Some(seed)) && same_name(idx))
         });
         let next = backtrack.or_else(|| match current {
-            Some(current) => compass.rooms[current]
-                .exits
-                .iter()
-                .copied()
-                .find(|&idx| !self.visits[idx].has_seed() && same_name(idx)),
+            Some(current) => compass.rooms[current].exits.iter().copied().find(candidate),
             None => {
                 let trial = self
                     .visits
@@ -331,8 +328,7 @@ impl Tracker {
                         matches!(visit, Visit::Live(_)) && is_trial(&room.name)
                     });
                 let Some(trial) = trial else {
-                    return (0..compass.rooms.len())
-                        .find(|&idx| !self.visits[idx].has_seed() && same_name(idx));
+                    return (0..compass.rooms.len()).find(candidate);
                 };
                 // 방 배열 순서는 경로가 아니다. 다음 시험까지 출구로 닿는 후보가 하나일 때만 복구한다.
                 let mut seen = vec![false; compass.rooms.len()];
@@ -345,10 +341,7 @@ impl Tracker {
                     {
                         continue;
                     }
-                    if !self.visits[idx].has_seed()
-                        && same_name(idx)
-                        && found.replace(idx).is_some()
-                    {
+                    if candidate(&idx) && found.replace(idx).is_some() {
                         return None;
                     }
                     if !is_trial(&compass.rooms[idx].name) {

@@ -691,15 +691,9 @@ impl RuntimeSlot {
             .flat_map(|gem| &gem.candidates)
             .filter_map(|candidate| candidate.anchor.as_ref())
             .any(|offer| {
-                guide
-                    .files
-                    .iter()
-                    .flat_map(|file| &file.sections)
-                    .flat_map(|section| &section.pages)
-                    .flat_map(|page| &page.steps)
-                    .any(|step| {
-                        step.reward_offers.contains(offer) && step.when.matches(&state.conditions)
-                    })
+                guide.steps().any(|step| {
+                    step.reward_offers.contains(offer) && step.when.matches(&state.conditions)
+                })
             })
     }
 }

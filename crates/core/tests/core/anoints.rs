@@ -29,6 +29,22 @@ fn parses_recipes_preserving_oil_order_and_rejects_impossible_ones() {
 }
 
 #[test]
+fn recipe_and_stock_accept_the_same_tiers_including_unforgeable_ones() {
+    for game in [Game::Poe1, Game::Poe2] {
+        let last = tiers(game).len() as u8;
+        for (tier, valid) in [(0, false), (1, true), (last, true), (last + 1, false)] {
+            let oils = [tier, 1, 1];
+            let json = amulets(&format!(r#"{{"oils":{oils:?},"stats":[]}}"#));
+            assert_eq!(AnointDatabase::parse(game, &json).is_ok(), valid);
+            assert_eq!(
+                can_craft(&oils, &[3; 16], true, max_craftable_tier(game)),
+                valid
+            );
+        }
+    }
+}
+
+#[test]
 fn upgrades_only_deficits_and_reserves_lower_tier_requirements() {
     assert!(can_craft(&[3, 2, 1], &[7, 2], true, 13));
     assert!(!can_craft(&[3, 2, 1], &[6, 2], true, 13));

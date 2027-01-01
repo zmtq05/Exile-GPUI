@@ -196,6 +196,18 @@ fn best_run_reads_the_fastest_finished_row_back_from_the_csv() {
 }
 
 #[test]
+fn campaign_csv_requires_colons_even_when_an_alarm_accepts_spaces_or_minutes() {
+    for value in ["1", "1 00", "1:00", "1:00:00", "1::00", "+1:00", "1:2:3:4"] {
+        let csv = format!("header\nstart,{value},0:00,0:00,0:00,0:00,0:00,1:00:00\n");
+        assert_eq!(
+            exile_core::timer::best_run(&csv, Game::Poe2).is_some(),
+            matches!(value, "1:00" | "1:00:00"),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn best_run_selects_only_rows_for_the_requested_act_count() {
     let csv = concat!(
         "시작 시각(UTC),1막,2막,3막,4막,5막,6막,총 시간\n",

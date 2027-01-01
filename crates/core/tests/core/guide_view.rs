@@ -80,6 +80,15 @@ fn optionals_filter_visible_steps_and_combine_with_league_start() {
 }
 
 #[test]
+fn optional_predicates_are_found_in_later_acts_even_when_hidden() {
+    let mut guide = Guide::new(vec![act(1), act(2)]);
+    assert!(!guide.uses_optionals());
+    let step = &mut guide.files[1].sections[0].pages[0].steps[0];
+    step.when.optionals = Some(false);
+    assert!(guide.uses_optionals());
+}
+
+#[test]
 fn picture_hint_is_first_visible_one_on_the_whole_current_page() {
     use exile_core::guide::view::{first_picture_hint, page};
 

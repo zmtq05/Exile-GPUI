@@ -264,6 +264,9 @@ Maps can only be used once.";
     assert_eq!(character, once);
     assert_eq!(character.mods[3].id, "no_regen");
     assert_eq!(character.warn_count(), 0);
+    assert_eq!(character.critical_count(), 2);
+    assert_eq!(character.info_count(), 1);
+    assert_eq!(character.safe_count(), 2);
     character.apply_overrides_and_sort(&MapModOverrides::new());
     assert!(
         character

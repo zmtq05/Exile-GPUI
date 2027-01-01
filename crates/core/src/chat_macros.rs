@@ -258,29 +258,25 @@ pub fn fast_travel_available(destination: &str, game: Game) -> bool {
     }
 }
 
-/// 알려진 빠른 이동 목적지 명령(`/hideout`, `/kingsmarch` 등)이면 목적지 이름을 돌려준다.
-pub fn known_travel_destination(command: &str) -> Option<&'static str> {
+fn menu_destination(command: &str) -> Option<&'static str> {
     let destination = command.strip_prefix('/')?;
-    if destination == FAST_TRAVEL_SHORT {
-        return Some(FAST_TRAVEL_SHORT);
-    }
     FAST_TRAVEL_DESTINATIONS
         .into_iter()
         .find(|&known| known == destination)
 }
 
+/// 알려진 빠른 이동 목적지 명령(`/hideout`, `/kingsmarch` 등)이면 목적지 이름을 돌려준다.
+pub fn known_travel_destination(command: &str) -> Option<&'static str> {
+    if command == fast_travel_short() {
+        Some(FAST_TRAVEL_SHORT)
+    } else {
+        menu_destination(command)
+    }
+}
+
 /// PoE2에서는 길드 은신처와 은신처 외의 PoE1 전용 빠른 이동 목적지를 숨긴다.
 pub fn command_available(command: &str, game: Game) -> bool {
-    match game {
-        Game::Poe1 => true,
-        Game::Poe2 => {
-            let Some(destination) = command.strip_prefix('/') else {
-                return true;
-            };
-            !FAST_TRAVEL_DESTINATIONS.contains(&destination)
-                || fast_travel_available(destination, game)
-        }
-    }
+    menu_destination(command).is_none_or(|destination| fast_travel_available(destination, game))
 }
 
 /// 메뉴의 모든 명령이 알려진 빠른 이동 목적지일 때만 아이콘 줄을 쓴다.

@@ -47,6 +47,19 @@ fn poe2_picks_the_key_set_of_the_current_input_mode() {
 }
 
 #[test]
+fn an_empty_wasd_section_overrides_action_keys_and_each_setting_keeps_its_precedence() {
+    let text = " [general] \n user_input_mode = WASD\n[ACTION_KEYS]\nuse_portal_scroll=66\n";
+    assert_eq!(parse_game_keys(text).portal, key("B"));
+    let wasd = format!("{text} [wasd_action_keys] \n");
+    assert_eq!(parse_game_keys(&wasd), GameKeys::default());
+    let duplicate = format!("{wasd} USE_PORTAL_SCROLL = 80 \nuse_portal_scroll=66\n");
+    assert_eq!(parse_game_keys(&duplicate).portal, key("P"));
+    assert!(dialogue_to_chat(
+        "output_all_dialogue_to_chat=false\n OUTPUT_ALL_DIALOGUE_TO_CHAT = TRUE "
+    ));
+}
+
+#[test]
 fn game_values_map_ctrl_and_skip_keys_the_app_cannot_bind() {
     let portal = |value: &str| {
         parse_game_keys(&format!("[ACTION_KEYS]\nuse_portal_scroll={value}\n")).portal

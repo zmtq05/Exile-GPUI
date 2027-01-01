@@ -179,13 +179,15 @@ pub struct TypedField {
     syllables: Vec<String>,
 }
 
+pub(crate) fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .filter(|ch| !ch.is_whitespace())
+        .flat_map(char::to_lowercase)
+}
+
 impl TypedField {
     pub fn new(text: &str) -> Self {
-        let text: String = text
-            .chars()
-            .filter(|ch| !ch.is_whitespace())
-            .flat_map(char::to_lowercase)
-            .collect();
+        let text: String = normalized_chars(text).collect();
         let syllables = text.chars().map(syllable_keys).collect();
         Self { text, syllables }
     }

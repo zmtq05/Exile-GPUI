@@ -1,5 +1,25 @@
 //! 화면, 복사 문구, 데이터 팩의 숫자 표기.
 
+pub(crate) fn parse_digits(text: &str) -> Option<u64> {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+pub(crate) fn clock_seconds<'a>(parts: impl Iterator<Item = &'a str>) -> Option<u64> {
+    let mut seconds = 0u64;
+    let mut count = 0;
+    for part in parts {
+        count += 1;
+        if count > 3 {
+            return None;
+        }
+        seconds = seconds.checked_mul(60)?.checked_add(parse_digits(part)?)?;
+    }
+    (count >= 2).then_some(seconds)
+}
+
 pub(crate) fn parse_grouped<T: std::str::FromStr>(text: &str) -> Option<T> {
     if !text.contains(',') {
         return text.parse().ok();
