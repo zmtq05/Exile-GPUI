@@ -69,7 +69,6 @@ pub(crate) fn inner_physical(bounds: Bounds<Pixels>, scale: f32) -> PhysicalRect
     }
 }
 
-/// 클릭이 게임으로 통과하는 창에서 잡아 끄는 자리. 커서를 올리면 바탕과 커서 모양으로 알린다.
 pub(crate) fn drag_area(
     area: Div,
     areas: &Rc<HitAreas>,
