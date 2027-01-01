@@ -1,10 +1,10 @@
 Source: https://github.com/Lailloken/Exile-UI
-Revision: 1562a81f8ed7920fe245637d93ff6829a080b4ce
+Revision: 19a110512102b1679468c97dd4698aed25111a21
 Files:
 - data/global/[stash-ninja] tabs 2.json -> tabs-poe2.json
-  SHA-256: 97ad363797885428a90e3b4f93c39b3546a5b03c29390d0bdc68618ed7f7f84c (upstream)
+  SHA-256: a339caeef69a71a4e0366a3df51ee788b6f5add877f787c066188996b27f65bf (upstream)
   Modified: fragments "an audience the king" -> "an audience with the king".
-  SHA-256 after modification: 5138c6b88edf77e807ba7554e680161d4dfbb6fd8a2ef9b244a75bd1682337a2
+  SHA-256 after modification: e95529611b4fb7eb8bcf78dd40adf7cb48a951035fb1ab8033e29194f788c02a
 - data/global/[stash-ninja] tabs.json -> tabs-poe1.json
   SHA-256: 3ac7c2356506c72dacabb8b0f28501ae003fe029ae679c87ad851f23fc3dd6cd (upstream)
   Modified: currency1 "blacksmith's whetstone" y 0 -> 248 (the right block's first row

@@ -570,6 +570,32 @@ fn hover_needs_the_cursor_inside_the_panel_and_a_slot() {
 }
 
 #[test]
+fn poe2_special_essences_sit_in_the_1_0_1_rows() {
+    let layout = Layout::poe2();
+    let p = placement(&layout, Tab::Essences, 1440);
+    let slots = tab_slots(&layout, Tab::Essences, p);
+    for (y, names) in [
+        (683, ["essence of hysteria", "essence of horror"]),
+        (764, ["essence of delirium", "essence of insanity"]),
+        (845, ["essence of the abyss", "essence of the breach"]),
+        (926, ["essence of the sanguar", "bloodbound essence"]),
+    ] {
+        for (x, name) in [379, 451].into_iter().zip(names) {
+            let cursor = PhysicalPoint {
+                x: x + 30,
+                y: y + 30,
+            };
+            let hit = hover(&slots, cursor).unwrap();
+            assert_eq!(slots[hit].item_name(), Some(name));
+            assert_eq!(
+                layout.pick(name, cursor, |tab| placement(&layout, tab.id, 1440)),
+                layout.tab(Tab::Essences)
+            );
+        }
+    }
+}
+
+#[test]
 fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
     let layout = Layout::poe2();
     let p = placement(&layout, Tab::Runes1, 1440);
