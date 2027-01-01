@@ -2,10 +2,35 @@
 $ErrorActionPreference = 'Stop'
 $temp = Join-Path ([IO.Path]::GetTempPath()) "demo-reset-$([Guid]::NewGuid())"
 $previous = $env:EXILE_GPUI_HOME
-function Get-Process { }
+function Get-Process { $candidates }
 try {
     $null = New-Item -ItemType Directory -Path $temp
-    Copy-Item -LiteralPath "$PSScriptRoot/../demo.ps1" -Destination $temp
+    Copy-Item -LiteralPath "$PSScriptRoot/../demo.ps1", "$PSScriptRoot/../dummy-game-path.ps1" -Destination $temp
+    . "$temp/dummy-game-path.ps1"
+    $candidates = @()
+    foreach ($game in 'poe1','poe2') {
+        $folder = if ($game -eq 'poe2') { 'Path of Exile 2' } else { 'Path of Exile' }
+        $expected = "$temp\$folder\PathOfExile_x64_KG.exe"
+        if ((Get-DummyGamePath $game $temp -Demo) -cne $expected) { throw '더미 실행 경로 오류' }
+    }
+    $candidates = @([pscustomobject]@{ Path = $expected.ToUpperInvariant(); Id = 7 })
+    if ((Get-DummyGamePath poe2 "$temp\") -cne $expected -or (Get-DummyGamePath poe2 $temp -Demo)) {
+        throw '기존 더미 창이 있으면 데모만 중단해야 합니다.'
+    }
+    foreach ($path in $null, "$temp-backup\PathOfExile_KG.exe") {
+        $candidates = @([pscustomobject]@{ Path = $path; Id = 7 })
+        if ((Get-DummyGamePath poe1 $temp) -or (Get-DummyGamePath poe1 $temp -Demo) -or
+            !(Get-DummyGamePath poe1 $temp -NoLaunch)) { throw '실제 게임 실행 중 더미 보호 오류' }
+    }
+    $null = New-Item -ItemType File -Path $expected -Force
+    & "$PSScriptRoot/../dummy-game.ps1" -Game poe2 -RootDir $temp
+    try {
+        & "$PSScriptRoot/../dummy-game.ps1" -Game poe2 -RootDir $temp -NoLaunch
+        throw '-NoLaunch에서 기존 실행 파일을 확인하지 않았습니다.'
+    } catch {
+        if ($_.Exception.Message -notlike '더미 게임이 아닌 파일이 있습니다.*') { throw }
+    }
+    $candidates = @()
     # 초기화 직후 멈춰 실제 게임과 앱을 띄우지 않는다.
     Set-Content -LiteralPath "$temp/dummy-game.ps1" -Value "throw 'dummy'"
     $demo = Join-Path $temp 'demo'

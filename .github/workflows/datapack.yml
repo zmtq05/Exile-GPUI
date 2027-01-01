@@ -105,7 +105,8 @@ jobs:
           for game in poe1 poe2; do
             if [ "$want" != all ] && [ "$want" != "$game" ]; then continue; fi
             latest=$(./target/debug/datapack-build --game "$game" latest-patch)
-            published=$(jq -r --arg g "$game" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .patch // ""' published/manifest.json)
+            published=$(jq -r -L .github/scripts --arg game "$game" \
+              'include "datapack"; published_pack($game) | .patch // ""' published/manifest.json)
             echo "$game: 패치 서버 $latest, 공개 팩 ${published:-없음}" | tee -a "$GITHUB_STEP_SUMMARY"
             if [ "$latest" != "$published" ] || [ "$force" = true ]; then
               games=$(echo "$games" | jq -c --arg g "$game" --arg p "$latest" '. + [{game: $g, patch: $p}]')
@@ -176,7 +177,8 @@ jobs:
           set -euo pipefail
           file=""
           if gh release download datapack --repo "$REPO" --pattern manifest.json --dir published; then
-            pack=$(jq -c --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version)' published/manifest.json)
+            pack=$(jq -c -L .github/scripts --arg game "$GAME" \
+              'include "datapack"; published_pack($game)' published/manifest.json)
             file=$(jq -r '.file // ""' <<< "$pack")
           fi
           if [ -n "$file" ] && gh release download datapack --repo "$REPO" --pattern "$file" --dir published; then

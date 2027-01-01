@@ -9,6 +9,8 @@ import textwrap
 import unittest
 import zipfile
 
+from ci_fixtures import copy_datapack_rules
+
 
 class DatapackDownloadTest(unittest.TestCase):
     def test_verify_before_extraction(self):
@@ -37,6 +39,7 @@ class DatapackDownloadTest(unittest.TestCase):
                                   (good, len(good), True)]:
             with self.subTest(size=size, valid=valid), tempfile.TemporaryDirectory() as temp:
                 work = Path(temp)
+                copy_datapack_rules(work)
                 (work / "pack.zip").write_bytes(data)
                 packs = [
                     entry | dict(format_version=1, patch="3.0", size=1),
