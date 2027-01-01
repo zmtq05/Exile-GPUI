@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "abb197ba8da152f7d6496be3a2f5f191",
+  "request_id": "fbc32264fe01fdfa293b873809bec790",
   "pr_number": 482,
-  "head_sha": "58fbce866e6c718851dc2ba7c042498868fc0180",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `58fbce8`\n\n이전 메모 커서 P3 지적이 부분적으로 해결됐습니다. 일반 글자 크기에서는 정상적으로 노출되지만, 큰 글씨로 본문이 바깥쪽 화면보다 커지면 첫 줄에 커서를 둔 뒤 제목에서 Tab으로 돌아올 때 커서가 여전히 가려질 수 있습니다. 새 지적은 없습니다.",
+  "head_sha": "ad661e13ec19f245cdfe5de44a1ab5506e69e0c6",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ad661e1`\n\n이전 지적은 모두 해결됐습니다. 새 지적은 없습니다.",
   "comments": []
 }
