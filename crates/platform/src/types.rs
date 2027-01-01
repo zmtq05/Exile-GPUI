@@ -2,6 +2,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use exile_core::game::Game as GameKind;
+use exile_core::ids::AreaId;
+use exile_core::log::{LogEvent, LogTime};
 use exile_core::paths::install_game;
 
 use crate::Hwnd;
@@ -44,6 +46,12 @@ impl ClipboardError {
     pub fn text_was_published(&self) -> bool {
         matches!(self, Self::PublishedWrite)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardWriteOutcome {
+    Skipped,
+    Written(Option<u32>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +116,18 @@ pub struct StatsSnapshot {
     pub wheel_active: bool,
 }
 
+/// `Event`에 캐릭터명이 들어갈 수 있으므로 Debug 출력을 로그에 남기지 않는다.
+/// `LastLine`은 읽은 줄 가운데 마지막으로 유효한 게임 시각만 담고 줄 원문은 담지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogMessage {
+    Event(LogEvent),
+    LastLine(LogTime),
+    StartPatch(Option<String>),
+    InitialArea(AreaId),
+    Oversized(u32),
+    Status(LogStatus),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogStatus {
     Healthy,
@@ -126,6 +146,13 @@ pub enum Step {
     Down(u16),
     Up(u16),
     Wait(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TapOutcome {
+    NotSent { blocked: bool },
+    Complete,
+    ReleaseUnconfirmed { blocked: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

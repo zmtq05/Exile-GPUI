@@ -17,13 +17,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_channel::Sender;
-use exile_core::ids::AreaId;
 use exile_core::log::tail::{
     FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, scan_startup_with_lines,
 };
-use exile_core::log::{
-    LogEvent, LogTime, has_startup_prefix, is_stale_log, parse_line, parse_log_time,
-};
+use exile_core::log::{LogEvent, has_startup_prefix, is_stale_log, parse_line, parse_log_time};
 use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, SYSTEMTIME};
 
 use crate::file_id::{identity, open_shared};
@@ -33,19 +30,7 @@ const ROTATION_RETRIES: usize = 3;
 const SAMPLE: usize = 4 * 1024;
 const CHECKPOINT_LEN: usize = 2 * SAMPLE;
 
-pub use crate::types::LogStatus;
-
-/// `Event`에 캐릭터명이 들어갈 수 있으므로 Debug 출력을 로그에 남기지 않는다.
-/// `LastLine`은 읽은 줄 가운데 마지막으로 유효한 게임 시각만 담고 줄 원문은 담지 않는다.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LogMessage {
-    Event(LogEvent),
-    LastLine(LogTime),
-    StartPatch(Option<String>),
-    InitialArea(AreaId),
-    Oversized(u32),
-    Status(LogStatus),
-}
+pub use crate::types::{LogMessage, LogStatus};
 
 pub struct LogReader;
 
@@ -683,6 +668,7 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::ids::AreaId;
 
     #[test]
     fn invalid_or_partial_local_start_is_not_a_log_boundary() {

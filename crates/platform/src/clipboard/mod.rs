@@ -41,8 +41,8 @@ mod win32;
 
 pub use image::try_read_image;
 pub use transaction::{
-    ClipboardWriteOutcome, restore_if_sequence, restore_if_unchanged, set_private_text_if_sequence,
-    write_text, write_text_if_sequence,
+    restore_if_sequence, restore_if_unchanged, set_private_text_if_sequence, write_text,
+    write_text_if_sequence,
 };
 
 use std::collections::hash_map::RandomState;
@@ -60,7 +60,8 @@ use win32::{Clipboard, present};
 
 const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
 pub use crate::types::{
-    ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore, matches_sequence,
+    ClipboardError, ClipboardImage, ClipboardWriteOutcome, RECOVERY_DELAYS_MS, Restore,
+    matches_sequence,
 };
 
 /// 공개 형식을 열거 순서대로 보관한다. 개인정보의 원문은 보관하지 않는다.

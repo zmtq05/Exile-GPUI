@@ -6,8 +6,9 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use super::snapshot::SavedFormat;
 use super::win32::{Clipboard, ClipboardMemory, allocate};
 use super::{
-    ClipboardError, FORMATS, MAX_PUBLIC_BYTES, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE,
-    Restore, Saved, is_our_current_write, matches_sequence, may_read_current, sequence,
+    ClipboardError, ClipboardWriteOutcome, FORMATS, MAX_PUBLIC_BYTES, NEXT_WRITE, OUR_SEQUENCE,
+    OUR_WRITE, PROCESS_COOKIE, Restore, Saved, is_our_current_write, matches_sequence,
+    may_read_current, sequence,
 };
 
 /// Publishes ordinary clipboard text and returns the sequence observed under the write lock.
@@ -16,12 +17,6 @@ pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
     let mut open = Clipboard::open()?;
     publish_text(&mut open, text, None)?;
     open.published_sequence()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClipboardWriteOutcome {
-    Skipped,
-    Written(Option<u32>),
 }
 
 /// 복사를 요청한 뒤 내용이 바뀌었거나 번호를 모르면 쓰지 않는다.

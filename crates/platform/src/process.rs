@@ -10,7 +10,7 @@ use windows::Win32::{
     },
     Storage::FileSystem::GetBinaryTypeW,
     System::Threading::{
-        GetCurrentProcess, GetProcessTimes, INFINITE, OpenProcess,
+        GetCurrentProcess, GetProcessTimes, INFINITE, OpenProcess, PROCESS_ACCESS_RIGHTS,
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     },
     System::WindowsProgramming::{SCS_32BIT_BINARY, SCS_64BIT_BINARY},
@@ -29,12 +29,18 @@ pub fn is_windows_executable(path: &Path) -> bool {
         && matches!(kind, SCS_32BIT_BINARY | SCS_64BIT_BINARY)
 }
 
+fn open_process(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> Result<Owned<HANDLE>> {
+    // SAFETY: 상속하지 않는 새 핸들을 열고 성공한 경우에만 Owned로 넘겨 한 번 닫는다.
+    unsafe { Ok(Owned::new(OpenProcess(access, false, pid)?)) }
+}
+
+pub(crate) fn open_for_query(pid: u32) -> Result<Owned<HANDLE>> {
+    open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+}
+
 /// 프로세스 생성 시각. 프로세스가 없거나 조회할 수 없으면 `None`.
 pub fn start_time(pid: u32) -> Option<SystemTime> {
-    // SAFETY: 단순 값 인자이며 핸들은 상속하지 않는다.
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
-    // SAFETY: 방금 열어 소유한 핸들이며 `Owned`가 모든 경로에서 닫는다.
-    let handle = unsafe { Owned::new(handle) };
+    let handle = open_for_query(pid).ok()?;
     // FILETIME은 1601년부터 100 ns 단위다. Unix 기준 시각으로 옮긴다.
     let ticks = creation_time(*handle)
         .ok()?
@@ -73,16 +79,13 @@ fn wait_for_exit(pid: u32, created: Option<u64>, timeout: Duration) -> Result<bo
     if created.is_some() {
         access |= PROCESS_QUERY_LIMITED_INFORMATION;
     }
-    // SAFETY: 단순 값 인자이며 핸들은 상속하지 않는다.
-    let handle = match unsafe { OpenProcess(access, false, pid) } {
+    let handle = match open_process(pid, access) {
         Ok(handle) => handle,
         Err(error) if error.code() == HRESULT::from_win32(ERROR_INVALID_PARAMETER.0) => {
             return Ok(true);
         }
         Err(error) => return Err(error),
     };
-    // SAFETY: 방금 열어 소유한 핸들이며 `Owned`가 모든 경로에서 닫는다.
-    let handle = unsafe { Owned::new(handle) };
     // 생성 시각을 확인한 핸들로 기다려야 그 사이 PID가 재사용돼도 안전하다.
     if let Some(expected) = created
         && creation_time(*handle)? != expected

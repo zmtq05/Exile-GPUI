@@ -22,7 +22,7 @@ use windows::Win32::{
 
 use crate::{INPUT_MARK, PhysicalPoint, game, keys::key_held, mouse_pos::cursor_physical};
 
-pub use crate::types::{ChatRun, SendRun, Step};
+pub use crate::types::{ChatRun, SendRun, Step, TapOutcome};
 
 pub fn paste_steps(paste_delay_ms: u32) -> [Step; 13] {
     use Step::{Down, Up, Wait};
@@ -64,13 +64,6 @@ fn chat_inputs(text: &str, delay: u32) -> impl Iterator<Item = InputStep> {
     .map(InputStep::Key)
     .chain(text.encode_utf16().map(InputStep::Unicode))
     .chain([Down(VK_RETURN.0), Up(VK_RETURN.0)].map(InputStep::Key))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TapOutcome {
-    NotSent { blocked: bool },
-    Complete,
-    ReleaseUnconfirmed { blocked: bool },
 }
 
 /// 복사한 아이템 아래에 커서가 그대로 있고 게임이 전경일 때만 우클릭한다.

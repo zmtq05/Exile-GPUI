@@ -221,21 +221,7 @@ mod tests {
             (true, HookEvent::DismissItemMenu { id }),
             (false, HookEvent::ClickOutsideWidget { id }),
         ] {
-            let controls = Arc::new(Controls {
-                mode: AtomicU64::new(Mode::Default as u64),
-                omni_profile: Default::default(),
-                item_menu: Default::default(),
-                escape_menu: Default::default(),
-                gem_cut: Default::default(),
-                stash_keys: Default::default(),
-                stash_tabs: Default::default(),
-                calibration: Default::default(),
-                scene_active: Default::default(),
-                scene: Default::default(),
-                retired_scenes: Default::default(),
-
-                bindings: Default::default(),
-            });
+            let controls = Arc::new(Controls::new(Mode::Default));
             let menu = if item {
                 &controls.item_menu
             } else {

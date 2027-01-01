@@ -64,7 +64,8 @@ pub mod capture {
 
 pub mod clipboard {
     pub use crate::types::{
-        ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore, matches_sequence,
+        ClipboardError, ClipboardImage, ClipboardWriteOutcome, RECOVERY_DELAYS_MS, Restore,
+        matches_sequence,
     };
 
     pub struct FineTimer {
@@ -140,12 +141,6 @@ pub mod clipboard {
 
     pub fn write_text(_text: &str) -> Result<u32, ClipboardError> {
         Err(ClipboardError::Open)
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum ClipboardWriteOutcome {
-        Skipped,
-        Written(Option<u32>),
     }
 
     pub fn write_text_if_sequence(
@@ -381,19 +376,7 @@ pub mod log_reader {
     use std::path::PathBuf;
     use std::time::SystemTime;
 
-    use exile_core::log::{LogEvent, LogTime};
-
-    pub use crate::types::LogStatus;
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum LogMessage {
-        Event(LogEvent),
-        LastLine(LogTime),
-        StartPatch(Option<String>),
-        InitialArea(exile_core::ids::AreaId),
-        Oversized(u32),
-        Status(LogStatus),
-    }
+    pub use crate::types::{LogMessage, LogStatus};
 
     pub struct LogReader;
     pub struct LogReaderHandle(Infallible);
@@ -451,13 +434,6 @@ pub mod mouse_pos {
 pub mod send {
     use std::sync::atomic::AtomicBool;
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum TapOutcome {
-        NotSent { blocked: bool },
-        Complete,
-        ReleaseUnconfirmed { blocked: bool },
-    }
-
     pub fn right_click_at(_pid: u32, _point: crate::PhysicalPoint) -> TapOutcome {
         TapOutcome::NotSent { blocked: false }
     }
@@ -506,7 +482,7 @@ pub mod send {
         false
     }
 
-    pub use crate::types::{ChatRun, SendRun, Step};
+    pub use crate::types::{ChatRun, SendRun, Step, TapOutcome};
 
     pub fn paste_steps(_paste_delay_ms: u32) -> [Step; 13] {
         [Step::Wait(0); 13]

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use exile_core::geometry::PhysicalPoint;
-use exile_core::input::{Bindings, OmniProfile};
+use exile_core::input::{Bindings, Mode, OmniProfile};
 
 use super::{LEFT_ALT_SCAN, SPACE_SCAN, StashKey, StashKeys, stash_key};
 use crate::PhysicalRect;
@@ -35,6 +35,23 @@ pub(super) struct NewBindings {
 }
 
 impl Controls {
+    pub(super) fn new(mode: Mode) -> Self {
+        Self {
+            mode: AtomicU64::new(mode as u64),
+            omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
+            item_menu: MenuWatch::default(),
+            escape_menu: MenuWatch::default(),
+            gem_cut: AtomicU64::default(),
+            stash_keys: Default::default(),
+            stash_tabs: AtomicU64::default(),
+            calibration: Default::default(),
+            scene_active: Default::default(),
+            scene: Default::default(),
+            retired_scenes: Default::default(),
+            bindings: Default::default(),
+        }
+    }
+
     /// 닫는 창의 키를 가로채지 않도록 게시 중에는 새 누름을 게임에 넘긴다.
     pub(super) fn key_scene(&self) -> Option<Arc<Scene>> {
         self.scene.try_read().ok().map(|scene| Arc::clone(&scene))

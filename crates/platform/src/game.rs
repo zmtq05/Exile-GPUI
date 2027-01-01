@@ -13,9 +13,7 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
+use windows::Win32::System::Threading::{PROCESS_NAME_WIN32, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -133,10 +131,7 @@ fn process_name_matches(exe_file: &[u16], names: &[Vec<u16>]) -> bool {
 }
 
 fn image_path(pid: u32) -> Option<PathBuf> {
-    // SAFETY: 일반 인자.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
-    // SAFETY: 방금 성공해서 우리가 소유한 핸들이다.
-    let process = unsafe { Owned::new(process) };
+    let process = crate::process::open_for_query(pid).ok()?;
     let mut buffer = [0u16; 32768];
     let mut len = buffer.len() as u32;
     // SAFETY: `buffer`는 `len`개를 담고, `len`은 쓴 길이로 갱신된다.

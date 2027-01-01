@@ -44,6 +44,19 @@ impl TempLog {
         (LogReader::spawn(self.path.clone(), None, tx).unwrap(), rx)
     }
 
+    fn start_with_full_channel(&self, contents: &str) -> (LogReaderHandle, Receiver<LogMessage>) {
+        let (tx, rx) = async_channel::bounded(1);
+        let handle = LogReader::spawn(self.path.clone(), None, tx).unwrap();
+        assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+        self.append(contents);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while rx.is_empty() {
+            assert!(Instant::now() < deadline, "reader did not fill channel");
+            thread::sleep(Duration::from_millis(5));
+        }
+        (handle, rx)
+    }
+
     fn append(&self, contents: &str) {
         let mut file = OpenOptions::new().append(true).open(&self.path).unwrap();
         file.write_all(contents.as_bytes()).unwrap();
@@ -104,18 +117,9 @@ fn join_with_timeout(handle: LogReaderHandle) {
 }
 
 fn start_reader_at_rotation_gate(log: &TempLog) -> (LogReaderHandle, Receiver<LogMessage>) {
-    let (tx, rx) = async_channel::bounded(1);
-    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
-    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    log.append(
+    log.start_with_full_channel(
         "2026/10/03 19:11:46 1 a [DEBUG Client 1] Generating level 2 area \"gate\" with seed 1\n",
-    );
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while rx.is_empty() {
-        assert!(Instant::now() < deadline, "reader did not fill channel");
-        thread::sleep(Duration::from_millis(5));
-    }
-    (handle, rx)
+    )
 }
 
 #[test]
@@ -326,20 +330,12 @@ fn paused_partial_line_is_discarded_after_resume_even_during_rotation() {
 #[test]
 fn pause_unblocks_a_full_channel_and_drops_the_rest_of_the_chunk() {
     let log = TempLog::new(Some(""));
-    let (tx, rx) = async_channel::bounded(1);
-    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
-    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    log.append(&format!(
+    let (handle, rx) = log.start_with_full_channel(&format!(
         "2026/10/03 19:11:46 1 a [INFO Client 1] synthetic timestamp\n{}{}{}",
         area_line("first"),
         area_line("second"),
         area_line("third")
     ));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while rx.is_empty() {
-        assert!(Instant::now() < deadline, "reader did not fill channel");
-        thread::sleep(Duration::from_millis(5));
-    }
     thread::sleep(Duration::from_millis(50));
     handle.set_paused(true);
     assert_eq!(receive(&rx), event("first"));
@@ -355,20 +351,12 @@ fn pause_unblocks_a_full_channel_and_drops_the_rest_of_the_chunk() {
 #[test]
 fn immediate_resume_keeps_the_blocked_chunk_cancelled() {
     let log = TempLog::new(Some(""));
-    let (tx, rx) = async_channel::bounded(1);
-    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
-    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    log.append(&format!(
+    let (handle, rx) = log.start_with_full_channel(&format!(
         "{}{}{}",
         area_line("queued"),
         area_line("blocked"),
         area_line("discarded")
     ));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while rx.is_empty() {
-        assert!(Instant::now() < deadline, "reader did not fill channel");
-        thread::sleep(Duration::from_millis(5));
-    }
 
     handle.set_paused(true);
     handle.set_paused(false);
@@ -489,15 +477,9 @@ fn shared_handle_allows_writer_and_replacement_identity() {
 #[test]
 fn stop_unblocks_full_channel_without_draining() {
     let log = TempLog::new(Some(""));
-    let (tx, rx) = async_channel::bounded(1);
-    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
-    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    log.append(&(area_line("first") + &area_line("second") + &area_line("third")));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while rx.is_empty() {
-        assert!(Instant::now() < deadline, "reader did not fill channel");
-        thread::sleep(Duration::from_millis(5));
-    }
+    let (handle, rx) = log.start_with_full_channel(
+        &(area_line("first") + &area_line("second") + &area_line("third")),
+    );
     thread::sleep(Duration::from_millis(50));
     stop(handle);
     assert_eq!(receive(&rx), event("first"));
