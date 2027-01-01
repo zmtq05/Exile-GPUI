@@ -62,6 +62,7 @@ impl LoginCopy {
             acquired,
             claimed_rewards,
             permanent_bonuses,
+            gear: _,
             progress,
             area_hides_guide,
             tree_stage: _,

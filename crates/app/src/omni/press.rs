@@ -3,6 +3,7 @@ use exile_core::{
     datapack::{DataPack, Names, is_hideout},
     detect::CaptureContext,
     game::Game,
+    gear::{self, SavedGear},
     gem_links::{LinkSet, LinkTarget, links_for},
     geometry::PhysicalPoint,
     ids::AreaId,
@@ -103,6 +104,7 @@ pub struct OmniContext<'a> {
     /// 에센스 탭의 창고 시세가 떠 있다. 시세를 또 열 일이 없어 길게 누르면 효과 표를 연다.
     pub essence_prices_open: bool,
     pub recipes: Option<&'a AnointDatabase>,
+    pub gear: &'a SavedGear,
 }
 
 impl<'a> OmniContext<'a> {
@@ -114,6 +116,7 @@ impl<'a> OmniContext<'a> {
             anoints_open: false,
             essence_prices_open: false,
             recipes: None,
+            gear: const { &SavedGear::new() },
         }
     }
 }
@@ -278,6 +281,7 @@ pub(super) fn decide_by<'p>(
         });
     }
     let mut menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
+    menu.gear = gear::view(&item, clip, pack, context.gear);
     if settings.anoints.enabled
         && let Some(db) = context.recipes
     {
@@ -288,6 +292,7 @@ pub(super) fn decide_by<'p>(
         && menu.notes.is_empty()
         && menu.stats.is_empty()
         && menu.mods.is_empty()
+        && menu.gear.is_none()
     {
         Decision::Item(MenuEffect::Notice(Unsupported::Item.notice()))
     } else {

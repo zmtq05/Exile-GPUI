@@ -6,6 +6,7 @@ mod datapack_load;
 mod detect;
 mod diagnostic;
 mod game_config;
+mod gear;
 mod gem_links;
 mod geometry;
 mod guide_check;

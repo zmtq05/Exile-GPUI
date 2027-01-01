@@ -6,7 +6,7 @@
 - **공유 파일:** `settings.toml`, `last-game.txt`, `notepad.json`, `logs\exile-gpui.log`
   - 외부 편집기로 `settings.toml`을 수정한 경우 앱을 재시작해야 반영됩니다. 이 버전에 없는 항목은 건너뛰고 시작할 때 이름을 알려 줍니다. 나머지 설정은 그대로 적용합니다.
 - **게임별 폴더 (`poe1\`, `poe2\`).** `guide\`(사용자 가이드 사본), `search_strings.toml`, `cheatsheets\`, `map-runs.csv`, 캠페인 기록(PoE1 `campaign-runs.csv`, PoE2 `campaign-runs-1.0.csv`)이 있습니다.
-  - `state\`에는 `app.json`, `map_mod_presets.json`, `betrayal_presets.json`, `calibration.json`, `calibration\`, `guide_copies.json`, `anoints_stock.json`이 있습니다. 슬롯은 `state\slots\1.json`~`9.json`에 저장합니다. 탐험 시세와 보관함 시세가 함께 쓰는 시세 캐시 `poe_ninja.json`과 보관함 시세 탭 설정 `stash_ninja.json`은 게임마다 그 게임의 `state\`에 저장합니다.
+  - `state\`에는 `app.json`, `map_mod_presets.json`, `betrayal_presets.json`, `calibration.json`, `calibration\`, `guide_copies.json`, `anoints_stock.json`이 있습니다. 슬롯은 `state\slots\1.json`~`9.json`에 저장합니다. 아이템 정보에서 저장한 장착 장비의 복사 글도 슬롯 파일의 `gear`에 들어갑니다. 탐험 시세와 보관함 시세가 함께 쓰는 시세 캐시 `poe_ninja.json`과 보관함 시세 탭 설정 `stash_ninja.json`은 게임마다 그 게임의 `state\`에 저장합니다.
   - `state\safety.json`에는 안전 장치가 움직인 횟수와 연 창의 횟수를 앱 커밋마다 더해 최근 20개까지 남깁니다. 빌드할 때 `EXILE_BUILD_COMMIT`을 지정하지 않은 앱은 모두 `local` 하나로 셉니다. 게임이 꺼지거나 앱을 끝낼 때 저장하고 외부로 보내지 않습니다. 이름, 입력한 글, 키 종류는 적지 않습니다.
     - `overlay_shows`: 오버레이 창이 화면에 나타난 횟수. 알림과 게임으로 돌아올 때 다시 나타난 창도 셉니다.
     - `focus_taken`: 오버레이가 게임이나 다른 프로그램에서 전경을 가져간 횟수. 0이어야 합니다. 설정 창과 트레이 메뉴는 세지 않습니다.

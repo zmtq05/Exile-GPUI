@@ -533,6 +533,12 @@ pub(crate) fn strip_unscalable(line: &str) -> &str {
         .unwrap_or(line)
 }
 
+pub(crate) fn plain_mod_line(line: &str) -> String {
+    let mut lines = Vec::with_capacity(1);
+    append_mod_line(&mut lines, strip_unscalable(line), false);
+    lines.swap_remove(0)
+}
+
 // 마지막 옵션과 영향력 표시 사이에 구분선이 없을 수 있다.
 fn is_item_trailer(line: &str) -> bool {
     crate::item_text::is_item_status(line)

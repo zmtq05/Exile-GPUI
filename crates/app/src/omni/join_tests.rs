@@ -611,6 +611,49 @@ fn gem_short_press_opens_menu() {
 }
 
 #[test]
+fn item_menu_compares_equipment_with_the_saved_gear() {
+    use exile_core::gear::{GearView, SavedGear};
+
+    let amulet = |life: u32| {
+        format!(
+            "아이템 종류: 목걸이\n아이템 희귀도: 희귀\n견본 목걸이\n오닉스 목걸이\n--------\n\
+아이템 레벨: 80\n--------\n생명력 최대치 +{life}"
+        )
+    };
+    let decide = |clip: &str, gear: &SavedGear| {
+        let request = join(OmniProfile::Immediate, Some(clip), stash(), Hold::Short);
+        let settings = Settings::default();
+        let context = OmniContext {
+            gear,
+            ..OmniContext::new(&settings)
+        };
+        let decision = decide_by(Game::Poe1, &request, item, &context, Fallback::Search);
+        let Decision::Item(MenuEffect::ItemMenu(menu)) = decision else {
+            panic!("아이템 메뉴가 아님");
+        };
+        menu.gear.unwrap()
+    };
+    let mut gear = SavedGear::new();
+    let first = decide(&amulet(40), &gear);
+    assert!(matches!(
+        &first,
+        GearView::Other {
+            comparison: None,
+            ..
+        }
+    ));
+    assert!(first.edits()[0].clone().apply(&mut gear));
+    let GearView::Other {
+        comparison: Some(comparison),
+        ..
+    } = decide(&amulet(65), &gear)
+    else {
+        panic!("비교가 없음");
+    };
+    assert_eq!(comparison.rows[0].values[0].text, "+25");
+}
+
+#[test]
 fn missing_pob_gem_notice_offers_guide_selection_only_when_enabled() {
     use crate::{session::NoticeAction, ui::toast::NoticeQueue};
 

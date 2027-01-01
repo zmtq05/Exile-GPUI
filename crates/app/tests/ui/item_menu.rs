@@ -475,3 +475,100 @@ fn travel_list_keeps_captions_without_changing_custom_macros() {
         assert_eq!(cx.debug_bounds("길드 은신처").is_some(), travel);
     }
 }
+
+fn gear_menu(saved: &[(&str, usize)], looked_at: &str) -> ItemMenuWindow {
+    use exile_core::{datapack::DataPack, game::Game, gear, item_text};
+    let pack = DataPack::load(
+        std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../core/tests/fixtures/datapack-mini"
+        )),
+        Game::Poe1,
+    )
+    .unwrap();
+    let ring = |mods: &str| {
+        format!(
+            "아이템 종류: 반지\n아이템 희귀도: 희귀\n견본 고리\n금 반지\n--------\n\
+아이템 레벨: 80\n--------\n{mods}"
+        )
+    };
+    let view = |mods: &str, gear: &gear::SavedGear| {
+        let clip = ring(mods);
+        let item = item_text::parse(&clip, &pack).unwrap();
+        gear::view(&item, &clip, &pack, gear)
+    };
+    let mut gear = gear::SavedGear::new();
+    for &(mods, edit) in saved {
+        let view = view(mods, &gear).unwrap();
+        assert!(view.edits()[edit].clone().apply(&mut gear));
+    }
+    ItemMenuWindow::new(vec!["위키".into(), "PoEDB".into()]).with_gear(view(looked_at, &gear))
+}
+
+#[test]
+fn gear_comparison_fits_above_the_save_row_and_links() {
+    const LEFT: (&str, usize) = ("생명력 최대치 +40\n화염 저항 +28%", 0);
+    const RIGHT: (&str, usize) = ("생명력 최대치 +70\n힘 +30", 1);
+    for (saved, looked_at, rows, width) in [
+        (&[][..], "생명력 최대치 +62", 0, 240),
+        (&[LEFT], "생명력 최대치 +62", 2, 380),
+        (&[LEFT, RIGHT], "생명력 최대치 +62", 3, 380),
+        (&[LEFT], "화염 저항 +28%\n생명력 최대치 +40", 0, 380),
+        (&[LEFT], LEFT.0, 0, 380),
+    ] {
+        let mut app = TestAppContext::single();
+        set_theme(&mut app);
+        let mut menu = gear_menu(saved, looked_at);
+        let size_px = app.update(|cx| menu.physical_size(cx, 1920));
+        assert_eq!(size_px.0, width);
+        let (_, mut cx) = app.add_window_view(|_, _| menu);
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(size_px.0 as f32), px(size_px.1 as f32)));
+        cx.run_until_parked_with_frame();
+        let shown = ["item-gear-row-0", "item-gear-row-1", "item-gear-row-2"]
+            .into_iter()
+            .filter(|row| cx.debug_bounds(row).is_some())
+            .count();
+        assert_eq!(shown, rows, "{saved:?}");
+        let save = cx.debug_bounds("item-gear-edit").unwrap();
+        assert_eq!(cx.debug_bounds("item-gear").is_some(), !saved.is_empty());
+        if let Some(gear) = cx.debug_bounds("item-gear") {
+            assert!(gear.bottom() <= save.top());
+        }
+        let last = cx.debug_bounds("PoEDB").unwrap();
+        assert!(save.bottom() <= cx.debug_bounds("위키").unwrap().top());
+        assert!(last.bottom() <= px(size_px.1 as f32));
+    }
+}
+
+#[test]
+fn gear_edits_are_picked_after_the_links() {
+    const SAVED: (&str, usize) = ("생명력 최대치 +40", 1);
+    for (saved, looked_at, clicks) in [
+        (
+            &[][..],
+            "생명력 최대치 +62",
+            &[("item-gear-오른쪽", 3), ("item-gear-왼쪽", 2), ("위키", 0)][..],
+        ),
+        (&[SAVED], SAVED.0, &[("item-gear-edit", 2)]),
+    ] {
+        let mut app = TestAppContext::single();
+        set_theme(&mut app);
+        let (view, mut cx) = app.add_window_view(|_, _| gear_menu(saved, looked_at));
+        cx.run_until_parked_with_frame();
+        let picks = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&picks);
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if let ItemMenuEvent::Picked(index) = *event {
+                    received.borrow_mut().push(index);
+                }
+            })
+        });
+        for &(target, index) in clicks {
+            let center = cx.debug_bounds(target).unwrap().center();
+            cx.simulate_click(center, Modifiers::default());
+            assert_eq!(picks.borrow_mut().pop(), Some(index), "{target}");
+        }
+    }
+}

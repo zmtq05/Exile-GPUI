@@ -1,4 +1,5 @@
 use exile_core::{
+    gear::GearEdit,
     guide::{Conditions, visible_steps},
     ids::{GemId, OfferId},
     pob::gems::gem_key,
@@ -264,6 +265,19 @@ impl Session {
         } else {
             bonuses.remove(id)
         };
+        Ok(())
+    }
+
+    pub(crate) fn edit_gear(&mut self, edit: GearEdit) -> Result<(), UiNotice> {
+        if !self.can_use_slot_for_omni() {
+            return Err(UiNotice::new(
+                "gear",
+                notice::CONFIRM_GEAR_SLOT,
+                NoticeLevel::Info,
+            ));
+        }
+        let runtime = self.bank.editable_current()?;
+        runtime.dirty |= edit.apply(&mut runtime.state.gear);
         Ok(())
     }
 

@@ -2,6 +2,7 @@ use std::time::SystemTime;
 
 use exile_core::{
     chat_macros,
+    gear::GearEdit,
     input::{Action, ActionKey, ActionPhase},
     settings::{Feature, OverlayKind},
 };
@@ -337,6 +338,23 @@ impl Coordinator {
         }
     }
 
+    fn edit_gear(&mut self, cx: &mut AsyncApp, edit: GearEdit) {
+        let text = if edit.is_save() {
+            notice::GEAR_SAVED
+        } else {
+            notice::GEAR_CLEARED
+        };
+        let result = self.model.update(cx, |model, cx| {
+            let result = model.session.edit_gear(edit);
+            cx.notify();
+            result
+        });
+        self.windows.notices.push(match result {
+            Ok(()) => UiNotice::new("gear", text, NoticeLevel::Success),
+            Err(notice) => notice,
+        });
+    }
+
     pub(super) fn handle_item_picked(&mut self, cx: &mut AsyncApp, index: usize) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let mut popup = self.overlays.item_menu.take().expect("열린 아이템 링크");
@@ -346,6 +364,10 @@ impl Coordinator {
             ItemMenuChoice::Link(link) => link,
             ItemMenuChoice::Chat(command) => {
                 self.worker.submit_chat(command);
+                return;
+            }
+            ItemMenuChoice::Gear(edit) => {
+                self.edit_gear(cx, edit);
                 return;
             }
         };

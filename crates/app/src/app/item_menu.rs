@@ -1,6 +1,7 @@
 use anyhow::{Context as _, Result};
 use exile_core::input::scene::{Surface, SurfaceKind};
 use exile_core::{
+    gear::{GearEdit, GearView},
     geometry::{PhysicalPoint, PhysicalRect},
     input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
@@ -166,6 +167,7 @@ pub(super) fn close_menu_window<V: gpui::Render + 'static>(
 pub(super) enum ItemMenuChoice {
     Link(ItemLinks),
     Chat(String),
+    Gear(GearEdit),
 }
 
 pub(super) struct OpenItemMenu {
@@ -205,7 +207,7 @@ impl OpenItemMenu {
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
-        let (labels, choices): (Vec<SharedString>, _) = menu
+        let (labels, mut choices): (Vec<SharedString>, Vec<_>) = menu
             .entries
             .into_iter()
             .map(|entry| {
@@ -218,11 +220,14 @@ impl OpenItemMenu {
                 )
             })
             .unzip();
+        let edits = menu.gear.as_ref().map_or(&[][..], GearView::edits);
+        choices.extend(edits.iter().cloned().map(ItemMenuChoice::Gear));
         let notes = menu.notes.into_iter().map(SharedString::from).collect();
         let mods = mod_rows(&menu.mods);
         let window = ItemMenuWindow::new(labels)
             .with_stats(menu.stats)
             .with_mods(mods)
+            .with_gear(menu.gear)
             .with_notes(notes);
         Self::open(cx, window, choices, current, generation, tx).await
     }

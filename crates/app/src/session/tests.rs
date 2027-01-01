@@ -1995,6 +1995,52 @@ fn bound_session(game: Game) -> Session {
 }
 
 #[test]
+fn gear_is_kept_per_character_and_only_for_a_confirmed_one() {
+    use exile_core::{gear, gear::GearSlot, item_text};
+
+    const AMULET: &str = "아이템 종류: 목걸이\n아이템 희귀도: 희귀\n견본 목걸이\n오닉스 목걸이\n\
+--------\n아이템 레벨: 80\n--------\n생명력 최대치 +40";
+    let edit = |session: &Session| {
+        let pack = session.pack();
+        let item = item_text::parse(AMULET, pack).unwrap();
+        let view = gear::view(&item, AMULET, pack, &session.active_state().gear).unwrap();
+        view.edits()[0].clone()
+    };
+    let mut session = bound_session(Game::Poe2);
+    session.bank.current_mut().dirty = false;
+    let save = edit(&session);
+    assert!(save.is_save());
+    session.edit_gear(save.clone()).unwrap();
+    assert!(session.active_state().gear.contains_key(&GearSlot::Amulet));
+    assert!(std::mem::take(&mut session.bank.current_mut().dirty));
+    session.edit_gear(save.clone()).unwrap();
+    assert!(
+        !session.bank.current().dirty,
+        "the same item changes nothing"
+    );
+
+    let clear = edit(&session);
+    assert!(!clear.is_save());
+    session.apply_log(&generated("G1_1"), 1);
+    assert!(!session.can_use_slot_for_omni());
+    assert_eq!(
+        session.edit_gear(clear.clone()).unwrap_err().text,
+        notice::CONFIRM_GEAR_SLOT
+    );
+    assert_eq!(session.active_state().gear.len(), 1);
+    session.apply_log(&level_event("FixtureBound", 11), 2);
+    session.edit_gear(clear).unwrap();
+    assert!(session.active_state().gear.is_empty());
+
+    session.edit_gear(save).unwrap();
+    session.reset_progress(1).unwrap();
+    assert!(
+        session.active_state().gear.is_empty(),
+        "a new character starts without gear"
+    );
+}
+
+#[test]
 fn disabled_guide_keeps_gem_and_vendor_shortcuts_available() {
     let mut session = bound_session(Game::Poe2);
     session.disable_guide();

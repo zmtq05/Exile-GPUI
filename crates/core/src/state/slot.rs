@@ -12,6 +12,7 @@ use serde::{
 
 use super::{StoreError, Versioned};
 use crate::{
+    gear::SavedGear,
     guide::Conditions,
     ids::{GemId, OfferId},
     pob::Pob,
@@ -40,6 +41,7 @@ impl SlotState {
             acquired: _,
             claimed_rewards: _,
             permanent_bonuses: _,
+            gear: _,
             progress: _,
             area_hides_guide: _,
             tree_stage: _,
@@ -74,6 +76,7 @@ impl SlotState {
             acquired,
             claimed_rewards,
             permanent_bonuses,
+            gear,
             progress: _,
             area_hides_guide: _,
             tree_stage,
@@ -93,6 +96,7 @@ impl SlotState {
             && acquired == &default.acquired
             && claimed_rewards == &default.claimed_rewards
             && permanent_bonuses == &default.permanent_bonuses
+            && gear == &default.gear
             && tree_stage == &default.tree_stage
             && campaign_timer == &default.campaign_timer
     }
@@ -125,6 +129,8 @@ pub struct SlotState {
     pub claimed_rewards: BTreeMap<GemId, OfferId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub permanent_bonuses: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "SavedGear::is_empty")]
+    pub gear: SavedGear,
     #[serde(default, deserialize_with = "null_as_no_position")]
     #[serde(skip_serializing_if = "Progress::is_empty")]
     pub progress: Progress,
@@ -154,6 +160,7 @@ impl Default for SlotState {
             acquired: Vec::new(),
             claimed_rewards: BTreeMap::new(),
             permanent_bonuses: BTreeSet::new(),
+            gear: SavedGear::new(),
             progress: Progress::default(),
             area_hides_guide: false,
             tree_stage: 0,
@@ -332,6 +339,10 @@ fn default_content_checks_each_tracked_field() {
         },
         |s| {
             s.permanent_bonuses.insert("bonus".into());
+        },
+        |s| {
+            s.gear
+                .insert(crate::gear::GearSlot::Helmet, "helmet".into());
         },
         |s| s.tree_stage = 1,
         |s| {

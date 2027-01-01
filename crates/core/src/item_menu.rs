@@ -8,6 +8,7 @@ use regex::Regex;
 
 use crate::datapack::{BaseEntry, DataPack};
 use crate::game::Game;
+use crate::gear::GearView;
 use crate::item_info::{self, ItemMod, StatLine};
 pub use crate::item_text::POE2_AUGMENT_CLASS;
 use crate::item_text::{ItemText, Rarity, is_poe2_augment_class};
@@ -109,6 +110,8 @@ pub struct ItemMenu {
     pub stats: Vec<StatLine>,
     /// 고급 복사 글의 속성 부여(티어 색 표시용).
     pub mods: Vec<ItemMod>,
+    /// 저장한 장착 장비와의 차이와 저장 동작. 부위를 아는 장비에만 있다.
+    pub gear: Option<GearView>,
     pub entries: Vec<MenuEntry>,
     pub notes: Vec<String>,
 }

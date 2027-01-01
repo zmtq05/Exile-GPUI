@@ -1,4 +1,4 @@
-use exile_core::{input::ActionPhase, item_text};
+use exile_core::{gear::SavedGear, input::ActionPhase, item_text};
 use exile_platform::{
     hook::{HookHandle, wheel_epoch},
     mouse_pos::cursor_physical,
@@ -127,14 +127,21 @@ impl Coordinator {
         let current = self.attached.as_ref().expect("연결");
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
+            let character_confirmed = model.session.can_use_slot_for_omni();
+            let no_gear = SavedGear::new();
             let effect = self.menu_state.omni_effect(
                 OmniContext {
                     entries: model.session.search_context(),
-                    character_confirmed: model.session.can_use_slot_for_omni(),
+                    character_confirmed,
                     settings: &self.settings,
                     anoints_open: self.overlays.anoints.is_some(),
                     essence_prices_open: self.stash.essence_prices_open(),
                     recipes: Some(&model.session.anoints.0),
+                    gear: if character_confirmed {
+                        &model.session.active_state().gear
+                    } else {
+                        &no_gear
+                    },
                 },
                 generation,
                 |clip| item_text::parse(clip, pack).map(|item| (item, pack)),

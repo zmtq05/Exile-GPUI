@@ -1739,6 +1739,10 @@ fn capture_ui() -> Result<()> {
                 ("item-menu", item_menu),
                 ("item-menu-long-note", long_note_menu),
                 ("item-info", item_info_menu()),
+                ("item-gear-helmet", gear_menu(&[OLD_HELMET], NEW_HELMET)),
+                ("item-gear-saved", gear_menu(&[OLD_HELMET], OLD_HELMET.0)),
+                ("item-gear-rings", gear_menu(&[LEFT_RING, RIGHT_RING], NEW_RING)),
+                ("item-gear-two-hander", gear_menu(&[OLD_AXE, OLD_SHIELD], NEW_AXE)),
                 ("item-menu-fast-travel", fast_travel_menu()),
             ] {
                 let size = cx.update(|cx| menu.physical_size(cx, 640));
@@ -2795,6 +2799,83 @@ fn item_info_menu() -> ItemMenuWindow {
 { 제작된 접미어 속성 부여 \"- 에센스\" (등급: 1) — 공격 }\n모든 공격 스킬 레벨 +3",
         false,
     )))
+}
+
+const OLD_HELMET: (&str, usize) = (
+    "투구\n아이템 희귀도: 희귀\n공포 이마\n견본 투구\n--------\n방어도: 365\n--------\n아이템 레벨: 72\n--------\n\
+{ 접두어 속성 부여 \"견본\" (등급: 6) }\n생명력 최대치 +55\n\
+{ 접미어 속성 부여 \"견본\" (등급: 4) }\n화염 저항 +30%\n\
+{ 접미어 속성 부여 \"견본\" (등급: 5) }\n지능 +24",
+    0,
+);
+const NEW_HELMET: &str = "투구\n아이템 희귀도: 희귀\n심판 왕관\n견본 투구\n--------\n방어도: 412\n--------\n아이템 레벨: 78\n--------\n\
+{ 접두어 속성 부여 \"견본\" (등급: 4) }\n생명력 최대치 +80\n\
+{ 접미어 속성 부여 \"견본\" (등급: 6) }\n화염 저항 +18%\n\
+{ 접미어 속성 부여 \"견본\" (등급: 2) }\n번개 저항 +41%";
+const LEFT_RING: (&str, usize) = (
+    "반지\n아이템 희귀도: 희귀\n폭풍 고리\n금 반지\n--------\n아이템 레벨: 70\n--------\n\
+생명력 최대치 +40\n화염 및 냉기 저항 +28%",
+    0,
+);
+const RIGHT_RING: (&str, usize) = (
+    "반지\n아이템 희귀도: 희귀\n재앙 손아귀\n금 반지\n--------\n아이템 레벨: 70\n--------\n\
+생명력 최대치 +70\n힘 +30",
+    1,
+);
+const NEW_RING: &str = "반지\n아이템 희귀도: 희귀\n혼돈 고리\n금 반지\n--------\n아이템 레벨: 75\n--------\n\
+{ 접두어 속성 부여 \"견본\" (등급: 4) }\n생명력 최대치 +62\n\
+{ 접미어 속성 부여 \"견본\" (등급: 3) }\n냉기 저항 +35%\n\
+{ 접미어 속성 부여 \"견본\" (등급: 5) }\n카오스 저항 +14%";
+const OLD_AXE: (&str, usize) = (
+    "한손 도끼\n아이템 희귀도: 희귀\n명예의 도끼\n견본 도끼\n--------\n물리 피해: 80-120\n초당 공격 횟수: 1.50",
+    0,
+);
+const OLD_SHIELD: (&str, usize) = (
+    "방패\n아이템 희귀도: 희귀\n강철 방패\n견본 방패\n--------\n막기 확률: 26%\n방어도: 318\n--------\n\
+생명력 최대치 +38\n냉기 저항 +30%",
+    0,
+);
+const NEW_AXE: &str = "양손 도끼\n아이템 희귀도: 희귀\n재앙 이빨\n견본 도끼\n--------\n물리 피해: 150-250\n\
+초당 공격 횟수: 1.50\n--------\n아이템 레벨: 79\n--------\n\
+{ 접미어 속성 부여 \"견본\" (등급: 5) }\n힘 +28";
+
+fn gear_menu(saved: &[(&str, usize)], looked_at: &str) -> ItemMenuWindow {
+    use exile_core::{
+        datapack::{DataPack, NameEntry},
+        game::Game,
+        gear, item_menu, item_text,
+    };
+
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let mut pack = DataPack::load(&fixtures, Game::Poe1).unwrap();
+    for (id, en, ko) in [
+        ("Helmet", "Helmets", "투구"),
+        ("Shield", "Shields", "방패"),
+        ("One Hand Axe", "One Hand Axes", "한손 도끼"),
+        ("Two Hand Axe", "Two Hand Axes", "양손 도끼"),
+    ] {
+        let name = NameEntry {
+            en: en.into(),
+            ko: ko.into(),
+        };
+        pack.names.item_classes.insert(id.into(), name);
+    }
+    let mut gear = gear::SavedGear::new();
+    for (text, edit) in saved {
+        let clip = format!("아이템 종류: {text}");
+        let item = item_text::parse(&clip, &pack).unwrap();
+        let view = gear::view(&item, &clip, &pack, &gear).unwrap();
+        view.edits()[*edit].clone().apply(&mut gear);
+    }
+    let clip = format!("아이템 종류: {looked_at}");
+    let item = item_text::parse(&clip, &pack).unwrap();
+    let menu = item_menu::build(&item, &clip, &pack);
+    let labels = menu.entries.into_iter().map(|entry| entry.label.into());
+    ItemMenuWindow::new(labels.collect())
+        .with_stats(menu.stats)
+        .with_mods(mod_rows(&menu.mods))
+        .with_gear(gear::view(&item, &clip, &pack, &gear))
 }
 
 fn fast_travel_menu() -> ItemMenuWindow {

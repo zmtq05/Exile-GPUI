@@ -11,6 +11,7 @@ pub mod diag_bundle;
 pub mod essence;
 pub mod game;
 pub mod game_config;
+pub mod gear;
 pub mod gem_cut;
 pub mod gem_links;
 pub mod geometry;

@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use exile_core::{
+    gear::{Change, Comparison, GearView},
     item_info::{ItemMod, ModKind},
     settings::OverlayKind,
 };
@@ -79,6 +80,7 @@ pub struct ItemMenuWindow {
     title: SharedString,
     stats: Vec<StatRow>,
     mods: Vec<ModRow>,
+    gear: Option<GearView>,
     labels: Vec<SharedString>,
     notes: Vec<SharedString>,
     /// 설명 글마다 화면 줄. [`ItemMenuWindow::layout`]이 창 폭에 맞춰 나눈다.
@@ -99,6 +101,8 @@ const ROW_PADDING_X: f32 = 7.;
 /// 줄바꿈된 옵션 글의 줄 높이. 한 줄짜리 옵션은 위아래 여백을 더해 정보 칸 줄과 같은 높이다.
 const MOD_LINE_HEIGHT: f32 = 16.;
 const MOD_PAD_Y: f32 = (STAT_ROW_HEIGHT - MOD_LINE_HEIGHT) / 2.;
+const SAVE_GAP: f32 = 6.;
+const DIFFERENCE_WIDTH: f32 = 78.;
 const MOD_BADGE_WIDTH: f32 = 52.;
 const MOD_GAP: f32 = 8.;
 /// 정보 칸과 링크 줄 사이 구분선의 위아래 여백.
@@ -143,6 +147,7 @@ impl ItemMenuWindow {
             title: Self::LINK_TITLE.into(),
             stats: Vec::new(),
             mods: Vec::new(),
+            gear: None,
             labels,
             notes: Vec::new(),
             note_lines: Vec::new(),
@@ -179,6 +184,34 @@ impl ItemMenuWindow {
         self
     }
 
+    /// 맨 위에 장착 장비와의 차이를, 링크 위에 저장 줄을 놓는다.
+    /// 저장 동작은 링크 다음 번호로 [`ItemMenuEvent::Picked`]를 보낸다.
+    pub fn with_gear(mut self, gear: Option<GearView>) -> Self {
+        if gear.is_some() {
+            self.title = Self::INFO_TITLE.into();
+        }
+        self.gear = gear;
+        self
+    }
+
+    fn gear_lines(&self) -> usize {
+        match &self.gear {
+            None
+            | Some(GearView::Other {
+                comparison: None, ..
+            }) => 0,
+            Some(GearView::Saved { .. }) => 1,
+            Some(GearView::Other {
+                comparison: Some(comparison),
+                ..
+            }) => {
+                comparison.worn.len()
+                    + usize::from(!comparison.columns.is_empty())
+                    + comparison.rows.len().max(1)
+            }
+        }
+    }
+
     fn has_q20(&self) -> bool {
         self.stats.iter().any(|stat| stat.q20.is_some())
     }
@@ -206,7 +239,8 @@ impl ItemMenuWindow {
             return MenuLayout::Icons(self.labels.len());
         }
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
-        let width = MenuLayout::rows_width(self.mods.len(), theme.font_size, client_width);
+        let gear = self.gear_lines();
+        let width = MenuLayout::rows_width(self.mods.len() + gear, theme.font_size, client_width);
         let scale = f32::from(theme.font_size) / theme::FONT_SIZE;
         // 창 테두리, 패널 안쪽 여백, 줄 좌우 여백을 뺀 글자 폭. 옵션 줄은 종류 칸과 간격도 뺀다.
         let note_width =
@@ -227,10 +261,11 @@ impl ItemMenuWindow {
             .collect();
         let extra = |lines: &[Vec<SharedString>]| lines.iter().map(|lines| lines.len() - 1).sum();
         MenuLayout::Rows {
+            gear,
             stats: self.stats.len() + usize::from(self.has_q20()),
             mods: self.mods.len(),
             notes: self.notes.len(),
-            rows: self.labels.len(),
+            rows: self.labels.len() + usize::from(self.gear.is_some()),
             wrapped_lines: extra(&self.note_lines),
             wrapped_mod_lines: extra(&self.mod_lines),
         }
@@ -243,7 +278,9 @@ impl ItemMenuWindow {
             .physical_size(font_size, client_width)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "칸마다 줄 수가 하나씩이다")]
     pub fn height(
+        gear: usize,
         stats: usize,
         mods: usize,
         notes: usize,
@@ -262,7 +299,8 @@ impl ItemMenuWindow {
             }
         };
         widgets::titled_panel_height(font_size, theme::PANEL_PADDING_Y)
-            + stats as u32 * whole(STAT_ROW_HEIGHT)
+            + (gear + stats) as u32 * whole(STAT_ROW_HEIGHT)
+            + divider(gear)
             + divider(stats)
             + MOD_ROW.height(mods, wrapped_mod_lines, font_size)
             + divider(mods)
@@ -292,10 +330,11 @@ fn wrap(wrapper: &mut gpui::LineWrapper, text: &str, width: f32) -> Vec<SharedSt
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuLayout {
     Rows {
+        gear: usize,
         stats: usize,
         mods: usize,
         notes: usize,
-        /// 링크 줄 수.
+        /// 저장 줄과 링크 줄 수.
         rows: usize,
         /// 설명 글이 창 폭을 넘어 더 쓴 줄 수.
         wrapped_lines: usize,
@@ -306,13 +345,14 @@ pub enum MenuLayout {
 }
 
 impl MenuLayout {
-    fn rows_width(mods: usize, font_size: u8, client_width: u32) -> u32 {
-        theme::ceil_px(if mods == 0 { 240 } else { 380 }, font_size).min(client_width)
+    fn rows_width(wide_rows: usize, font_size: u8, client_width: u32) -> u32 {
+        theme::ceil_px(if wide_rows == 0 { 240 } else { 380 }, font_size).min(client_width)
     }
 
     pub fn physical_size(self, font_size: u8, client_width: u32) -> (u32, u32) {
         match self {
             Self::Rows {
+                gear,
                 stats,
                 mods,
                 notes,
@@ -320,8 +360,9 @@ impl MenuLayout {
                 wrapped_lines,
                 wrapped_mod_lines,
             } => (
-                Self::rows_width(mods, font_size, client_width),
+                Self::rows_width(mods + gear, font_size, client_width),
                 ItemMenuWindow::height(
+                    gear,
                     stats,
                     mods,
                     notes,
@@ -500,6 +541,12 @@ impl Render for ItemMenuWindow {
                 }))
         });
         let notes = (!self.note_lines.is_empty()).then(|| block("item-notes").children(notes));
+        let gear = (self.gear_lines() > 0)
+            .then(|| block("item-gear").children(self.render_comparison(theme, scale)));
+        let save = self
+            .gear
+            .as_ref()
+            .map(|gear| self.render_gear_edits(gear, theme, scale, cx));
         let travel = !self.browser_icons && exile_core::chat_macros::is_travel_menu(&self.labels);
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
@@ -557,9 +604,11 @@ impl Render for ItemMenuWindow {
             .flex_1()
             .flex()
             .flex_col()
+            .children(gear)
             .children(stats)
             .children(notes)
             .children(mods)
+            .children(save)
             .children(rows);
         let body = widgets::OverlayBody::Scroll(
             widgets::OverlayScroll::new(
@@ -581,6 +630,131 @@ impl Render for ItemMenuWindow {
 }
 
 impl ItemMenuWindow {
+    fn render_comparison(&self, theme: &Theme, scale: f32) -> Vec<Div> {
+        let line = || {
+            div()
+                .h(theme.px(STAT_ROW_HEIGHT, scale))
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .px(theme.px(ROW_PADDING_X, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text)
+        };
+        let Some(GearView::Other {
+            comparison:
+                Some(Comparison {
+                    worn,
+                    columns,
+                    rows,
+                }),
+            ..
+        }) = &self.gear
+        else {
+            return vec![line().child("저장한 장비와 같습니다")];
+        };
+        let value = || {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .justify_end()
+                .w(theme.px(DIFFERENCE_WIDTH, scale))
+        };
+        let mut lines: Vec<_> = worn
+            .iter()
+            .map(|worn| {
+                let label = match worn.side {
+                    Some(side) => format!("{side} 장착:"),
+                    None => "장착:".to_owned(),
+                };
+                line()
+                    .gap(theme.px(4., scale))
+                    .child(div().flex_shrink_0().child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.colors.text)
+                            .child(worn.name.clone()),
+                    )
+            })
+            .collect();
+        if !columns.is_empty() {
+            lines.push(
+                line()
+                    .child(div().flex_1())
+                    .children(columns.iter().map(|&side| value().child(side))),
+            );
+        }
+        if rows.is_empty() {
+            lines.push(line().child("비교하는 수치가 모두 같습니다"));
+        }
+        lines.extend(rows.iter().enumerate().map(|(index, row)| {
+            line()
+                .debug_selector(move || format!("item-gear-row-{index}"))
+                .child(div().flex_1().min_w_0().truncate().child(row.label))
+                .children(row.values.iter().map(|difference| {
+                    value()
+                        .text_color(match difference.change {
+                            Change::Better => theme.colors.faster_text,
+                            Change::Worse => theme.colors.slower_text,
+                            Change::Same => theme.colors.muted_text,
+                        })
+                        .child(difference.text.clone())
+                }))
+        }));
+        lines
+    }
+
+    fn render_gear_edits(
+        &self,
+        gear: &GearView,
+        theme: &Theme,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let label = match gear {
+            GearView::Saved { .. } => "저장 지우기",
+            GearView::Other { .. } => "장착 장비로 저장",
+        };
+        let first = self.labels.len();
+        let row = |row: Div| {
+            row.debug_selector(|| "item-gear-edit".into())
+                .h(theme.px(ROW_HEIGHT, scale))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .px(theme.px(ROW_PADDING_X, scale))
+                .gap(theme.px(SAVE_GAP, scale))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+        };
+        let edits = gear.edits();
+        if edits.len() == 1 {
+            return row(widgets::list_row(false, theme, scale))
+                .pressable(
+                    ("item-gear", 0usize),
+                    true,
+                    cx.listener(move |_, _, _, cx| cx.emit(ItemMenuEvent::Picked(first))),
+                )
+                .into_any_element();
+        }
+        let buttons = edits.iter().enumerate().filter_map(|(index, edit)| {
+            let side = edit.side?;
+            Some(
+                widgets::button(side, widgets::ButtonKind::Normal, theme, scale)
+                    .debug_selector(move || format!("item-gear-{side}"))
+                    .pressable(
+                        ("item-gear", index),
+                        true,
+                        cx.listener(move |_, _, _, cx| {
+                            cx.emit(ItemMenuEvent::Picked(first + index));
+                        }),
+                    ),
+            )
+        });
+        row(div()).children(buttons).into_any_element()
+    }
+
     fn render_icon_row(&self, theme: &Theme, scale: f32, cx: &mut Context<Self>) -> Div {
         let icons = cx.try_global::<IconSet>();
         let cells = self.labels.iter().enumerate().map(|(index, label)| {
@@ -753,6 +927,7 @@ mod tests {
         assert_eq!(info.title, ItemMenuWindow::INFO_TITLE);
         let height = |stats| {
             MenuLayout::Rows {
+                gear: 0,
                 stats,
                 mods: 0,
                 notes: 0,
@@ -769,7 +944,7 @@ mod tests {
 
     #[test]
     fn wrapped_rows_round_each_line_before_adding() {
-        let height = |notes, mods| ItemMenuWindow::height(0, 2, 2, 0, notes, mods, 15);
+        let height = |notes, mods| ItemMenuWindow::height(0, 0, 2, 2, 0, notes, mods, 15);
         assert_eq!(height(3, 0) - height(0, 0), 3 * 20);
         assert_eq!(height(0, 4) - height(0, 0), 4 * 17);
     }
@@ -778,6 +953,7 @@ mod tests {
     fn wrapped_note_lines_add_one_line_height_each() {
         let height = |wrapped_lines| {
             MenuLayout::Rows {
+                gear: 0,
                 stats: 0,
                 mods: 0,
                 notes: 0,
@@ -798,6 +974,7 @@ mod tests {
     fn wrapped_mod_lines_add_one_mod_line_height_each() {
         let height = |wrapped_mod_lines| {
             MenuLayout::Rows {
+                gear: 0,
                 stats: 0,
                 mods: 2,
                 notes: 0,
