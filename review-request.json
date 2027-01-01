@@ -1,16 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "f95ce136c4df8cb06b1d855e56985236",
+  "request_id": "a097ddeac97a5a894d81b57e3515e0e0",
   "pr_number": 485,
-  "head_sha": "52fe82d57fab30501cb1f28e8f45cb7caf400dbd",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `52fe82d`\n\n수정이 필요한 P2 지적이 1건 있습니다.",
+  "head_sha": "b50614d6426084bd6c246f73d29635bed1926e3f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b50614d`\n\n이전 P2 지적은 해결됐습니다. 새 P3 지적이 2건 있습니다. 이전 HEAD에서 관련 UI 시험 3건이 실패했고 해당 코드와 시험은 그대로입니다. 현재 HEAD의 CI는 진행 중입니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/guide_panel.rs",
-      "line": 376,
+      "path": "crates/app/src/ui/map_info.rs",
+      "line": 749,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> 가이드 타이머 버튼의 클릭이 게임 창으로 전달됩니다**\n\n푸터에서 별도 드래그 손잡이가 제거되면서 타이머 버튼이 첫 번째 자식이 됐지만, 클릭 가능한 영역을 수집하는 코드는 여전히 `bounds.get(1)`을 사용합니다. 타이머 버튼 대신 옆 시간 표시 영역이 등록되므로 게임 화면에서 타이머 재생, 일시정지, 초기화 버튼을 눌러도 클릭이 오버레이를 통과해 게임으로 전달됩니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 지도 정보의 새 배치가 기존 UI 시험의 기대값과 다릅니다**\n\n등급 안내와 복사 버튼을 같은 푸터 행에 배치했지만 `tests/ui/map_info.rs:967`의 시험은 등급 안내가 복사 버튼 위에 있어야 한다고 단언합니다. 두 요소가 한 행에 들어가는 의도된 새 배치도 기존 시험에서는 실패로 판정됩니다."
+    },
+    {
+      "path": "crates/app/src/ui/widgets/panel.rs",
+      "line": 35,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 공통 툴팁의 글자 크기와 UI 시험의 측정 기준이 다릅니다**\n\n툴팁의 글자 크기가 `TEXT_SUB`로 변경됐지만 `tests/ui/settings_window/sections_and_guide.rs`의 기존 시험은 `FONT_SIZE`로 글자 너비를 측정합니다. 실제 툴팁에 사용되는 크기와 시험의 기대 너비가 달라 의도된 표시 변경도 실패로 판정될 수 있습니다."
     }
   ]
 }
