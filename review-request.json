@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2c26913dedb7636f93def0a3b4f4befd",
+  "request_id": "1625f5f8061e1830e52ffb2dccd7a711",
   "pr_number": 484,
-  "head_sha": "ef338b842b91175db3d5740e4387e617b2a2acaf",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ef338b8`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_window/mod.rs",
-      "line": 608,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 잘못된 색상 코드가 잘려 유효한 다른 색상으로 저장됩니다**\n\n사용자가 `#1122334`처럼 잘못된 색상 코드를 붙여넣으면 입력 칸이 7자까지만 받아 `#112233`으로 자릅니다. 이후 색상 검증은 잘린 값만 확인하므로 원래 입력을 거절하지 않고 사용자가 입력하지 않은 색상을 저장합니다."
-    }
-  ]
+  "head_sha": "99a6ee88d2446e7ea9dcda8245ff54dce21ef123",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `99a6ee8`\n\n이전 P3 지적이 부분적으로 해결됐습니다. `#1122334`는 이제 거절되지만, `#112233` 뒤에 공백 25개와 잘못된 문자를 붙여넣으면 32자 제한이 마지막 문자를 제거하고 나머지 공백도 정리되어 유효한 색상으로 저장될 수 있습니다. 새 지적은 없습니다.",
+  "comments": []
 }
