@@ -498,6 +498,8 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
+        // tooltip: `Hinted`
+        ("crates/app/src/ui/widgets/hover_hint.rs".to_string(), 1),
         // on_click: `Pressable`과 커서 없는 모달 배경 막
         ("crates/app/src/ui/widgets/interaction.rs".to_string(), 1),
         ("crates/app/src/ui/widgets/modal.rs".to_string(), 1),
@@ -506,7 +508,7 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     ];
     assert_eq!(
         found, expected,
-        "only overlay::open_hidden, the on_click owners above, widgets::{{scroll_area_bare, tab_strip, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden, the tooltip and on_click owners above, widgets::{{scroll_area_bare, tab_strip, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 

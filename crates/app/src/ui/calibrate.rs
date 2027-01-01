@@ -508,7 +508,7 @@ impl Render for CalibrateView {
             .flex()
             .flex_col()
             .gap(gap)
-            .px(theme.px(theme::TITLE_INSET, scale))
+            .px(widgets::title_inset(0., theme, scale))
             .py(theme.px(theme::PANEL_PADDING_Y, scale))
             .when_some(reference, |panel, image| {
                 panel

@@ -7,7 +7,7 @@ use super::{
     theme::{self, Theme},
     widgets::{self, ButtonKind, Disable, single_line},
 };
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{Pressable as _, TabPressable as _};
 use crate::{
     copy::{action, display, feature, status},
     session::{Session, SlotSummary, UiNotice},
@@ -286,7 +286,7 @@ impl CharacterSettings {
                 .anchor_scroll(self.slot_switch_anchor.clone())
                 .child(setting_label(
                     display::SLOT_SWITCH,
-                    Some("추적 캐릭터가 레벨업하거나 사망하면 그 캐릭터의 슬롯으로 전환합니다. PoE2에서는 영구 보상을 받을 때도 전환합니다."),
+                    Some(widgets::help_text!("추적 캐릭터가 레벨업하거나 사망하면 그 캐릭터의 슬롯으로 전환합니다. PoE2에서는 영구 보상을 받을 때도 전환합니다.")),
                     theme,
                     scale,
                 ))
@@ -863,7 +863,7 @@ impl CharacterSettings {
                 .debug_selector(|| "character-pob-card".into())
                 .child(info)
                 .when(gems.flatten().is_some(), |card| {
-                    card.child(widgets::tab_stop(
+                    card.child(
                         widgets::settings_control(
                             feature::GEM_PLAN,
                             ButtonKind::Normal,
@@ -871,16 +871,15 @@ impl CharacterSettings {
                             scale,
                         )
                         .debug_selector(|| "character-open-gems".into())
-                        .pressable(
+                        .tab_pressable(
                             "open-gems",
                             true,
+                            cx,
                             cx.listener(|_, _, _, cx| {
                                 cx.emit(CharacterModal::Gems);
                             }),
                         ),
-                        true,
-                        cx,
-                    ))
+                    )
                 })
                 .child(replace)
         } else {
@@ -958,7 +957,7 @@ impl CharacterSettings {
                             row(theme, scale)
                                 .child(setting_label(
                                     feature::CAMPAIGN_BONUSES,
-                                    Some("퀘스트나 보스 보상으로 얻는 영구 보너스입니다. 로그로 확인할 수 없는 보상은 직접 체크하세요."),
+                                    Some(widgets::help_text!("퀘스트나 보스 보상으로 얻는 영구 보너스입니다. 로그로 확인할 수 없는 보상은 직접 체크하세요.")),
                                     theme,
                                     scale,
                                 ))
@@ -972,19 +971,11 @@ impl CharacterSettings {
                             ),
                         )
                         .child(
-                            widgets::tab_stop(
-                                widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
+                            widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
                                     .debug_selector(|| "character-open-bonuses".into())
-                                    .pressable(
-                                        "open-permanent-bonuses",
-                                        true,
-                                        cx.listener(|_, _, _, cx| {
+                                    .tab_pressable("open-permanent-bonuses", true, cx, cx.listener(|_, _, _, cx| {
                                             cx.emit(CharacterModal::PermanentBonuses);
-                                        }),
-                                    ),
-                                true,
-                                cx,
-                            ),
+                                        })),
                         ),
                 )
             });

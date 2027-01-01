@@ -18,7 +18,7 @@ use super::{
     drag_handle::{HandleEvent, HitAreas, drag_area, hit_area},
     icon_set::IconSet,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, HoldConfirm, HoldOwner},
+    widgets::{self, ButtonKind, Hinted as _, HoldConfirm, HoldOwner},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,15 +83,13 @@ fn reset_target(model: &SessionModel) -> (u64, bool) {
 
 struct ResetHint;
 
-impl Render for ResetHint {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl widgets::HoverHint for ResetHint {
+    const OVERLAY: Option<OverlayKind> = Some(OverlayKind::Guide);
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
         let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
-        widgets::panel(theme, scale)
-            .font(theme.font())
+        panel
             .debug_selector(|| "guide-timer-hint".into())
-            .text_size(theme.px(theme::TEXT_SUB, scale))
             .whitespace_nowrap()
             .child(widgets::hint_pair(
                 &[widgets::HintInput::Hold(widgets::MousePart::Right)],
@@ -392,7 +390,7 @@ impl Render for GuidePanel {
                 scale,
             )
             .debug_selector(|| "guide-timer-button".into())
-            .tooltip(|_, cx| cx.new(|_| ResetHint).into())
+            .hover_hint(|_| ResetHint)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |panel, _, _, cx| {

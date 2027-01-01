@@ -1,4 +1,4 @@
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{Hinted as _, Pressable as _};
 use exile_core::input::scene::{Surface, SurfaceKind, TextTarget};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -14,8 +14,8 @@ use exile_core::{
 };
 use exile_platform::hook::TextKey;
 use gpui::{
-    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, Render, ScrollEvent,
-    ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
+    App, AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, Render,
+    ScrollEvent, ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
@@ -541,7 +541,11 @@ impl Render for AnointsView {
         let empty = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
             Some(self.recipe_status.label())
         } else {
-            rows.is_empty().then(|| "조건에 맞는 조합 없음".to_owned())
+            rows.is_empty().then(|| {
+                widgets::empty_label!("조건에 맞는 조합 없음")
+                    .text()
+                    .to_owned()
+            })
         };
         let count = empty.is_none().then(|| format!("조합 {}개", rows.len()));
         let results = div()
@@ -552,7 +556,7 @@ impl Render for AnointsView {
             .flex_1()
             .pr(theme::px(widgets::TRACK_WIDTH, scale))
             .children(empty.map(|empty| {
-                widgets::empty_state(empty.clone(), theme, scale)
+                widgets::empty_status(empty.clone(), theme, scale)
                     .text_size(theme.px(theme::FONT_SIZE, scale))
                     .debug_selector(move || format!("anoints-result-status:{empty}"))
             }))
@@ -624,7 +628,7 @@ impl Render for AnointsView {
             .flex()
             .flex_col()
             .flex_1()
-            .px(theme.px(theme::TITLE_INSET, scale))
+            .px(widgets::title_inset(0., theme, scale))
             .py(theme.px(12., scale))
             .gap(theme.px(7., scale))
             .text_size(theme.px(theme::TEXT_SUB, scale))
@@ -733,10 +737,10 @@ struct StockHint {
     stock: Option<(Entity<AnointsView>, usize)>,
 }
 
-impl Render for StockHint {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
+impl widgets::HoverHint for StockHint {
+    const OVERLAY: Option<OverlayKind> = Some(OverlayKind::Anoints);
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, cx: &mut App) -> Div {
         let count = self
             .stock
             .as_ref()
@@ -751,14 +755,12 @@ impl Render for StockHint {
             "anoints-stock-hint-locked".into()
         };
         let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
-        widgets::panel_frame(theme, scale)
-            .font(theme.font())
+        panel
             .px(unit * theme::PADDING)
             .py(unit * theme::PANEL_PADDING_Y)
             .line_height(unit * theme::LINE_HEIGHT)
             .text_size(unit * theme::TEXT_SUB)
             .bg(theme.colors.settings_chrome)
-            .text_color(theme.colors.text)
             .whitespace_nowrap()
             .debug_selector(move || selector.clone())
             .child(label)
@@ -825,12 +827,9 @@ impl Render for StockStrip {
                     .when(!writable || width > cell_width, |cell| {
                         let name = name.clone();
                         let stock = writable.then(|| (self.anoints.clone(), tier));
-                        cell.tooltip(move |_, cx| {
-                            cx.new(|_| StockHint {
-                                name: name.clone(),
-                                stock: stock.clone(),
-                            })
-                            .into()
+                        cell.hover_hint(move |_| StockHint {
+                            name: name.clone(),
+                            stock: stock.clone(),
                         })
                     })
                     .debug_selector(move || format!("anoints-stock-{tier}:{count}"))

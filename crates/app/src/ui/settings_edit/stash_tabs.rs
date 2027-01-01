@@ -9,7 +9,7 @@ use crate::ui::{
     settings_window::SettingsEvent,
     text_input::TextInput,
     theme::Theme,
-    widgets::{self, ButtonKind, Pressable as _},
+    widgets::{self, ButtonKind, Pressable as _, TabPressable as _},
 };
 use exile_core::{
     game::Game,
@@ -257,6 +257,20 @@ impl StashTabs {
         )
     }
 
+    fn restore_last_valid_range(&self, index: usize, cx: &mut Context<Self>) {
+        let text = self
+            .last_profile(index)
+            .as_ref()
+            .map(ProfileText::of)
+            .filter(|text| text.parse().is_some())
+            .unwrap_or_default();
+        for input in self.inputs.iter().filter(|i| i.index == index) {
+            input
+                .entity
+                .update(cx, |entity, cx| entity.set_text(text.get(input.field), cx));
+        }
+    }
+
     /// 단위 하나를 고르는 단추. `None`은 프로필을 끈다. 화폐는 그림으로, 그림이 없는 옛 데이터
     /// 팩에서는 이름으로 보인다.
     fn unit_choice(
@@ -281,42 +295,27 @@ impl StashTabs {
         let id = format!("stash-unit-{}-{name}", index + 1);
         let selector = format!("{id}:{selected}");
         let text = if icon.is_some() { "" } else { label };
-        widgets::tab_stop(
-            widgets::joined_cell(
-                text,
-                selected,
-                true,
-                widgets::Surface::Settings,
-                theme,
-                scale,
-            )
-            // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
-            .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
-            .debug_selector(move || selector)
-            .pressable(
-                SharedString::from(id),
-                true,
-                cx.listener(move |view, _, _, cx| {
-                    view.units[index] = unit;
-                    // 끄면 범위를 고칠 수 없다. 마지막 값도 잘못된 경우에만 두 칸을 비운다.
-                    if unit.is_none() && view.text(index, cx).parse().is_none() {
-                        let text = view
-                            .last_profile(index)
-                            .as_ref()
-                            .map(ProfileText::of)
-                            .filter(|text| text.parse().is_some())
-                            .unwrap_or_default();
-                        for input in view.inputs.iter().filter(|i| i.index == index) {
-                            input.entity.update(cx, |entity, cx| {
-                                entity.set_text(text.get(input.field), cx)
-                            });
-                        }
-                    }
-                    view.profile_typed(index, cx);
-                }),
-            ),
+        widgets::joined_cell(
+            text,
+            selected,
+            true,
+            widgets::Surface::Settings,
+            theme,
+            scale,
+        )
+        .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
+        .debug_selector(move || selector)
+        .tab_pressable(
+            SharedString::from(id),
             true,
             cx,
+            cx.listener(move |view, _, _, cx| {
+                view.units[index] = unit;
+                if unit.is_none() && view.text(index, cx).parse().is_none() {
+                    view.restore_last_valid_range(index, cx);
+                }
+                view.profile_typed(index, cx);
+            }),
         )
     }
 
@@ -503,7 +502,7 @@ impl StashTabs {
                 );
                 tab_rows.push(Self::row(
                     "칸 간격 (px)",
-                    Some(SettingHint::Text("간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다.")),
+                    Some(SettingHint::Text(widgets::help_text!("간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다."))),
                     div()
                         .flex()
                         .items_center()

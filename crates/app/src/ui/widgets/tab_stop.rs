@@ -5,11 +5,14 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, Div, ElementId, FocusHandle, Global, Pixels, Role, Stateful, Window, canvas,
-    prelude::*, transparent_black,
+    App, Bounds, ClickEvent, Div, ElementId, FocusHandle, Global, Pixels, Role, Stateful, Window,
+    canvas, prelude::*, transparent_black,
 };
 
-use super::super::theme::{self, Theme};
+use super::{
+    super::theme::{self, Theme},
+    Pressable,
+};
 
 pub(crate) struct TabStops {
     focus_after_press: FocusHandle,
@@ -109,6 +112,28 @@ pub(crate) fn tab_stop(button: Stateful<Div>, enabled: bool, cx: &App) -> Statef
             .absolute()
             .inset_0(),
         )
+}
+
+pub(crate) trait TabPressable {
+    fn tab_pressable(
+        self,
+        id: impl Into<ElementId>,
+        enabled: bool,
+        cx: &App,
+        action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div>;
+}
+
+impl TabPressable for Div {
+    fn tab_pressable(
+        self,
+        id: impl Into<ElementId>,
+        enabled: bool,
+        cx: &App,
+        action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        tab_stop(self.pressable(id, enabled, action), enabled, cx)
+    }
 }
 
 pub(crate) fn framed_tab_stop(

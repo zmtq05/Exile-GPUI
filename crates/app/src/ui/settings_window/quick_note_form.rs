@@ -11,7 +11,7 @@ use crate::{
         notepad::QolModel,
         text_input::{FieldNote, TextInput, TextInputEvent},
         theme::{SETTINGS_GAP, Theme},
-        widgets::ButtonKind,
+        widgets::{self, ButtonKind},
     },
 };
 
@@ -106,7 +106,7 @@ impl Render for QuickNoteForm {
                             Self::show,
                         )
                         .capture_any_mouse_down(guard_paste(cx, |form| [form.input()])),
-                        "퀵메모는 앱을 재시작하면 사라집니다.",
+                        widgets::help_text!("퀵메모는 앱을 재시작하면 사라집니다."),
                     ))
                     .child(page_button(
                         "qol-clear-quick-note",

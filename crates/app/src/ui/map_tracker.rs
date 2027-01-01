@@ -1,4 +1,4 @@
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{Hinted as _, Pressable as _};
 use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{cell::Cell, rc::Rc, sync::Arc, time::SystemTime};
 
@@ -92,12 +92,12 @@ impl HistoryFilters {
             && (!self.same_map || area == Some(run.area_id.as_str()))
     }
 
-    fn empty_message(self) -> &'static str {
+    fn empty_message(self) -> widgets::EmptyLabel {
         match (self.deaths_only, self.notes_only, self.same_map) {
-            (true, false, false) => "사망 기록 없음",
-            (false, true, false) => "메모가 있는 기록 없음",
-            (false, false, true) => "같은 맵 기록 없음",
-            _ => "조건에 맞는 기록 없음",
+            (true, false, false) => widgets::empty_label!("사망 기록 없음"),
+            (false, true, false) => widgets::empty_label!("메모가 있는 기록 없음"),
+            (false, false, true) => widgets::empty_label!("같은 맵 기록 없음"),
+            _ => widgets::empty_label!("조건에 맞는 기록 없음"),
         }
     }
 }
@@ -505,8 +505,8 @@ fn clock_block(game: Game, snapshot: &MapTrackerSnapshot, theme: &Theme, scale: 
             .min_h(theme.px(CLOCK_HEIGHT + 2. * theme::LINE_HEIGHT, scale))
             .debug_selector(|| "map-tracker-empty-current".into())
             .child(widgets::empty_state_with_hint(
-                "진행 중인 맵 없음",
-                "맵에 들어가면 시간 측정을 시작합니다",
+                widgets::empty_label!("진행 중인 맵 없음"),
+                widgets::overlay_line!("맵에 들어가면 시간 측정을 시작합니다"),
                 theme,
                 scale,
             ));
@@ -828,10 +828,11 @@ struct RunTooltip {
     summary: SharedString,
 }
 
-impl Render for RunTooltip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl widgets::HoverHint for RunTooltip {
+    const OVERLAY: Option<OverlayKind> = Some(OverlayKind::MapTracker);
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
         let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapTracker);
         let viewport = window.viewport_size();
         let width = viewport.width.min(theme.px(360., scale));
         let clearance = theme.px(RUN_HEIGHT, scale);
@@ -844,12 +845,10 @@ impl Render for RunTooltip {
             .saturating_sub(1 + usize::from(self.time.is_some()))
             .max(1);
         div().py(clearance).child(
-            widgets::panel(theme, scale)
+            panel
                 .debug_selector(|| "map-run-tooltip".into())
-                .font(theme.font())
                 .bg(theme.colors.background)
                 .gap_0()
-                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .w(width)
                 .child(
                     div()
@@ -895,16 +894,13 @@ fn run_row(
     div()
         .debug_selector(move || format!("map-tracker-run-{idx}"))
         .id(format!("map-run-{idx}-{}-{}", run.started_at, run.area_id))
-        .tooltip({
+        .hover_hint({
             let name = name.clone();
             let summary = summary.clone();
-            move |_, cx| {
-                cx.new(|_| RunTooltip {
-                    name: name.clone(),
-                    time: run_time_label(&started_at),
-                    summary: summary.clone(),
-                })
-                .into()
+            move |_| RunTooltip {
+                name: name.clone(),
+                time: run_time_label(&started_at),
+                summary: summary.clone(),
             }
         })
         .flex()
@@ -1324,7 +1320,7 @@ impl Render for MapTrackerView {
                 |body| body.child(map_stat_header(theme, scale)),
             )
             .pb(theme.px(6., scale))
-            .px(theme.px(theme::TITLE_INSET, scale))
+            .px(widgets::title_inset(0., theme, scale))
             .border_b(theme::border_width(scale))
             .border_color(theme.colors.line_strong);
         let top = widgets::scroll_area(
@@ -1338,11 +1334,11 @@ impl Render for MapTrackerView {
         let theme = &history_theme;
         let no_runs_yet = || {
             widgets::empty_state_with_hint(
-                "완료된 맵 기록 없음",
+                widgets::empty_label!("완료된 맵 기록 없음"),
                 if self.snapshot.current.is_some() {
-                    "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요"
+                    widgets::overlay_line!("다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요")
                 } else {
-                    "첫 맵을 완료하면 기록이 표시됩니다"
+                    widgets::overlay_line!("첫 맵을 완료하면 기록이 표시됩니다")
                 },
                 theme,
                 scale,

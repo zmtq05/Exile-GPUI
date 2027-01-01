@@ -297,10 +297,10 @@ fn empty_state_and_hint_keep_korean_words_whole_without_leaking_joiner_into_sele
         div()
             .flex()
             .flex_col()
-            .child(div().w(main_w).child(empty_state(SAMPLE, theme, scale)))
+            .child(div().w(main_w).child(empty_status(SAMPLE, theme, scale)))
             .child(div().w(hint_w).child(empty_state_with_hint(
-                "비어 있음",
-                HINT_SAMPLE,
+                empty_label!("기록 없음"),
+                overlay_line!(HINT_SAMPLE),
                 theme,
                 scale,
             )))
@@ -308,7 +308,7 @@ fn empty_state_and_hint_keep_korean_words_whole_without_leaking_joiner_into_sele
     // debug_selector에 WORD_JOINER가 섞이면 원문으로 찾을 수 없다.
     let main_bounds = cx
         .debug_bounds(SAMPLE)
-        .expect("empty_state debug_selector는 원문을 유지해야 한다");
+        .expect("empty_status debug_selector는 원문을 유지해야 한다");
     let hint_bounds = cx
         .debug_bounds(HINT_SAMPLE)
         .expect("empty_state_with_hint debug_selector는 원문을 유지해야 한다");

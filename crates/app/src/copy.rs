@@ -27,6 +27,8 @@
 use exile_core::game::Game;
 use exile_core::settings::OverlayKind;
 
+use crate::ui::widgets::{HelpText, help_text};
+
 /// 기능 이름. core와 함께 쓰는 이름은 `exile_core::names`에 있다.
 pub(crate) mod feature {
     pub use exile_core::names::*;
@@ -65,10 +67,10 @@ pub(crate) mod display {
 }
 
 /// 창 묶음이 함께 바꾸는 창들.
-pub fn scope_help(kind: OverlayKind) -> Option<&'static str> {
+pub fn scope_help(kind: OverlayKind) -> Option<HelpText> {
     match kind {
-        OverlayKind::ItemMenu => Some("퀵메뉴, 젬 링크, 채팅 명령 메뉴에도 적용"),
-        OverlayKind::Guide => Some("슬롯 선택, 이미지 가이드, 지역 배치도에도 적용"),
+        OverlayKind::ItemMenu => Some(help_text!("퀵메뉴, 젬 링크, 채팅 명령 메뉴에도 적용")),
+        OverlayKind::Guide => Some(help_text!("슬롯 선택, 이미지 가이드, 지역 배치도에도 적용")),
         OverlayKind::PobNotes
         | OverlayKind::Notepad
         | OverlayKind::Search

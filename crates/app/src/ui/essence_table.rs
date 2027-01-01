@@ -242,7 +242,7 @@ impl Render for EssenceTableView {
                     "essence-table",
                     widgets::OverlayScrollbar::InGutter,
                 )
-                .padding(4., 4., 4.)
+                .frame_padding(4., 4., 4.)
                 .extra_gutter(),
             ),
             None,

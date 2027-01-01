@@ -13,19 +13,22 @@ use crate::{
     session::NoticeLevel,
     ui::{
         theme::{self, Theme},
-        widgets,
+        widgets::{self, HelpText},
     },
 };
 
-const CONFIGURED_PACK_HINT: &str = "지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다.";
-const AUTO_RESTART_HELP: &str = "새 앱 버전이나 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 재시작합니다. 끄면 알림이나 이 화면에서 직접 재시작할 수 있습니다.";
+const CONFIGURED_PACK_HINT: HelpText =
+    HelpText::new("지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다.");
+const AUTO_RESTART_HELP: HelpText = HelpText::new(
+    "새 앱 버전이나 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 재시작합니다. 끄면 알림이나 이 화면에서 직접 재시작할 수 있습니다.",
+);
 
 /// 앱과 데이터 팩의 진행 상황을 같은 모양으로 보인다.
 struct UpdateRow {
     /// 화면 검사가 쓰는 이름의 앞부분.
     id: &'static str,
     label: &'static str,
-    help: &'static str,
+    help: HelpText,
     status: UpdateText,
     failed: bool,
     cancel: Option<&'static str>,
@@ -65,9 +68,13 @@ impl SettingsWindow {
             id: "settings-app-update",
             label: "앱 업데이트",
             help: if self.live(cx).app.datapack_auto_restart {
-                "새 앱 버전을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
+                widgets::help_text!(
+                    "새 앱 버전을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
+                )
             } else {
-                "새 앱 버전을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+                widgets::help_text!(
+                    "새 앱 버전을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+                )
             },
             status: state.text(),
             failed: matches!(
@@ -100,9 +107,13 @@ impl SettingsWindow {
             help: if configured {
                 CONFIGURED_PACK_HINT
             } else if self.live(cx).app.datapack_auto_restart {
-                "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
+                widgets::help_text!(
+                    "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
+                )
             } else {
-                "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+                widgets::help_text!(
+                    "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+                )
             },
             status: if configured && let UpdateState::Ready { patch } = state {
                 UpdateText::Message(format!(
@@ -196,7 +207,7 @@ impl SettingsWindow {
             } else if self.has_unsaved_notes(cx) {
                 "메모를 저장한 뒤 재시작하세요."
             } else if update.configured_pack {
-                CONFIGURED_PACK_HINT
+                CONFIGURED_PACK_HINT.text()
             } else if model.running().needs_restart(self.edits.pending.pending()) {
                 "아래 ‘재시작해서 적용’을 누르면 함께 적용됩니다."
             } else {

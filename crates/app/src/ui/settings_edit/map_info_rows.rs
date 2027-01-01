@@ -164,7 +164,7 @@ impl SettingsWindow {
                 ModDanger::Info => (status::RISK_INFO, theme.colors.info_text),
                 ModDanger::Safe => (status::RISK_SAFE, theme.colors.muted_text),
             };
-            Self::bind_button(
+            Self::bind_press(
                 div()
                     .relative()
                     .flex()
@@ -251,7 +251,7 @@ impl SettingsWindow {
             .gap(gap)
             .when(empty, |list| {
                 list.child(
-                    widgets::empty_state(status::NO_RESULTS, theme, scale)
+                    widgets::empty_state(widgets::empty_label!(status::NO_RESULTS), theme, scale)
                         .py_0()
                         .text_left()
                         .text_color(theme.colors.muted_text)

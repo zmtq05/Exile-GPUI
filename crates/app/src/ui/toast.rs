@@ -1007,7 +1007,18 @@ fn pob_detail_line(
 }
 
 fn opens_browser(action: NoticeAction) -> bool {
-    action == NoticeAction::OpenReleases
+    match action {
+        NoticeAction::OpenReleases => true,
+        NoticeAction::GuideCopy(_)
+        | NoticeAction::RestartToUpdate
+        | NoticeAction::DismissUpdate
+        | NoticeAction::OpenSlotSelect
+        | NoticeAction::OpenAdvancedSettings
+        | NoticeAction::OpenRegexSettings
+        | NoticeAction::DismissMissingPob
+        | NoticeAction::ResetBrokenGuide
+        | NoticeAction::DismissGuideError => false,
+    }
 }
 
 fn action_button_kind(action: NoticeAction) -> ButtonKind {

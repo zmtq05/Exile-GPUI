@@ -124,7 +124,9 @@ impl SettingsWindow {
         if !self.rune_debug_available(cx) {
             return self.setting_label(
                 "문제 해결 모드",
-                Some("현재 스마트키로는 진단을 열 수 없습니다. 스마트키를 변경하세요."),
+                Some(widgets::help_text!(
+                    "현재 스마트키로는 진단을 열 수 없습니다. 스마트키를 변경하세요."
+                )),
                 theme,
                 scale,
             );

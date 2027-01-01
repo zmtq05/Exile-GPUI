@@ -13,7 +13,7 @@ use super::{
 use crate::copy::{overlay_name, scope_help};
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, Pressable as _},
+    widgets::{self, Pressable as _, TabPressable as _},
 };
 
 /// 전체 값 하나와 창별 값을 함께 두는 설정.
@@ -226,7 +226,7 @@ impl SettingsWindow {
             let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
             let drawn = bounds.clone();
             let id = "settings-window-add";
-            widgets::settings_card_row(theme, scale).child(widgets::tab_stop(
+            widgets::settings_card_row(theme, scale).child(
                 widgets::settings_add("창 추가", true, theme, scale)
                     .relative()
                     .child(
@@ -235,17 +235,16 @@ impl SettingsWindow {
                             .inset_0(),
                     )
                     .debug_selector(move || id.into())
-                    .pressable(
+                    .tab_pressable(
                         id,
                         true,
+                        cx,
                         cx.listener(move |this, _, window, cx| {
                             let position = bounds.get().bottom_left();
                             this.open_menu(MenuTarget::AddWindow, position, window, cx);
                         }),
                     ),
-                true,
-                cx,
-            ))
+            )
         });
         let rows = header.into_iter().chain(rows).chain(add);
         let card = if layout == Layout::Table {
@@ -268,7 +267,6 @@ impl SettingsWindow {
             cx,
             move |this, cx| this.remove_window_row(kind, cx),
         );
-        let remove = widgets::tab_stop(remove, true, cx);
         let name = self
             .setting_label(
                 overlay_name(kind, self.game()),

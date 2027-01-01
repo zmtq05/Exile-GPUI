@@ -731,13 +731,13 @@ impl Render for MapInfoView {
                     widgets::OverlayScrollbar::InGutter,
                 )
                 .top(top)
-                .padding(theme::TITLE_INSET, 0., 0.);
+                .align_to_title(0., 0., 0.);
                 widgets::OverlayBody::Scroll(scroll)
             } else {
                 widgets::OverlayBody::Fixed(
                     top.flex_1()
                         .min_h_0()
-                        .px(theme.px(theme::TITLE_INSET, scale)),
+                        .px(widgets::title_inset(0., theme, scale)),
                 )
             };
 

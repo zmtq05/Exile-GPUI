@@ -234,9 +234,9 @@ impl NoteEditor {
         let (label, help, slug) = match target {
             ColorUse::Text => (
                 "글자색",
-                Some(
-                    "색을 누르면 선택한 글자의 색이 바뀝니다. 선택하지 않으면 커서 위치부터 적용됩니다.",
-                ),
+                Some(widgets::help_text!(
+                    "색을 누르면 선택한 글자의 색이 바뀝니다. 선택하지 않으면 커서 위치부터 적용됩니다."
+                )),
                 "text",
             ),
             ColorUse::Background => ("배경색", None, "bg"),
@@ -392,7 +392,9 @@ impl NoteEditor {
                     .when(!writing, |field| {
                         with_help(
                             field,
-                            "한 줄에 #만 쓰면 페이지가 나뉩니다. 메모 위에서 휠로 넘기세요.",
+                            widgets::help_text!(
+                                "한 줄에 #만 쓰면 페이지가 나뉩니다. 메모 위에서 휠로 넘기세요."
+                            ),
                         )
                     })
                     .debug_selector(|| {

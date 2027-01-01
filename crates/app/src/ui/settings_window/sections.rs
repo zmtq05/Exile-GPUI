@@ -45,22 +45,18 @@ impl SettingsWindow {
     where
         Open: FnOnce() -> Result<(), String> + Send + 'static,
     {
-        widgets::tab_stop(
-            Self::bind_button(
-                widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
-                    .self_start()
-                    .debug_selector(move || id.into()),
-                id,
-                true,
-                ButtonPress::Action,
-                cx,
-                move |this, cx| {
-                    let open = prepare(this, cx);
-                    this.run_shortcut(label, open, cx);
-                },
-            ),
+        Self::bind_button(
+            widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
+                .self_start()
+                .debug_selector(move || id.into()),
+            id,
             true,
+            ButtonPress::Action,
             cx,
+            move |this, cx| {
+                let open = prepare(this, cx);
+                this.run_shortcut(label, open, cx);
+            },
         )
     }
 
@@ -100,18 +96,14 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let button = |label: &'static str, id: &'static str, import: bool, help| {
             with_help(
-                widgets::tab_stop(
-                    Self::bind_button(
-                        widgets::settings_control(label, ButtonKind::Normal, theme, scale)
-                            .debug_selector(move || id.into()),
-                        id,
-                        true,
-                        ButtonPress::Action,
-                        cx,
-                        move |this, cx| this.transfer_guide(import, cx),
-                    ),
+                Self::bind_button(
+                    widgets::settings_control(label, ButtonKind::Normal, theme, scale)
+                        .debug_selector(move || id.into()),
+                    id,
                     true,
+                    ButtonPress::Action,
                     cx,
+                    move |this, cx| this.transfer_guide(import, cx),
                 ),
                 help,
             )
@@ -125,13 +117,15 @@ impl SettingsWindow {
                     GUIDE_EXPORT,
                     "settings-guide-export",
                     false,
-                    "현재 가이드 전체를 복사합니다.",
+                    widgets::help_text!("현재 가이드 전체를 복사합니다."),
                 ))
                 .child(button(
                     GUIDE_IMPORT,
                     "settings-guide-import",
                     true,
-                    "가이드를 검사해 저장합니다. 덮어쓸 파일만 backup 폴더에 복사합니다.",
+                    widgets::help_text!(
+                        "가이드를 검사해 저장합니다. 덮어쓸 파일만 backup 폴더에 복사합니다."
+                    ),
                 ))
                 .children(self.guide_transfer_done.clone().map(|done| {
                     widgets::settings_field_message(
@@ -272,7 +266,7 @@ impl SettingsWindow {
         } else {
             ("poe2.re", "https://poe2.re", "poe2.re 열기")
         };
-        Self::bind_button(
+        Self::bind_press(
             widgets::settings_control(site, ButtonKind::Quiet, theme, scale)
                 .h(theme.px(22., scale))
                 .px(theme.px(4., scale))
@@ -398,25 +392,21 @@ impl SettingsWindow {
         let selected = self.live(cx).ui.theme_preset;
         let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale).children(
             ThemePreset::ALL.map(|preset| {
-                widgets::tab_stop(
-                    Self::bind_button(
-                        widgets::joined_cell(
-                            display::preset_name(preset),
-                            preset == selected,
-                            true,
-                            widgets::Surface::Settings,
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(move || format!("settings-theme-{}", preset.token())),
-                        preset.token(),
+                Self::bind_button(
+                    widgets::joined_cell(
+                        display::preset_name(preset),
+                        preset == selected,
                         true,
-                        ButtonPress::Action,
-                        cx,
-                        move |this, cx| this.update_live(cx, |live| live.ui.theme_preset = preset),
-                    ),
+                        widgets::Surface::Settings,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(move || format!("settings-theme-{}", preset.token())),
+                    preset.token(),
                     true,
+                    ButtonPress::Action,
                     cx,
+                    move |this, cx| this.update_live(cx, |live| live.ui.theme_preset = preset),
                 )
             }),
         );
@@ -424,7 +414,9 @@ impl SettingsWindow {
             widgets::settings_single_row(theme, scale)
                 .child(plain_setting_label(
                     display::THEME,
-                    Some("설정 창과 오버레이의 색과 모서리 모양을 함께 바꿉니다."),
+                    Some(widgets::help_text!(
+                        "설정 창과 오버레이의 색과 모서리 모양을 함께 바꿉니다."
+                    )),
                 ))
                 .child(choices),
         );
@@ -445,8 +437,11 @@ impl SettingsWindow {
                         .items_center()
                         .gap(theme.px(8., scale))
                         .child(
-                            plain_setting_label("글자 크기", Some("오버레이 전체에 적용"))
-                                .flex_shrink_0(),
+                            plain_setting_label(
+                                "글자 크기",
+                                Some(widgets::help_text!("오버레이 전체에 적용")),
+                            )
+                            .flex_shrink_0(),
                         )
                         .when(!self.size_error, |row| {
                             row.child(
@@ -636,11 +631,11 @@ impl SettingsWindow {
                 scale,
                 cx,
             ),
-            "캠페인 완료 시간 CSV를 확인하거나 백업하세요. 완료 기록이 없으면 파일이 없을 수 있습니다.",
+            widgets::help_text!("캠페인 완료 시간 CSV를 확인하거나 백업하세요. 완료 기록이 없으면 파일이 없을 수 있습니다."),
         ));
         let map_runs = widgets::settings_card_row(theme, scale).child(with_help(
             self.open_map_runs_shortcut("settings-open-advanced-map-runs", scale, cx),
-            "맵 완료 기록 CSV를 확인하거나 백업하세요. 완료 기록이 없으면 파일이 없을 수 있습니다.",
+            widgets::help_text!("맵 완료 기록 CSV를 확인하거나 백업하세요. 완료 기록이 없으면 파일이 없을 수 있습니다."),
         ));
         let copy_label = "진단 정보 복사";
         let copied = self.diagnostics_feedback.copied();
@@ -662,23 +657,19 @@ impl SettingsWindow {
                         .when(copied, |done| {
                             done.debug_selector(|| "settings-copy-diagnostics-done".into())
                         })
-                        .child(widgets::tab_stop(
-                            Self::bind_button(
-                                widgets::settings_control_content(
-                                    feedback,
-                                    ButtonKind::Normal,
-                                    theme,
-                                    scale,
-                                )
-                                .debug_selector(|| "settings-copy-diagnostics".into()),
-                                "settings-copy-diagnostics",
-                                true,
-                                ButtonPress::Action,
-                                cx,
-                                Self::copy_diagnostics,
-                            ),
+                        .child(Self::bind_button(
+                            widgets::settings_control_content(
+                                feedback,
+                                ButtonKind::Normal,
+                                theme,
+                                scale,
+                            )
+                            .debug_selector(|| "settings-copy-diagnostics".into()),
+                            "settings-copy-diagnostics",
                             true,
+                            ButtonPress::Action,
                             cx,
+                            Self::copy_diagnostics,
                         )),
                 )
                 .when(self.diagnostics_feedback.failed(), |row| {
@@ -817,7 +808,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let ready = !self.feature_is_off(SettingsSection::Guide) && !self.is_applying(cx);
         let toggle_row = |field, label, checked, id: &'static str, edit: fn(&mut LiveSettings)| {
-            let switch = Self::bind_button(
+            let switch = Self::bind_press(
                 widgets::settings_toggle(checked, theme, scale).debug_selector(move || id.into()),
                 id,
                 ready,
@@ -836,7 +827,9 @@ impl SettingsWindow {
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
                     "자동 숨김",
-                    Some("0초로 설정하면 자동으로 숨기지 않습니다."),
+                    Some(widgets::help_text!(
+                        "0초로 설정하면 자동으로 숨기지 않습니다."
+                    )),
                     theme,
                     scale,
                 ))

@@ -15,14 +15,18 @@
 //! - [`clipboard`]: 복사하고 결과를 보이는 상태(`CopyFeedback`)
 //! - [`rich_text`]: 한글 문장(`sentence`), 가이드 한 줄(`rich_line`), 줄바꿈 지우기(`single_line`)
 //! - [`interaction`]: 누를 수 있는 것(`Pressable`)
+//! - [`hover_hint`]: 툴팁(`HoverHint`, `Hinted`)
+//! - [`checked_text`]: 끝맺음을 컴파일할 때 확인하는 문구(`empty_label!`, `overlay_line!`, `help_text!`)
 //!
 //! 색, 글자 크기, 여백, 기호는 [`super::theme`]에, 공용 문구는 `crate::copy`에 있다.
 
+mod checked_text;
 mod clipboard;
 mod controls;
 mod disabled;
 mod hold_confirm;
 mod hold_outline;
+mod hover_hint;
 mod icons;
 mod input;
 mod input_hint;
@@ -44,8 +48,10 @@ pub use hold_confirm::*;
 pub use interaction::Pressable;
 pub use panel::*;
 
+pub(crate) use checked_text::*;
 pub(crate) use clipboard::*;
 pub(crate) use disabled::{Disable, dimmed};
+pub(crate) use hover_hint::*;
 pub(crate) use icons::*;
 pub(crate) use input::*;
 pub(crate) use input_hint::*;

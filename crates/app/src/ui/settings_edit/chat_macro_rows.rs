@@ -74,7 +74,7 @@ impl SettingsWindow {
                 .id(("unassigned-command", index))
                 .child(self.setting_label(
                     "묶음을 찾지 못한 명령",
-                    Some("묶음이 바뀌었습니다. 아래 명령을 잘라내 원하는 묶음으로 옮기거나 지우세요."),
+                    Some(widgets::help_text!("묶음이 바뀌었습니다. 아래 명령을 잘라내 원하는 묶음으로 옮기거나 지우세요.")),
                     theme,
                     scale,
                 ))

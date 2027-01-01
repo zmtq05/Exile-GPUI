@@ -5,7 +5,7 @@ use crate::copy::status;
 use crate::session::NoticeLevel;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, Pressable as _},
+    widgets::{self, Pressable as _, TabPressable as _},
 };
 
 const SAMPLE: &str = "가 Aa";
@@ -102,21 +102,18 @@ impl SettingsWindow {
 
     pub(super) fn font_dropdown(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let button = widgets::tab_stop(
-            widgets::select_box(
-                self.live(cx).ui.font_family.clone(),
-                Some(self.font_list_open),
-                theme,
-                scale,
-            )
-            .debug_selector(|| "settings-font-select".into())
-            .pressable(
-                "settings-font-select",
-                true,
-                cx.listener(|this, _, window, cx| this.open_font_list(window, cx)),
-            ),
+        let button = widgets::select_box(
+            self.live(cx).ui.font_family.clone(),
+            Some(self.font_list_open),
+            theme,
+            scale,
+        )
+        .debug_selector(|| "settings-font-select".into())
+        .tab_pressable(
+            "settings-font-select",
             true,
             cx,
+            cx.listener(|this, _, window, cx| this.open_font_list(window, cx)),
         );
         let panel = self
             .font_list_open
@@ -128,7 +125,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let row_height = theme.px(30., scale);
         let list = if self.filtered_fonts.is_empty() {
-            widgets::empty_state(status::NO_RESULTS, theme, scale)
+            widgets::empty_state(widgets::empty_label!(status::NO_RESULTS), theme, scale)
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {

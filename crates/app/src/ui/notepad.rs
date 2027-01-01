@@ -1,4 +1,4 @@
-use crate::ui::widgets::{HintInput, Pressable as _};
+use crate::ui::widgets::{HintInput, Hinted as _, Pressable as _};
 use exile_core::input::scene::{Surface, SurfaceId, SurfaceKind};
 use std::{
     cell::RefCell,
@@ -727,11 +727,11 @@ const DRAFT_CELLS: [DraftCell; 5] = [
 /// 단추나 실행 중인 행에서 잘린 타이머 이름 전체.
 struct TimerHint(SharedString);
 
-impl Render for TimerHint {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl widgets::HoverHint for TimerHint {
+    const OVERLAY: Option<OverlayKind> = Some(OverlayKind::Notepad);
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
         let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
-        // 툴팁은 창의 뿌리 바깥에 그려져 글꼴을 물려받지 않는다.
         let text = super::keep_all::keep_all(&self.0);
         let mut run = window.text_style().to_run(text.len());
         run.font = theme.font();
@@ -741,9 +741,7 @@ impl Render for TimerHint {
             .width;
         let inset = theme.px(theme::PADDING, scale) + theme::border_width(scale);
         let width = window.viewport_size().width;
-        widgets::panel(theme, scale)
-            .font(theme.font())
-            .text_size(theme.px(theme::TEXT_SUB, scale))
+        panel
             .when_else(
                 text_width + inset * 2. > width,
                 |panel| panel.w(width),
@@ -931,10 +929,10 @@ impl Render for AlarmView {
                             this.start_saved(&saved, cx);
                         }),
                     )
-                    .tooltip({
+                    .hover_hint({
                         let hint: SharedString =
                             format!("{} {}", timer.name, duration_label(secs)).into();
-                        move |_, cx| cx.new(|_| TimerHint(hint.clone())).into()
+                        move |_| TimerHint(hint.clone())
                     })
                     .debug_selector(move || selector)
             })
@@ -1160,7 +1158,7 @@ impl Render for AlarmView {
                                 .text_color(theme.colors.muted_text)
                                 .debug_selector(|| format!("alarm-label-{id}:{label}"))
                                 .child(label.clone())
-                                .tooltip(move |_, cx| cx.new(|_| TimerHint(label.clone())).into()),
+                                .hover_hint(move |_| TimerHint(label.clone())),
                         )
                         .when(repeating, |row| {
                             row.child(state(
@@ -1252,7 +1250,7 @@ impl Render for AlarmView {
             .flex()
             .flex_col()
             .gap(theme.px(6., scale))
-            .px(theme.px(theme::TITLE_INSET, scale))
+            .px(widgets::title_inset(0., theme, scale))
             .py(theme.px(10., scale))
             .when_else(
                 has_timers,
@@ -1272,7 +1270,10 @@ impl Render for AlarmView {
                         div()
                             .flex_shrink_0()
                             .text_color(theme.colors.muted_text)
-                            .child("설정 > 알람에서 타이머를 추가하세요"),
+                            .child(
+                                widgets::overlay_line!("설정 > 알람에서 타이머를 추가하세요")
+                                    .text(),
+                            ),
                     )
                 },
             )
@@ -1294,11 +1295,13 @@ impl Render for AlarmView {
                         active == 0,
                         |section| {
                             section.child(widgets::empty_state_with_hint(
-                                "진행 중인 알람 없음",
+                                widgets::empty_label!("진행 중인 알람 없음"),
                                 if read_only {
-                                    "알람 파일을 저장할 수 없어 새로 시작할 수 없습니다"
+                                    widgets::overlay_line!(
+                                        "알람 파일을 저장할 수 없어 새로 시작할 수 없습니다"
+                                    )
                                 } else {
-                                    "위 버튼을 누르면 바로 시작합니다"
+                                    widgets::overlay_line!("위 버튼을 누르면 바로 시작합니다")
                                 },
                                 theme,
                                 scale,

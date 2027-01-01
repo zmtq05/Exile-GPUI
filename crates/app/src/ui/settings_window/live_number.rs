@@ -307,7 +307,7 @@ impl SettingsWindow {
             let id = number.selector(part);
             let selector = id.clone();
             let enabled = enabled && stepped_from != limit;
-            Self::bind_button(
+            Self::bind_press(
                 widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
                     .debug_selector(move || selector),
                 SharedString::from(id),

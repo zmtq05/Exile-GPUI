@@ -14,7 +14,7 @@ use super::super::{
 use super::{SearchSection, issue_level};
 use crate::session::NoticeLevel;
 use crate::ui::theme;
-use crate::ui::widgets::{self, ButtonKind, HintInput, MousePart, single_line};
+use crate::ui::widgets::{self, ButtonKind, HintInput, Hinted as _, MousePart, single_line};
 
 /// 접은 줄의 화살표와 이름 사이에 맞춘 들여쓰기.
 const INDENT: f32 = 26.;
@@ -143,9 +143,10 @@ impl SearchSection<'_, '_> {
                     !several,
                 )
                 .when(several, |cell| {
-                    cell.tooltip(|_, cx| {
-                        cx.new(|_| SettingHint::Text("문자열이 하나일 때 바꿀 수 있습니다."))
-                            .into()
+                    cell.hover_hint(|_| {
+                        SettingHint::Text(widgets::help_text!(
+                            "문자열이 하나일 때 바꿀 수 있습니다."
+                        ))
                     })
                 }),
             )

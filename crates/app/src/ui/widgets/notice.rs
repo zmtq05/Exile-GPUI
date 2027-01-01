@@ -1,11 +1,11 @@
 use std::fmt::Display;
 
-use gpui::{
-    Context, Div, ElementId, Pixels, Rgba, SharedString, Stateful, Window, div, prelude::*,
-};
+use exile_core::settings::OverlayKind;
+use gpui::{App, Div, ElementId, Pixels, Rgba, SharedString, Stateful, Window, div, prelude::*};
 
 use super::{
     super::{keep_all::keep_all, theme::*},
+    hover_hint::Hinted as _,
     icons::{Icon, icon},
 };
 use crate::{download::UpdateText, session::NoticeLevel};
@@ -246,22 +246,25 @@ struct FieldMessageTooltipTarget {
 impl RenderOnce for FieldMessageTooltipTarget {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         // GPUI는 포인터를 옮길 때까지 열린 툴팁을 재사용한다. 같은 칸의 본문과 함께 갱신한다.
-        let tooltip = window.use_state(cx, |_, _| FieldMessageTooltip(self.full.clone()));
-        tooltip.update(cx, |tip, _| tip.0 = self.full);
+        let tooltip = window.use_state(cx, |_, _| {
+            super::HintView(FieldMessageTooltip(self.full.clone()))
+        });
+        tooltip.update(cx, |tip, _| tip.0.0 = self.full);
         div()
             .id("field-message-tooltip-target")
             .absolute()
             .inset_0()
-            .tooltip(move |_, _| tooltip.clone().into())
+            .live_hover_hint(tooltip)
     }
 }
 
 struct FieldMessageTooltip(SharedString);
 
-impl gpui::Render for FieldMessageTooltip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
-        super::text_tooltip(&self.0, 280., theme, window)
+impl super::HoverHint for FieldMessageTooltip {
+    const OVERLAY: Option<OverlayKind> = None;
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
+        super::text_hint(panel, &self.0, 280., theme, window)
             .debug_selector({
                 let full = self.0.clone();
                 move || format!("settings-field-message-tooltip:{full}")
