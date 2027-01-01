@@ -140,7 +140,7 @@ impl<'a> PackJob<'a> {
                 format!("데이터 팩 패치 {}를 설치했습니다", pack.patch),
                 NoticeLevel::Success,
             ))),
-            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => Ok(None),
+            Err(error) if download::is_cancelled(&error) => Ok(None),
             Err(error) => {
                 log::warn!("데이터 팩 설치 실패: {error:#}");
                 Err(first_install_failure(self.source.game, error))
@@ -153,10 +153,10 @@ impl<'a> PackJob<'a> {
         let PackSource { home, game, .. } = self.source;
         let pack = match self.fetch_manifest() {
             Ok(pack) => pack,
-            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
+            Err(error) if download::is_cancelled(&error) => {
                 return UpdateState::Cancelled;
             }
-            Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
+            Err(error) if needs_newer_app(&error) => {
                 return UpdateState::NeedsNewerApp;
             }
             Err(error) => {
@@ -179,9 +179,7 @@ impl<'a> PackJob<'a> {
             .and_then(|staged| self.install(staged.checked_root()?, &pack));
         match self.control.cancelled_first(staged) {
             Ok(()) => UpdateState::Ready { patch: pack.patch },
-            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
-                UpdateState::Cancelled
-            }
+            Err(error) if download::is_cancelled(&error) => UpdateState::Cancelled,
             Err(error) => {
                 log::warn!("데이터 팩 갱신 실패: {error:#}");
                 UpdateState::Failed(error.to_string())
@@ -398,7 +396,7 @@ pub(crate) fn restore_backup(
         }
         log::warn!("데이터 팩 복구 실패: {error}");
         if error == InstallError::NewerFormat {
-            return needs_newer_app().context(PublicStartupError(error.to_string()));
+            return newer_app_error().context(PublicStartupError(error.to_string()));
         }
         let message = if error == InstallError::Replace {
             let label = game.label();
@@ -413,15 +411,19 @@ pub(crate) fn restore_backup(
     })
 }
 
-pub(crate) fn needs_newer_app() -> anyhow::Error {
+pub(crate) fn needs_newer_app(error: &anyhow::Error) -> bool {
+    error.downcast_ref() == Some(&ManifestError::NeedsNewerApp)
+}
+
+pub(crate) fn newer_app_error() -> anyhow::Error {
     anyhow::Error::new(ManifestError::NeedsNewerApp).context(PublicStartupError(
         "앱을 최신 버전으로 업데이트하세요".to_owned(),
     ))
 }
 
 fn first_install_failure(game: Game, error: anyhow::Error) -> anyhow::Error {
-    if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) {
-        needs_newer_app()
+    if needs_newer_app(&error) {
+        newer_app_error()
     } else {
         startup_failure(game, failure_kind(&error)).into()
     }

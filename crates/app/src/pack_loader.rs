@@ -12,9 +12,10 @@ use exile_core::{
 
 use crate::{
     datapack_update::{
-        PackJob, UPDATE_NOTICE, UserPack, applied_notice, needs_newer_app, restore_backup,
-        user_pack,
+        PackJob, UPDATE_NOTICE, UserPack, applied_notice, needs_newer_app, newer_app_error,
+        restore_backup, user_pack,
     },
+    download,
     session::{NoticeLevel, UiNotice},
     startup_messages::{PublicStartupError, io_reason},
 };
@@ -194,11 +195,11 @@ impl PackJob<'_> {
                     pack = reloaded;
                 }
                 Ok(None) => {}
-                Err(error) if error.downcast_ref() == Some(&install::InstallError::Cancelled) => {
+                Err(error) if download::is_cancelled(&error) => {
                     return Ok(None);
                 }
-                Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
-                    return Err(needs_newer_app());
+                Err(error) if needs_newer_app(&error) => {
+                    return Err(newer_app_error());
                 }
                 Err(error) => log::warn!("데이터 팩 복구 실패: {error:#}"),
             }

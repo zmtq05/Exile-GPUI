@@ -10,19 +10,18 @@ pub struct RestartRequest {
     pub section: Option<SettingsSection>,
 }
 
-pub fn parse(value: &str) -> Option<RestartRequest> {
-    let (pid, rest) = value.split_once(':')?;
-    if !pid.bytes().all(|b| b.is_ascii_digit()) {
+fn positive_decimal(value: &str) -> Option<u64> {
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let pid = pid.parse().ok().filter(|&pid| pid != 0)?;
+    value.parse().ok().filter(|&n| n != 0)
+}
+
+pub fn parse(value: &str) -> Option<RestartRequest> {
+    let (pid, rest) = value.split_once(':')?;
+    let pid = u32::try_from(positive_decimal(pid)?).ok()?;
     let (created, token) = match rest.split_once(':') {
-        Some((created, token)) => {
-            if !created.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            (Some(created.parse().ok().filter(|&time| time != 0)?), token)
-        }
+        Some((created, token)) => (Some(positive_decimal(created)?), token),
         None => (None, rest),
     };
     Some(RestartRequest {
@@ -99,6 +98,10 @@ mod tests {
 
     #[test]
     fn restart_accepts_legacy_and_current_tokens() {
+        assert_eq!(
+            parse("04294967295:18446744073709551615:").map(|r| (r.pid, r.created, r.section)),
+            Some((u32::MAX, Some(u64::MAX), None))
+        );
         assert_eq!(
             parse("12:134135612345678901:guide").map(|request| (request.pid, request.section)),
             Some((12, Some(SettingsSection::Guide))),

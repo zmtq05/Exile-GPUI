@@ -1,7 +1,6 @@
 //! 데이터 팩과 앱 릴리스를 받는 HTTP 요청. 모두 작업 스레드를 막고, 취소하면 바로 돌아온다.
 
 use std::{
-    fmt::Write as _,
     fs::File,
     future::{Pending, pending},
     io::{self, Write},
@@ -167,6 +166,10 @@ fn tls_label(error: &rustls::Error) -> &'static str {
 
 fn disk(message: &'static str, error: io::Error) -> anyhow::Error {
     anyhow::Error::msg(error.log_detail()).context(fail(FailureKind::Local, message))
+}
+
+pub(crate) fn is_cancelled(error: &anyhow::Error) -> bool {
+    error.downcast_ref() == Some(&InstallError::Cancelled)
 }
 
 pub struct UpdateControl {
@@ -413,10 +416,7 @@ async fn verified_file(
         }
     }
     ensure!(bytes == expected.size, size_mismatch());
-    let mut actual = String::with_capacity(64);
-    for byte in hash.finalize() {
-        write!(actual, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
-    }
+    let actual = exile_core::sha256_hex(hash.finalize());
     ensure!(
         actual.eq_ignore_ascii_case(expected.sha256),
         invalid("ZIP 해시가 일치하지 않습니다")
@@ -432,6 +432,16 @@ mod tests {
     use super::*;
     use futures::FutureExt as _;
     use rustls::{CertificateError, pki_types::ServerName};
+
+    #[test]
+    fn cancellation_requires_the_typed_error_even_with_context() {
+        let cancelled = anyhow::Error::new(InstallError::Cancelled).context("install");
+        assert!(is_cancelled(&cancelled));
+        assert!(!is_cancelled(&anyhow::Error::msg(
+            InstallError::Cancelled.to_string()
+        )));
+        assert!(!is_cancelled(&anyhow::Error::new(InstallError::Write)));
+    }
 
     #[test]
     fn redirects_resolve_relative_urls_and_require_https_at_every_hop() {

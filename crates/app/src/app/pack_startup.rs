@@ -4,7 +4,7 @@ use std::{io, path::Path, pin::pin};
 
 use anyhow::{Context as _, Result, anyhow};
 use exile_core::{
-    datapack::{LoadError, manifest::ManifestError},
+    datapack::LoadError,
     paths::datapack_dir_name,
     settings::{Paths, Settings},
 };
@@ -18,6 +18,7 @@ use crate::{
     copy::notice,
     datapack_update::{
         PackJob, PackSource, UpdateProgress, UpdateState, UpdateWorker, apply_staged,
+        needs_newer_app,
     },
     dirs::AppDirs,
     overlay::{OverlayHandle, OverlayWindow},
@@ -81,7 +82,7 @@ fn prepare_pack(
         };
         let pack = pack.map_err(|error| {
             if matches!(error, LoadError::NewerFormat { .. }) {
-                return crate::datapack_update::needs_newer_app();
+                return crate::datapack_update::newer_app_error();
             }
             let reason = pack_load_failure(&error, &dir);
             PublicStartupError(format!("{reason}. {message}")).into()
@@ -359,10 +360,6 @@ fn working(event: &UpdateEvent) -> StartupState {
         },
         can_cancel: true,
     }
-}
-
-fn needs_newer_app(error: &anyhow::Error) -> bool {
-    error.downcast_ref() == Some(&ManifestError::NeedsNewerApp)
 }
 
 fn failed(error: &anyhow::Error) -> StartupState {
