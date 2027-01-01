@@ -822,7 +822,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
         .update(&mut app, |view, _, _| {
             assert_eq!(
                 view.shortcut_error.as_deref(),
-                Some("폴더 열기에 실패했습니다. 다시 시도하세요")
+                Some("폴더 열기에 실패했습니다. 다시 시도하세요.")
             );
             assert!(view.shortcut_task.is_none());
         })
@@ -6384,7 +6384,10 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     };
 
     let (done, error) = transfer(&mut app, &act2, true);
-    assert_eq!((done.as_deref(), error), (Some("2막을 가져왔습니다"), None));
+    assert_eq!(
+        (done.as_deref(), error),
+        (Some("2막을 가져왔습니다."), None)
+    );
     let written = home.path().join("guide/act-2.toml");
     assert_eq!(std::fs::read_to_string(&written).unwrap(), act2);
 

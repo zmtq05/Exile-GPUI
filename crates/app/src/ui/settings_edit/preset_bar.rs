@@ -370,6 +370,7 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let card = widgets::settings_box(theme, scale)
+            .pt_0()
             .child(self.preset_tabs(kind, scale, cx))
             .children(rows);
         widgets::settings_section(kind.title(), [card], theme, scale)

@@ -605,7 +605,7 @@ impl SettingsWindow {
                 .with_max_chars(exile_core::state::MAX_PRESET_NAME_CHARS)
                 .tab_label()
         });
-        let color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(7));
+        let color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(32));
         let edits = SettingsEdits::new(&settings, game, cx);
         let message_band_height = Rc::new(Cell::new(gpui::px(0.)));
         let search = SearchEdits::new(message_band_height.clone(), window, cx);

@@ -2362,11 +2362,13 @@ fn rune_ninja_edits_validate_revert_and_save() {
     assert!(o.shows("settings-color-color_high-default-current"));
     o.click("settings-color-color_stack-55CCFF");
     o.click("settings-color-color_unknown-other");
-    o.cx.simulate_input("zz");
-    o.cx.simulate_keystrokes("enter");
-    o.cx.run_until_parked_with_frame();
-    assert!(o.shows("qol-color-hex-invalid"));
-    o.cx.simulate_keystrokes("ctrl-a");
+    for invalid in ["zz", "#1122334"] {
+        o.cx.simulate_input(invalid);
+        o.cx.simulate_keystrokes("enter");
+        o.cx.run_until_parked_with_frame();
+        assert!(o.shows("qol-color-hex-invalid"));
+        o.cx.simulate_keystrokes("ctrl-a");
+    }
     o.cx.simulate_input("aa11cc");
     o.cx.simulate_keystrokes("enter");
     o.cx.run_until_parked_with_frame();

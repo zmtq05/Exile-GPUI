@@ -359,14 +359,14 @@ fn stash_bookmark_colors_show_once_a_tab_bookmarks() {
         Ok(Some(Config::default())),
         Some((Tab::Ritual, 9)),
     );
-    assert!(opened.shows("settings-text_color"));
-    assert!(!opened.shows("settings-bookmark_text_color"));
+    assert!(opened.shows("settings-color-text_color-default"));
+    assert!(!opened.shows("settings-color-bookmark_text_color-default"));
     let mut config = Config::default();
     config.tabs.entry(Tab::Ritual).or_default().bookmarking = true;
     set_config(&mut opened, Ok(Some(config)), Some((Tab::Ritual, 9)));
     assert!(opened.shows("stash-bookmarking:true"));
-    assert!(opened.shows("settings-bookmark_text_color"));
-    assert!(opened.shows("settings-bookmark_background_color"));
+    assert!(opened.shows("settings-color-bookmark_text_color-default"));
+    assert!(opened.shows("settings-color-bookmark_background_color-default"));
 }
 
 fn set_setting_text(opened: &mut Opened, key: SettingKey, text: &str) {
