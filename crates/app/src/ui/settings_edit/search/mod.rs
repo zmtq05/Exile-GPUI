@@ -1,13 +1,13 @@
 mod actions;
 mod render;
-pub(in crate::ui::settings_window) use render::{
-    SEARCH_COLUMN_GAP, SEARCH_TREE_WIDTH, SearchPageNotice,
-};
+pub(in crate::ui::settings_window) use render::SearchPageNotice;
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     fs, io,
     path::Path,
+    rc::Rc,
     sync::Arc,
 };
 
@@ -31,11 +31,13 @@ use super::super::{
 };
 use crate::dirs::AppDirs;
 use crate::omni::{CalibrationNeed, CalibrationTarget, TemplateCache};
+use crate::ui::text_input::CaretScroll;
 
 pub(in crate::ui::settings_window) struct SearchEdits {
     inputs: [SearchInput; 8],
-    lists_scroll: ScrollHandle,
-    pub(in crate::ui::settings_window) editor_scroll: ScrollHandle,
+    page: CaretScroll,
+    /// 다음에 그릴 때 화면 안으로 들일 줄.
+    reveal: Rc<Cell<Option<Reveal>>>,
     string_inputs: Vec<SearchInput>,
     level_inputs: Vec<[SearchInput; 2]>,
     pub(in crate::ui::settings_window) calibration_loaded: bool,
@@ -45,12 +47,21 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     pub(super) calibration_hook_ready: bool,
     calibration_context: Option<CaptureContext>,
     calibration_test: Option<(String, CalibrationTestResult)>,
-    issues_scroll: ScrollHandle,
     picker_scroll: ScrollHandle,
     #[cfg(test)]
     pub(in crate::ui::settings_window) loads: usize,
     state: LoadState,
+    /// 다시 읽은 뒤에 펼칠 목록과 항목.
+    reopen: Option<(String, Option<usize>)>,
     _add_list_submit: [Subscription; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reveal {
+    Open,
+    String(usize),
+    Condition(usize),
+    AddList,
 }
 
 #[derive(Clone, Copy)]
@@ -109,17 +120,31 @@ impl SearchInput {
     }
 
     fn new(key: Option<Field>, cx: &mut Context<SettingsWindow>) -> Self {
-        Self::with_input(key, false, cx)
+        Self::with_input(key, false, |input| input, cx)
+    }
+
+    /// 긴 정규식을 접어 모두 보이는 칸.
+    fn expression(
+        key: Option<Field>,
+        page: &CaretScroll,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Self {
+        Self::with_input(key, false, |input| input.wrapped(page.clone()), cx)
     }
 
     fn level(text: &str, cx: &mut Context<SettingsWindow>) -> Self {
-        let mut field = Self::with_input(None, true, cx);
+        let mut field = Self::with_input(None, true, |input| input, cx);
         field.rebind(text, cx);
         field
     }
 
-    fn with_input(key: Option<Field>, stepper: bool, cx: &mut Context<SettingsWindow>) -> Self {
-        let entity = cx.new(|cx| TextInput::new("", cx).with_stepper_style(stepper));
+    fn with_input(
+        key: Option<Field>,
+        stepper: bool,
+        style: impl FnOnce(TextInput) -> TextInput,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Self {
+        let entity = cx.new(|cx| style(TextInput::new("", cx).with_stepper_style(stepper)));
         let observer = cx.observe(&entity, move |view, entity, cx| {
             view.disarm_close(cx);
             let input = entity.read(cx);
@@ -215,7 +240,6 @@ struct ReadyState {
     selected_string: Option<usize>,
     reorder: RowGroup,
     adding_list: bool,
-    collapsed: HashSet<String>,
     calibration_ids: HashSet<String>,
     duplicate_list: Option<ListDuplicate>,
     new_id_text: String,
@@ -225,7 +249,16 @@ struct ReadyState {
     status: Option<SearchStatus>,
     copy_feedback: crate::ui::widgets::CopyFeedback,
     /// `copy_feedback`가 말하는 문자열.
-    copied_string: usize,
+    copied: Option<StringAt>,
+    /// 방금 종류를 바꾼 항목의 (자리, 바꾼 뒤, 바꾸기 전). 고치지 않고 되돌리면 앞의 값을 살린다.
+    swapped: Option<((usize, usize), EntryBody, EntryBody)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::settings_window) struct StringAt {
+    list: usize,
+    entry: usize,
+    string: usize,
 }
 
 /// 새 항목을 넣을 목록. 범용은 파일에 없으면 그때 만든다.
@@ -241,14 +274,15 @@ pub(in crate::ui::settings_window) enum EntryKind {
     Number,
 }
 
-/// 왼쪽 목록에 보이는 한 줄. 번호는 파일 순서다.
+/// 화면에 차례로 보이는 한 줄. 번호는 파일 순서다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TreeRow {
+enum PageRow {
     /// 파일에 아직 없는 범용.
     NewUniversal,
     List(usize),
+    ListSettings(usize),
     Entry(usize, usize),
-    Add(AddTo),
+    Empty(Option<usize>),
 }
 
 enum SearchStatus {
@@ -266,7 +300,7 @@ impl ReadyState {
                     .any(|game| bytes == default_toml(*game).as_bytes())
         });
         let opened = Arc::new(loaded.clone());
-        let mut ready = Self {
+        Self {
             draft: loaded,
             render_issues: Vec::new(),
             render_composing: false,
@@ -280,7 +314,6 @@ impl ReadyState {
             selected_string: None,
             reorder: RowGroup::default(),
             adding_list: false,
-            collapsed: HashSet::new(),
             calibration_ids: HashSet::new(),
             duplicate_list: None,
             new_id_text: String::new(),
@@ -289,14 +322,9 @@ impl ReadyState {
             typing: false,
             status: None,
             copy_feedback: Default::default(),
-            copied_string: 0,
-        };
-        ready.clamp_selection();
-        ready.selected_entry = ready
-            .list()
-            .and_then(|list| (!list.entries.is_empty()).then_some(0));
-        ready.clamp_selection();
-        ready
+            copied: None,
+            swapped: None,
+        }
     }
 
     /// 창이 닫혀 있는 동안 저장하지 못한 목록을 이어서 고친다.
@@ -315,11 +343,16 @@ impl ReadyState {
     }
 
     fn dirty(&self) -> bool {
-        self.draft != *self.submitted
+        self.saving() != *self.submitted
+    }
+
+    /// 파일에 쓸 목록. 채우지 않은 칸은 화면에만 남는다.
+    fn saving(&self) -> SearchStrings {
+        self.draft.without_blanks()
     }
 
     fn has_valid_changes(&self) -> bool {
-        self.dirty() && self.draft.issues(None).iter().all(|issue| issue.warning)
+        self.dirty() && self.saving().issues(None).iter().all(|issue| issue.warning)
     }
 
     /// 주석이 있는 파일을 처음 저장하거나 저장하지 못했을 때는 사용자가 저장을 눌러야 한다.
@@ -349,14 +382,14 @@ impl ReadyState {
         self.list()?.entries.get(self.selected_entry?)
     }
 
-    /// `string`번 문자열. 숫자 항목이면 시작 값을 넣은 글이다.
-    fn copy_expression(&self, string: usize) -> Option<String> {
-        let entry = self.entry()?;
+    /// `at`의 문자열. 숫자 항목이면 시작 값을 넣은 글이다.
+    fn copy_expression(&self, at: StringAt) -> Option<String> {
+        let entry = self.draft.lists.get(at.list)?.entries.get(at.entry)?;
         let rendered = match &entry.body {
             EntryBody::Strings(strings) => {
-                strings.get(string)?;
+                strings.get(at.string)?;
                 entry.render(Cursor {
-                    index: string,
+                    index: at.string,
                     n: 0,
                 })
             }
@@ -370,6 +403,15 @@ impl ReadyState {
         rendered
             .ok()
             .filter(|text| !text.trim().is_empty() && !text.contains('\0'))
+    }
+
+    fn string_at(&self, string: usize) -> Option<StringAt> {
+        let (list, entry) = self.selected_list.zip(self.selected_entry)?;
+        Some(StringAt {
+            list,
+            entry,
+            string,
+        })
     }
 
     fn is_universal(&self, list: usize) -> bool {
@@ -393,26 +435,24 @@ impl ReadyState {
     }
 
     /// 범용은 파일의 어디에 있든, 아직 없어도 맨 위에 보인다. 나머지는 파일 순서대로다.
-    fn tree_rows(&self) -> Vec<TreeRow> {
+    fn rows(&self) -> Vec<PageRow> {
         let lists = 0..self.draft.lists.len();
         let mut rows = Vec::new();
         if !lists.clone().any(|index| self.is_universal(index)) {
-            rows.extend([TreeRow::NewUniversal, TreeRow::Add(AddTo::Universal)]);
+            rows.extend([PageRow::NewUniversal, PageRow::Empty(None)]);
         }
         let (universal, others): (Vec<_>, Vec<_>) =
             lists.partition(|&index| self.is_universal(index));
         for index in universal.into_iter().chain(others) {
-            let list = &self.draft.lists[index];
-            rows.push(TreeRow::List(index));
-            if self.collapsed.contains(&list.id) {
-                continue;
+            rows.push(PageRow::List(index));
+            if self.selected_list == Some(index) && self.selected_entry.is_none() {
+                rows.push(PageRow::ListSettings(index));
             }
-            rows.extend((0..list.entries.len()).map(|entry| TreeRow::Entry(index, entry)));
-            rows.push(TreeRow::Add(if self.is_universal(index) {
-                AddTo::Universal
-            } else {
-                AddTo::List(index)
-            }));
+            let entries = self.draft.lists[index].entries.len();
+            if entries == 0 {
+                rows.push(PageRow::Empty(Some(index)));
+            }
+            rows.extend((0..entries).map(|entry| PageRow::Entry(index, entry)));
         }
         rows
     }
@@ -442,14 +482,17 @@ impl ReadyState {
         condition.level = (range.min.is_some() || range.max.is_some()).then_some(range);
     }
 
+    fn close(&mut self) {
+        self.selected_list = None;
+        self.selected_entry = None;
+        self.selected_string = None;
+    }
+
     fn clamp_selection(&mut self) {
-        self.selected_list = clamp_index(self.selected_list, self.draft.lists.len());
-        self.selected_entry = self.selected_entry.and_then(|selected| {
-            clamp_index(
-                Some(selected),
-                self.list().map_or(0, |list| list.entries.len()),
-            )
-        });
+        let entries = self.list().map(|list| list.entries.len());
+        if entries.is_none_or(|len| self.selected_entry.is_some_and(|entry| entry >= len)) {
+            self.close();
+        }
         let string_count = match self.entry().map(|entry| &entry.body) {
             Some(EntryBody::Strings(strings)) => strings.len(),
             _ => 0,
@@ -460,16 +503,9 @@ impl ReadyState {
     fn visible(&self, field: Field) -> bool {
         match field {
             Field::NewId | Field::NewName => self.adding_list,
-            Field::ListName => !self.adding_list && self.entry().is_none() && self.list().is_some(),
-            Field::EntryName => !self.adding_list && self.entry().is_some(),
-            Field::Value => {
-                !self.adding_list
-                    && matches!(
-                        self.entry().map(|entry| &entry.body),
-                        Some(EntryBody::Template { .. })
-                    )
-            }
-            Field::Start | Field::Min | Field::Max => {
+            Field::ListName => self.entry().is_none() && self.list().is_some(),
+            Field::EntryName => self.entry().is_some(),
+            Field::Value | Field::Start | Field::Min | Field::Max => {
                 matches!(
                     self.entry().map(|entry| &entry.body),
                     Some(EntryBody::Template { .. })
@@ -516,6 +552,7 @@ impl ReadyState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Picker {
     row: gpui::EntityId,
+    field: AreaField,
     act: u8,
 }
 
@@ -671,7 +708,7 @@ pub(in crate::ui::settings_window) enum Action {
     Edit(Edit),
     Calibrate(usize),
     TestCalibration(usize),
-    CopyExpression(usize),
+    CopyExpression(StringAt),
     Reload,
     Save,
     Overwrite,
@@ -699,12 +736,13 @@ pub(in crate::ui::settings_window) enum Edit {
     Entry(RowAction),
     String(RowAction),
     Select(usize, Option<usize>),
-    ToggleCollapsed(usize),
+    Close,
+    SetKind(EntryKind),
     AddCondition,
-    DeleteCondition(usize),
+    DeleteCondition(usize, gpui::EntityId),
     ToggleArea(usize, AreaField, usize),
     RemoveArea(usize, AreaField, usize),
-    Picker(Option<usize>),
+    Picker(Option<(usize, AreaField)>),
     PickerAct(u8),
     StepLevel(usize, usize, i8),
     MoveEntry(usize, usize, usize),
@@ -712,7 +750,7 @@ pub(in crate::ui::settings_window) enum Edit {
     DuplicateList(usize),
     AddForm(bool),
     AddList,
-    AddEntry(AddTo, EntryKind),
+    AddEntry(AddTo),
     DuplicateEntry(usize, usize),
     AddString,
     Revert,
@@ -761,10 +799,24 @@ impl SearchEdits {
     }
 
     pub(in crate::ui::settings_window) fn new(
+        covered: Rc<Cell<gpui::Pixels>>,
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
-        let inputs = FIELDS.map(|key| SearchInput::new(Some(key), cx));
+        let page = CaretScroll {
+            scroll: ScrollHandle::new(),
+            covered,
+        };
+        let inputs = FIELDS.map(|key| match key {
+            Field::Value => SearchInput::expression(Some(key), &page, cx),
+            Field::NewId
+            | Field::NewName
+            | Field::ListName
+            | Field::EntryName
+            | Field::Start
+            | Field::Min
+            | Field::Max => SearchInput::new(Some(key), cx),
+        });
         let add_list_submit = [Field::NewId, Field::NewName].map(|key| {
             cx.subscribe_in(
                 &inputs[key as usize].entity,
@@ -776,8 +828,8 @@ impl SearchEdits {
         });
         Self {
             inputs,
-            lists_scroll: ScrollHandle::new(),
-            editor_scroll: ScrollHandle::new(),
+            page,
+            reveal: Rc::default(),
             string_inputs: Vec::new(),
             level_inputs: Vec::new(),
             calibration_loaded: false,
@@ -786,11 +838,11 @@ impl SearchEdits {
             calibration_hook_ready: false,
             calibration_context: None,
             calibration_test: None,
-            issues_scroll: ScrollHandle::new(),
             picker_scroll: ScrollHandle::new(),
             #[cfg(test)]
             loads: 0,
             state: LoadState::Idle,
+            reopen: None,
             _add_list_submit: add_list_submit,
         }
     }
@@ -829,7 +881,7 @@ impl SearchEdits {
     }
 
     pub(in crate::ui::settings_window) fn reveal_universal(&self) {
-        reset_scroll(&self.lists_scroll);
+        reset_scroll(&self.page.scroll);
     }
 
     pub(in crate::ui::settings_window) fn enter(
@@ -846,6 +898,11 @@ impl SearchEdits {
 
     /// 맡긴 저장이 남아 있으면 끝난 뒤에 읽는다.
     fn reload(&mut self, store: &Entity<SettingsStore>, cx: &mut Context<SettingsWindow>) {
+        if let LoadState::Ready(ready) = &self.state {
+            self.reopen = ready
+                .list()
+                .map(|list| (list.id.clone(), ready.selected_entry));
+        }
         if store.read(cx).is_search_saving() {
             self.state = LoadState::Loading(None);
             cx.notify();
@@ -862,8 +919,7 @@ impl SearchEdits {
         {
             self.loads += 1;
         }
-        reset_scroll(&self.editor_scroll);
-        reset_scroll(&self.lists_scroll);
+        reset_scroll(&self.page.scroll);
         self.string_inputs.clear();
         self.level_inputs.clear();
         let load = cx
@@ -881,9 +937,15 @@ impl SearchEdits {
                     if let Some(failed) = &view.settings.read(cx).search_failed {
                         ready.restore(failed);
                     }
+                    if let Some((id, entry)) = search.reopen.take() {
+                        ready.selected_list =
+                            ready.draft.lists.iter().position(|list| list.id == id);
+                        ready.selected_entry = entry;
+                        ready.clamp_selection();
+                    }
                     rebind_add(&mut search.inputs, ready, false, cx);
                     rebind_selection(&mut search.inputs, ready, cx);
-                    search.string_inputs = string_inputs(ready, cx);
+                    search.string_inputs = string_inputs(ready, &search.page, cx);
                     search.level_inputs = level_inputs(ready, cx);
                 }
                 cx.notify();
@@ -909,7 +971,6 @@ impl SearchEdits {
                     }
                     SearchSaveResult::Stale => {
                         ready.submitted = ready.saved.clone();
-                        self.issues_scroll.scroll_to_bottom();
                         Some(SearchStatus::Stale)
                     }
                     SearchSaveResult::Error(message) => {
@@ -932,7 +993,7 @@ fn submit_search(
     typing: bool,
     cx: &mut Context<SettingsWindow>,
 ) -> bool {
-    let strings = Arc::new(ready.draft.clone());
+    let strings = Arc::new(ready.saving());
     let submitted = settings.update(cx, |settings, cx| {
         settings.commit_search(strings.clone(), mode, typing, cx)
     });
@@ -1056,14 +1117,18 @@ fn rebind_selection(
     inputs[Field::Value as usize].rebind(value, cx);
 }
 
-fn string_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<SearchInput> {
+fn string_inputs(
+    ready: &ReadyState,
+    page: &CaretScroll,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<SearchInput> {
     let Some(EntryBody::Strings(strings)) = ready.entry().map(|entry| &entry.body) else {
         return Vec::new();
     };
     strings
         .iter()
         .map(|text| {
-            let mut field = SearchInput::new(None, cx);
+            let mut field = SearchInput::expression(None, page, cx);
             field.rebind(text, cx);
             field
         })
@@ -1075,19 +1140,21 @@ fn level_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<[Se
         .entry()
         .into_iter()
         .flat_map(|entry| &entry.when)
-        .map(|condition| {
-            let range = condition.level.unwrap_or(LevelRange {
-                min: None,
-                max: None,
-            });
-            [range.min, range.max].map(|bound| {
-                SearchInput::level(
-                    &bound.map_or_else(String::new, |value| value.to_string()),
-                    cx,
-                )
-            })
-        })
+        .map(|condition| level_pair(condition, cx))
         .collect()
+}
+
+fn level_pair(condition: &Condition, cx: &mut Context<SettingsWindow>) -> [SearchInput; 2] {
+    let range = condition.level.unwrap_or(LevelRange {
+        min: None,
+        max: None,
+    });
+    [range.min, range.max].map(|bound| {
+        SearchInput::level(
+            &bound.map_or_else(String::new, |value| value.to_string()),
+            cx,
+        )
+    })
 }
 
 impl SettingsWindow {
@@ -1173,13 +1240,14 @@ impl SettingsWindow {
         window: &Window,
         cx: &App,
     ) {
-        if let Some(index) = self
-            .search
-            .string_inputs
-            .iter()
-            .position(|input| input.entity.read(cx).focus_handle(cx).is_focused(window))
-            && let LoadState::Ready(ready) = &mut self.search.state
-        {
+        let focused =
+            |input: &SearchInput| input.entity.read(cx).focus_handle(cx).is_focused(window);
+        let LoadState::Ready(ready) = &mut self.search.state else {
+            return;
+        };
+        if focused(&self.search.inputs[Field::EntryName as usize]) {
+            ready.reorder = RowGroup::Entry;
+        } else if let Some(index) = self.search.string_inputs.iter().position(focused) {
             if ready.selected_string != Some(index) {
                 ready.copy_feedback.clear();
             }
@@ -1316,12 +1384,56 @@ impl SettingsWindow {
         let index = index.min(strings.len());
         strings.insert(index, text.to_owned());
         if ready.selected_list == Some(list) && ready.selected_entry == Some(entry) {
-            let mut field = SearchInput::new(None, cx);
+            let mut field = SearchInput::expression(None, &self.search.page, cx);
             field.rebind(text, cx);
             self.search.string_inputs.insert(index, field);
             ready.selected_string = ready
                 .selected_string
                 .map(|selected| selected + usize::from(index <= selected));
+        }
+        ready.copy_feedback.clear();
+        true
+    }
+
+    pub(in crate::ui::settings_window) fn search_has_entry(
+        &self,
+        list: usize,
+        entry: usize,
+    ) -> bool {
+        self.search_menu_list(list)
+            .is_some_and(|list| entry < list.entries.len())
+    }
+
+    /// 지운 조건 묶음을 되돌린다. 지금 다른 편집을 받을 수 없으면 false.
+    pub(in crate::ui::settings_window) fn restore_search_condition(
+        &mut self,
+        list: usize,
+        entry: usize,
+        index: usize,
+        condition: &Condition,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.search_menu_enabled(cx) {
+            return false;
+        }
+        let LoadState::Ready(ready) = &mut self.search.state else {
+            return false;
+        };
+        let Some(when) = ready
+            .draft
+            .lists
+            .get_mut(list)
+            .and_then(|list| list.entries.get_mut(entry))
+            .map(|entry| &mut entry.when)
+        else {
+            return false;
+        };
+        let index = index.min(when.len());
+        when.insert(index, condition.clone());
+        if ready.selected_list == Some(list) && ready.selected_entry == Some(entry) {
+            self.search
+                .level_inputs
+                .insert(index, level_pair(condition, cx));
         }
         ready.copy_feedback.clear();
         true
@@ -1370,11 +1482,11 @@ impl SettingsWindow {
                 .read(cx)
                 .search_failed
                 .as_ref()
-                .is_some_and(|failed| *failed.strings != ready.draft);
+                .is_some_and(|failed| *failed.strings != ready.saving());
         if edited_since_failure {
             ready.status = None;
         }
-        if ready.draft == *ready.saved {
+        if ready.saving() == *ready.saved {
             self.settings
                 .update(cx, |settings, _| settings.search_failed = None);
         }
@@ -1395,7 +1507,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.search_action(Edit::Picker(Some(group)), window, cx);
+        self.search_action(Edit::Picker(Some((group, AreaField::Previous))), window, cx);
         self.search_action(Edit::PickerAct(act), window, cx);
     }
 
@@ -1406,6 +1518,7 @@ impl SettingsWindow {
             ready.selected_list = Some(index);
             ready.selected_entry = None;
             ready.selected_string = None;
+            rebind_selection(&mut self.search.inputs, ready, cx);
             cx.notify();
         }
     }

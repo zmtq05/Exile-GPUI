@@ -153,12 +153,13 @@ pub(crate) enum Icon {
     Pencil,
     Avoid,
     Dot,
+    More,
     Star,
 }
 
 impl Icon {
     fn path(self, grid: &IconGrid) -> PathBuilder {
-        let mut path = if matches!(self, Self::Mark | Self::Dot | Self::Star) {
+        let mut path = if matches!(self, Self::Mark | Self::Dot | Self::More | Self::Star) {
             PathBuilder::fill()
         } else {
             grid.stroke()
@@ -311,6 +312,11 @@ impl Icon {
                 grid.line(p, (4.1, 4.1), (11.9, 11.9));
             }
             Self::Dot => grid.circle(p, 8., 8., 4.6),
+            Self::More => {
+                for x in [3.5, 8., 12.5] {
+                    grid.circle(p, x, 8., 1.3);
+                }
+            }
             Self::Star => {
                 let mut pts = [(0.0f32, 0.0f32); 10];
                 for (i, slot) in pts.iter_mut().enumerate() {

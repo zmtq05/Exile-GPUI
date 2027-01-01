@@ -641,6 +641,10 @@ async fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff
         let mut cx = VisualTestContext::from_window(*handle, app);
         cx.run_until_parked_with_frame();
         if let Some((field, dirty)) = draft {
+            if let Some(list) = cx.debug_bounds("search-list-0") {
+                cx.simulate_click(list.center(), Modifiers::default());
+                cx.run_until_parked_with_frame();
+            }
             let center = cx.debug_bounds(field).unwrap().center();
             cx.simulate_click(center, Modifiers::default());
             cx.simulate_keystrokes("ctrl-a backspace");

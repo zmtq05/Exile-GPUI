@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use exile_core::search_strings::{
-    Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, Issue, List, NumberRange,
-    NumberTemplate, SearchStrings, TooLong, new_list_id_error,
+    Condition, Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, Issue, LevelRange, List,
+    NumberRange, NumberTemplate, SearchStrings, TooLong, new_list_id_error,
 };
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
@@ -137,6 +137,7 @@ fn list_id_issues_match_parser_errors() {
                 list: 1,
                 entry: None,
                 values: Vec::new(),
+                condition: None,
                 message: error.message,
                 warning: false,
             }],
@@ -180,6 +181,7 @@ fn entry_issues_match_parser_errors() {
                 list: 0,
                 entry: Some(1),
                 values,
+                condition: None,
                 message: error.message,
                 warning: false,
             }],
@@ -241,6 +243,7 @@ fn long_strings_and_template_bounds_only_warn() {
             list: 0,
             entry: Some(index),
             values: vec![value],
+            condition: None,
             message: "정규식이 250자를 넘습니다: 251자".into(),
             warning: true,
         })
@@ -967,4 +970,53 @@ fn poe2_vendor_defaults_use_inclusive_character_level_ranges() {
             }
         }
     }
+}
+
+#[test]
+fn blanks_are_left_out_of_what_is_saved() {
+    let text = |strings: &[&str]| EntryBody::Strings(strings.iter().map(|&s| s.into()).collect());
+    let entry = |body: EntryBody, when: Vec<Condition>| Entry {
+        name: "항목".into(),
+        body,
+        when,
+    };
+    let level = Condition {
+        level: Some(LevelRange {
+            min: Some(3),
+            max: None,
+        }),
+        ..Condition::default()
+    };
+    let draft = SearchStrings {
+        lists: vec![List {
+            id: "vendor".into(),
+            name: "상인".into(),
+            enabled: true,
+            entries: vec![
+                entry(
+                    text(&["a", "", " "]),
+                    vec![Condition::default(), level.clone()],
+                ),
+                entry(text(&["", ""]), vec![Condition::default()]),
+            ],
+        }],
+    };
+    let blocking = |lists: &SearchStrings| {
+        let mut issues = lists.issues(None);
+        issues.retain(|issue| !issue.warning);
+        issues
+    };
+    assert_eq!(blocking(&draft).len(), 4);
+    assert!(blocking(&draft).iter().all(Issue::is_blank));
+
+    let saved = draft.without_blanks();
+    assert!(blocking(&saved).is_empty());
+    let [first, second] = saved.lists[0].entries.as_slice() else {
+        panic!("항목 수가 바뀜");
+    };
+    assert_eq!(
+        (&first.body, &first.when),
+        (&text(&["a", " "]), &vec![level])
+    );
+    assert_eq!((&second.body, second.when.len()), (&text(&[""]), 0));
 }

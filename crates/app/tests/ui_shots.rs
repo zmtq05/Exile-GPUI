@@ -730,7 +730,7 @@ fn capture_ui() -> Result<()> {
                     SettingsSection::SearchStrings,
                     "search-string-0-delete",
                 ),
-                ("settings-menu-search-item", SettingsSection::SearchStrings, "search-entry-0"),
+                ("settings-menu-search-item", SettingsSection::SearchStrings, "search-list-0-entry-0"),
                 ("settings-menu-note-tab", SettingsSection::Memo, "qol-tab-0"),
             ] {
                 gallery
@@ -767,6 +767,9 @@ fn capture_ui() -> Result<()> {
                             } else if name.starts_with("settings-menu-") {
                                 right_click(cx, target);
                             } else {
+                                if name == "settings-search-deleted" {
+                                    click(cx, "search-list-0-entry-0");
+                                }
                                 click(cx, target);
                             }
                         },
@@ -868,12 +871,23 @@ fn capture_ui() -> Result<()> {
                     )
                 })
                 .await;
-            for (name, picker) in [
+            for (name, target) in [
                 ("settings-search-conditions", None),
-                ("settings-search-conditions-picker", Some((1, 2))),
+                (
+                    "settings-search-conditions-picker",
+                    Some("search-condition-1-previous-add"),
+                ),
+                (
+                    "settings-search-conditions-towns",
+                    Some("search-condition-0-town-add"),
+                ),
+                (
+                    "settings-search-conditions-deleted",
+                    Some("search-condition-0-delete"),
+                ),
             ] {
                 gallery
-                    .prepared_shot(
+                    .interactive_shot(
                         cx,
                         name,
                         settings_size,
@@ -887,27 +901,19 @@ fn capture_ui() -> Result<()> {
                                 cx,
                             )
                         },
-                        move |view, window, cx| match picker {
-                            Some((group, act)) => view.update(cx, |view, cx| {
-                                view.open_search_area_picker(group, act, window, cx);
-                            }),
-                            None => {
-                                let size = window.viewport_size();
-                                window.dispatch_event(
-                                    PlatformInput::Scroll(ScrollEvent {
-                                        position: point(size.width * 0.75, size.height * 0.5),
-                                        delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
-                                        ..Default::default()
-                                    }),
-                                    cx,
-                                );
+                        move |_, cx| {
+                            click(cx, "search-list-0-entry-0");
+                            if let Some(target) = target {
+                                click(cx, target);
                             }
                         },
                     )
                     .await;
             }
             for (name, target, press) in [
-                ("settings-search-number", "search-entry-2", None),
+                ("settings-search-number", "search-list-0-entry-2", None),
+                ("settings-search-entry", "search-list-0-entry-0", None),
+                ("settings-search-add-list", "search-add-list", None),
                 ("settings-search-list", "search-list-1", None),
                 ("settings-search-universal-key", "settings-universal", None),
                 (
@@ -941,8 +947,8 @@ fn capture_ui() -> Result<()> {
                     .await;
             }
             for (name, entry, value) in [
-                ("settings-search-too-long", "search-entry-0", "가".repeat(251)),
-                ("settings-search-number-too-long", "search-entry-2", "가".repeat(251) + "{n}"),
+                ("settings-search-too-long", "search-list-0-entry-0", "가".repeat(251)),
+                ("settings-search-number-too-long", "search-list-0-entry-2", "가".repeat(251) + "{n}"),
             ] {
                 gallery
                     .interactive_shot(
@@ -961,7 +967,13 @@ fn capture_ui() -> Result<()> {
                         },
                         move |_, cx| {
                             click(cx, entry);
-                            click(cx, "search-value");
+                            let field = if cx.debug_bounds("search-template").is_some() {
+                                "search-template"
+                            } else {
+                                click(cx, "search-add-string");
+                                "search-string-input-0"
+                            };
+                            click(cx, field);
                             cx.simulate_keystrokes("ctrl-a");
                             cx.simulate_input(&value);
                             cx.run_until_parked_with_frame();

@@ -7,6 +7,7 @@ use std::{
     collections::VecDeque,
     future::Future,
     ops::Range,
+    rc::Rc,
 };
 
 use async_channel::Sender;
@@ -222,11 +223,43 @@ struct CopiedText {
 impl Global for CopiedText {}
 
 /// 여러 줄 입력에만 있는 상태.
-struct Multiline {
-    max_lines: usize,
-    scroll: ScrollHandle,
+/// 커서를 따라 움직일 스크롤 화면.
+#[derive(Clone, Default)]
+pub(super) struct CaretScroll {
+    pub(super) scroll: ScrollHandle,
+    /// 화면 아래쪽에서 띠가 가린 높이.
+    pub(super) covered: Rc<Cell<Pixels>>,
+}
+
+impl CaretScroll {
+    fn shows(&self, covered: Pixels, top: Pixels, height: Pixels) -> bool {
+        let view = self.scroll.bounds();
+        top >= view.top() && top + height <= view.bottom() - covered
+    }
+}
+
+struct Wrap {
+    /// 여러 줄 입력은 자기 본문을, 나머지는 칸이 놓인 화면을 움직인다.
+    page: CaretScroll,
+    /// 마지막으로 그릴 때 띠가 가린 높이.
+    covered: Pixels,
     follow_caret: bool,
     goal_x: Option<Pixels>,
+}
+
+impl Wrap {
+    fn new(page: CaretScroll) -> Self {
+        Self {
+            page,
+            covered: Pixels::ZERO,
+            follow_caret: false,
+            goal_x: None,
+        }
+    }
+}
+
+struct Multiline {
+    max_lines: usize,
     overflow: Option<Overflow>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -299,6 +332,7 @@ pub struct TextInput {
     is_selecting: bool,
     style: InputStyle,
     background: Option<u32>,
+    wrap: Option<Wrap>,
     multiline: Option<Multiline>,
     note: fn(&str) -> Option<FieldNote>,
     /// 글과 상관없이 지금 더할 수 없는 까닭. 칸을 가진 화면이 그릴 때마다 적는다.
@@ -357,6 +391,7 @@ impl TextInput {
             is_selecting: false,
             style: InputStyle::Field,
             background: None,
+            wrap: None,
             multiline: None,
             note: |_| None,
             blocked: Cell::new(None),
@@ -390,11 +425,9 @@ impl TextInput {
         let end = text.text().len();
         input.content = text;
         input.selected_range = end..end;
+        input.wrap = Some(Wrap::new(CaretScroll::default()));
         input.multiline = Some(Multiline {
             max_lines,
-            scroll: ScrollHandle::new(),
-            follow_caret: false,
-            goal_x: None,
             overflow: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -406,6 +439,12 @@ impl TextInput {
 
     pub fn with_max_chars(mut self, max_chars: usize) -> Self {
         self.max_chars = Some(max_chars);
+        self
+    }
+
+    /// 줄을 나누지 못하는 글도 칸 너비에 맞춰 접어 모두 보인다. 커서가 벗어나면 `page`를 움직인다.
+    pub(super) fn wrapped(mut self, page: CaretScroll) -> Self {
+        self.wrap = Some(Wrap::new(page));
         self
     }
 
@@ -563,6 +602,12 @@ impl TextInput {
         self.selection_reversed = false;
         self.marked_range = None;
         self.notify_edit(cx);
+        // 칸을 채우는 것은 커서를 옮긴 것이 아니므로 화면을 움직이지 않는다.
+        if self.multiline.is_none()
+            && let Some(wrap) = &mut self.wrap
+        {
+            wrap.follow_caret = false;
+        }
     }
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
@@ -583,9 +628,9 @@ impl TextInput {
 
     fn selection_changed(&mut self) {
         self.invalidate_clipboard_edits();
-        if let Some(multiline) = &mut self.multiline {
-            multiline.follow_caret = true;
-            multiline.goal_x = None;
+        if let Some(wrap) = &mut self.wrap {
+            wrap.follow_caret = true;
+            wrap.goal_x = None;
         }
     }
 
@@ -689,11 +734,11 @@ impl TextInput {
 
     /// 화면에 보이는 줄을 따라 위아래로 옮긴다. 짧은 줄을 지나도 처음 가로 위치를 지킨다.
     fn move_vertically(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
-        let (Some(rows), Some(multiline)) = (&self.last_layout, &self.multiline) else {
+        let (Some(rows), Some(wrap)) = (&self.last_layout, &self.wrap) else {
             return;
         };
         let caret = rows.position(self.cursor_offset());
-        let goal_x = multiline.goal_x.unwrap_or(caret.x);
+        let goal_x = wrap.goal_x.unwrap_or(caret.x);
         let line_height = rows.line_height();
         let y = if down {
             caret.y + line_height
@@ -712,8 +757,8 @@ impl TextInput {
         } else {
             self.move_to(offset, cx);
         }
-        if let Some(multiline) = &mut self.multiline {
-            multiline.goal_x = Some(goal_x);
+        if let Some(wrap) = &mut self.wrap {
+            wrap.goal_x = Some(goal_x);
         }
     }
 
@@ -1116,6 +1161,9 @@ impl TextInput {
                     self.move_to(self.selected_range.end, cx);
                 }
             }
+            (key @ ("up" | "down"), false) if self.wrap.is_some() => {
+                self.move_vertically(key == "down", shift, cx);
+            }
             (key @ ("home" | "end"), false) => {
                 let to = if key == "home" {
                     self.line_start(self.cursor_offset())
@@ -1479,7 +1527,9 @@ impl Render for TextInput {
             .when_some(self.background, |field, rgb| field.bg(gpui::rgb(rgb)))
             .map(|field| {
                 let text = TextElement { input: cx.entity() };
-                let Some(multiline) = &self.multiline else {
+                let Some(wrap) = self.wrap.as_ref().filter(|_| self.multiline.is_some()) else {
+                    let field =
+                        field.when(self.wrap.is_some(), |field| field.py(theme.px(4., scale)));
                     let Some(note) = self.note() else {
                         return field.child(text);
                     };
@@ -1521,7 +1571,7 @@ impl Render for TextInput {
                                 .max_h(line_height * MULTILINE_MAX_ROWS)
                                 .pr(theme::px(widgets::TRACK_WIDTH, scale))
                                 .child(text),
-                            &multiline.scroll,
+                            &wrap.page.scroll,
                             "text-input",
                             scale,
                         )
@@ -1634,7 +1684,7 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        if self.input.read(cx).multiline.is_some() {
+        if self.input.read(cx).wrap.is_some() {
             let input = self.input.downgrade();
             // 재는 때에는 부모가 정한 글꼴과 줄 높이가 없어 미리 읽어 둔다.
             let text_style = window.text_style();
@@ -1671,16 +1721,24 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let focused = input.focus_handle.is_focused(window);
-        let wrap_width = input.multiline.is_some().then_some(bounds.size.width);
+        let wrap_width = input.wrap.as_ref().map(|_| bounds.size.width);
         let line_height = window.line_height();
         let rows = input.shape(&window.text_style(), line_height, wrap_width, window);
         let caret = rows.position(input.cursor_offset());
         let mut bounds = bounds;
-        let scroll_x = if let Some(multiline) = &input.multiline {
-            if multiline.follow_caret {
-                // 이번 프레임의 자식 위치는 이미 정해졌으므로 글도 같은 만큼 옮겨 그린다.
-                let shift = reveal(&multiline.scroll, bounds.top() + caret.y, line_height);
-                bounds.origin.y += shift;
+        let scroll_x = if let Some(wrap) = &input.wrap {
+            let in_page = input.multiline.is_none();
+            let caret_top = bounds.top() + caret.y;
+            let band_grew = wrap.page.covered.get() > wrap.covered
+                && wrap.page.shows(wrap.covered, caret_top, line_height);
+            if (wrap.follow_caret || band_grew) && (focused || !in_page) {
+                let shift = reveal(&wrap.page, caret_top, line_height);
+                if !in_page {
+                    // 이번 프레임의 자식 위치는 이미 정해졌으므로 글도 같은 만큼 옮겨 그린다.
+                    bounds.origin.y += shift;
+                } else if shift != Pixels::ZERO {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
             }
             Pixels::ZERO
         } else if input.style.centered() && rows.width() < bounds.size.width {
@@ -1702,7 +1760,7 @@ impl Element for TextElement {
             (Vec::new(), None)
         } else if input.selected_range.is_empty() {
             let mut caret = caret;
-            if input.multiline.is_some() {
+            if input.wrap.is_some() {
                 // 줄 끝에 매달린 빈칸 뒤의 커서도 칸 안에 보인다.
                 caret.x = caret.x.min(bounds.size.width - px(1.));
             }
@@ -1720,8 +1778,9 @@ impl Element for TextElement {
             (selection, None)
         };
         self.input.update(cx, |input, _| {
-            if let Some(multiline) = &mut input.multiline {
-                multiline.follow_caret = false;
+            if let Some(wrap) = &mut input.wrap {
+                wrap.covered = wrap.page.covered.get();
+                wrap.follow_caret = false;
             }
         });
         PrepaintState {
@@ -1795,12 +1854,13 @@ impl Element for TextElement {
 }
 
 /// 화면 좌표 `top`에서 시작하는 줄이 보이도록 스크롤하고, 옮긴 거리를 돌려준다.
-fn reveal(scroll: &ScrollHandle, top: Pixels, height: Pixels) -> Pixels {
+fn reveal(page: &CaretScroll, top: Pixels, height: Pixels) -> Pixels {
+    let scroll = &page.scroll;
     let view = scroll.bounds();
     let shift = if top < view.top() {
         view.top() - top
     } else {
-        (view.bottom() - top - height).min(Pixels::ZERO)
+        (view.bottom() - page.covered.get() - top - height).min(Pixels::ZERO)
     };
     let offset = scroll.offset();
     scroll.set_offset(point(offset.x, offset.y + shift));

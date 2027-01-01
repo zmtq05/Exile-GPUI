@@ -614,7 +614,8 @@ impl SettingsWindow {
         });
         let note_color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(7));
         let edits = SettingsEdits::new(&settings, game, cx);
-        let search = SearchEdits::new(window, cx);
+        let message_band_height = Rc::new(Cell::new(gpui::px(0.)));
+        let search = SearchEdits::new(message_band_height.clone(), window, cx);
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
             cx.subscribe_in(
@@ -801,7 +802,7 @@ impl SettingsWindow {
             menu_scroll: ScrollHandle::new(),
             menu_hold: Default::default(),
             conditions_hold: Default::default(),
-            message_band_height: Rc::new(Cell::new(gpui::px(0.))),
+            message_band_height,
             menu_hold_scroll_y: gpui::px(0.),
             modal_scroll: ScrollHandle::new(),
             modal_active_slot: session.read(cx).session.active_slot(),

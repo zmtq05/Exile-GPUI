@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::{
-    SettingsSection, SettingsWindow,
+    SettingsWindow,
     editing::{SearchAction, SearchEdit},
 };
 use crate::ui::{
@@ -22,7 +22,6 @@ pub(super) enum PageHold {
     ReloadSearch,
     /// 저장하지 않은 정규식 편집까지 버리고 파일을 읽었을 때의 목록으로 돌아간다.
     RevertSearch,
-    DeleteCondition(usize),
 }
 
 pub(super) fn scroll_y(handle: &ScrollHandle) -> Pixels {
@@ -36,20 +35,14 @@ pub(super) fn scroll_y(handle: &ScrollHandle) -> Pixels {
 
 impl SettingsWindow {
     pub(super) fn page_scroll_y(&self) -> Pixels {
-        let page = scroll_y(&self.content_scroll);
-        if self.section.get() == SettingsSection::SearchStrings {
-            // 조건 삭제 단추는 본문 안에서 따로 스크롤되는 편집기에 있다.
-            page + scroll_y(&self.search.editor_scroll)
-        } else {
-            page
-        }
+        scroll_y(&self.content_scroll)
     }
 
     fn page_hold_moved(&self) -> bool {
         match self.page_hold.target() {
             // 다시 읽기와 되돌리기는 고정된 바닥줄에 있다.
             Some(PageHold::ReloadSearch | PageHold::RevertSearch) | None => false,
-            Some(PageHold::Hotkeys | PageHold::RuneRules | PageHold::DeleteCondition(_)) => {
+            Some(PageHold::Hotkeys | PageHold::RuneRules) => {
                 self.page_hold_scroll_y != self.page_scroll_y()
             }
         }
@@ -80,9 +73,6 @@ impl SettingsWindow {
             PageHold::RuneRules => view.restore_default_rune_rules(cx),
             PageHold::ReloadSearch => view.search_action(SearchAction::Reload, window, cx),
             PageHold::RevertSearch => view.search_action(SearchEdit::Revert, window, cx),
-            PageHold::DeleteCondition(group) => {
-                view.search_action(SearchEdit::DeleteCondition(group), window, cx);
-            }
         },
     };
 

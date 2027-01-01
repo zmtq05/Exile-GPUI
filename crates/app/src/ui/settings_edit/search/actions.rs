@@ -7,7 +7,7 @@ use super::super::super::SettingsWindow;
 use super::*;
 use crate::ui::settings_window::{
     SettingsEvent,
-    undo::{DeletedRow, moved_gap, moved_index, shift_deleted_string},
+    undo::{DeletedRow, moved_index, shift_deleted_search, shift_deleted_string},
 };
 
 impl SettingsWindow {
@@ -44,12 +44,12 @@ impl SettingsWindow {
                     });
                 }
             }
-            Action::CopyExpression(string) => {
+            Action::CopyExpression(at) => {
                 if let LoadState::Ready(ready) = &mut self.search.state
-                    && let Some(text) = ready.copy_expression(string)
+                    && let Some(text) = ready.copy_expression(at)
                 {
                     ready.copy_feedback.clear();
-                    ready.copied_string = string;
+                    ready.copied = Some(at);
                     ready
                         .copy_feedback
                         .copy(text, cx, |view| match &mut view.search.state {
@@ -93,21 +93,36 @@ impl SettingsWindow {
         {
             edit = Edit::Entry(RowAction::Move(from, to));
         }
+        // 앞의 값은 자리로 찾으므로 줄의 자리를 바꿀 수 있는 편집 뒤에는 쓰지 않는다.
+        if matches!(
+            edit,
+            Edit::List(RowAction::Move(..) | RowAction::Delete(_))
+                | Edit::Entry(RowAction::Move(..) | RowAction::Delete(_))
+                | Edit::MoveEntry(..)
+                | Edit::DeleteList(_)
+                | Edit::DeleteEntry(..)
+                | Edit::DuplicateEntry(..)
+                | Edit::AddList
+                | Edit::Revert
+        ) {
+            ready.swapped = None;
+        }
         let mut editor = DraftEditor {
             ready,
             inputs: &mut self.search.inputs,
             strings_ui: &mut self.search.string_inputs,
             levels_ui: &mut self.search.level_inputs,
             deleted_row: &mut self.deleted_row,
-            editor_scroll: &self.search.editor_scroll,
+            reveal: &self.search.reveal,
+            page: &self.search.page,
             picker_scroll: &self.search.picker_scroll,
             pack: &pack,
             focus_handle: &self.focus_handle,
         };
-        let tree_scroll = &self.search.lists_scroll;
         let rebind = match edit {
             Edit::Select(list, entry) => editor.select(list, entry, cx),
-            Edit::ToggleCollapsed(index) => editor.toggle_collapsed(index),
+            Edit::Close => editor.close(),
+            Edit::SetKind(kind) => editor.set_kind(kind),
             Edit::MoveEntry(list, from, to) => editor.move_other_entry(list, from, to, cx),
             Edit::ToggleEnabled(index) => editor.toggle_enabled(index),
             Edit::DuplicateList(index) => editor.duplicate_list(index, cx),
@@ -134,15 +149,15 @@ impl SettingsWindow {
             }
             Edit::AddForm(adding) => editor.show_add_form(adding, cx),
             Edit::AddList => editor.add_list(cx),
-            Edit::AddEntry(to, kind) => editor.add_entry(to, kind, cx),
+            Edit::AddEntry(to) => editor.add_entry(to, cx),
             Edit::DeleteEntry(list_index, index) => editor.delete_entry(list_index, index),
             Edit::DuplicateEntry(list_index, index) => editor.duplicate_entry(list_index, index),
             Edit::AddString => editor.add_string(window, cx),
             Edit::AddCondition => editor.add_condition(cx),
-            Edit::DeleteCondition(group) => editor.delete_condition(group, window, cx),
+            Edit::DeleteCondition(group, row) => editor.delete_condition(group, row, window, cx),
             Edit::ToggleArea(group, field, area) => editor.toggle_area(group, field, area),
             Edit::RemoveArea(group, field, index) => editor.remove_area(group, field, index),
-            Edit::Picker(group) => editor.toggle_picker(group),
+            Edit::Picker(target) => editor.toggle_picker(target),
             Edit::PickerAct(act) => editor.pick_act(act),
             Edit::StepLevel(group, bound, delta) => editor.step_level(group, bound, delta, cx),
             Edit::Revert => editor.revert(cx),
@@ -150,34 +165,21 @@ impl SettingsWindow {
         let Some(rebind) = rebind else {
             return;
         };
-        // 범용에 더한 문자열은 바로 적을 수 있게 칸에 커서를 둔다.
-        let add_universal = matches!(edit, Edit::AddEntry(AddTo::Universal, EntryKind::Strings));
         editor.ready.copy_feedback.clear();
         if !matches!(edit, Edit::AddList) || rebind {
             editor.ready.clamp_selection();
         }
-        if matches!(
-            edit,
-            Edit::AddEntry(..)
-                | Edit::DuplicateEntry(..)
-                | Edit::Entry(RowAction::Move(..))
-                | Edit::Select(..)
-                | Edit::AddList
-        ) && (!matches!(edit, Edit::DuplicateEntry(..) | Edit::AddList) || rebind)
-            && let Some(list) = editor.ready.selected_list
+        if matches!(edit, Edit::Select(..) | Edit::Entry(RowAction::Move(..)))
+            || rebind
+                && matches!(
+                    edit,
+                    Edit::AddEntry(..)
+                        | Edit::DuplicateEntry(..)
+                        | Edit::MoveEntry(..)
+                        | Edit::AddList
+                )
         {
-            let target = editor
-                .ready
-                .selected_entry
-                .map_or(TreeRow::List(list), |entry| TreeRow::Entry(list, entry));
-            if let Some(row) = editor
-                .ready
-                .tree_rows()
-                .iter()
-                .position(|row| *row == target)
-            {
-                tree_scroll.scroll_to_item(row);
-            }
+            editor.reveal.set(Some(Reveal::Open));
         }
         if rebind {
             rebind_selection(editor.inputs, editor.ready, cx);
@@ -186,9 +188,11 @@ impl SettingsWindow {
                 .iter()
                 .chain(editor.levels_ui.iter().flatten())
                 .any(|field| field.entity.read(cx).focus_handle(cx).is_focused(window));
-            *editor.strings_ui = string_inputs(editor.ready, cx);
+            *editor.strings_ui = string_inputs(editor.ready, editor.page, cx);
             *editor.levels_ui = level_inputs(editor.ready, cx);
-            if add_universal && let Some(input) = editor.strings_ui.first() {
+            if matches!(edit, Edit::AddEntry(_))
+                && let Some(input) = editor.strings_ui.first()
+            {
                 window.focus(&input.entity.read(cx).focus_handle(cx), cx);
             } else if focused_string {
                 window.focus(editor.focus_handle, cx);
@@ -215,7 +219,8 @@ struct DraftEditor<'a> {
     strings_ui: &'a mut Vec<SearchInput>,
     levels_ui: &'a mut Vec<[SearchInput; 2]>,
     deleted_row: &'a mut Option<DeletedRow>,
-    editor_scroll: &'a ScrollHandle,
+    reveal: &'a Cell<Option<Reveal>>,
+    page: &'a CaretScroll,
     picker_scroll: &'a ScrollHandle,
     pack: &'a DataPack,
     focus_handle: &'a FocusHandle,
@@ -229,10 +234,7 @@ impl DraftEditor<'_> {
         entry: Option<usize>,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<bool> {
-        let record = self.ready.draft.lists.get(list)?;
-        if entry.is_some() {
-            self.ready.collapsed.remove(&record.id);
-        }
+        self.ready.draft.lists.get(list)?;
         hide_add(self.inputs, self.ready, cx);
         self.ready.reorder = if entry.is_some() {
             RowGroup::Entry
@@ -240,22 +242,58 @@ impl DraftEditor<'_> {
             RowGroup::List
         };
         if self.ready.selected_list == Some(list) && self.ready.selected_entry == entry {
+            self.reveal.set(Some(Reveal::Open));
             cx.notify();
             return None;
         }
         self.ready.selected_list = Some(list);
         self.ready.selected_entry = entry;
         self.ready.selected_string = None;
-        reset_scroll(self.editor_scroll);
         Some(true)
     }
 
-    fn toggle_collapsed(&mut self, index: usize) -> Option<bool> {
-        let list = self.ready.draft.lists.get(index)?;
-        if !self.ready.collapsed.remove(&list.id) {
-            self.ready.collapsed.insert(list.id.clone());
-        }
-        Some(false)
+    fn close(&mut self) -> Option<bool> {
+        self.ready.close();
+        Some(true)
+    }
+
+    /// 문자열이 둘 이상이면 하나만 남길 수 없으므로 숫자로 바꾸지 않는다.
+    fn set_kind(&mut self, kind: EntryKind) -> Option<bool> {
+        let place = self.ready.selected_list.zip(self.ready.selected_entry)?;
+        let swapped = self.ready.swapped.take();
+        let body = &mut self.ready.entry_mut()?.body;
+        let converted = match (&*body, kind) {
+            (EntryBody::Strings(strings), EntryKind::Number) => {
+                let mut filled = strings.iter().filter(|text| !text.is_empty());
+                let template = filled.next().cloned().unwrap_or_else(|| "{n}".into());
+                if filled.next().is_some() {
+                    return None;
+                }
+                EntryBody::Template {
+                    template,
+                    n: NumberRange {
+                        start: 1,
+                        min: 1,
+                        max: 10,
+                    },
+                }
+            }
+            (EntryBody::Template { template, n }, EntryKind::Strings) => EntryBody::Strings(vec![
+                NumberTemplate::split(template)
+                    .map_or_else(|_| template.clone(), |parts| parts.expand(n.start)),
+            ]),
+            (EntryBody::Strings(_), EntryKind::Strings)
+            | (EntryBody::Template { .. }, EntryKind::Number) => return None,
+        };
+        let next = match swapped {
+            Some((at, after, before)) if at == place && after == *body => before,
+            _ => converted,
+        };
+        let before = std::mem::replace(body, next.clone());
+        self.ready.swapped = Some((place, next, before));
+        self.ready.selected_string = None;
+        *self.deleted_row = None;
+        Some(true)
     }
 
     fn move_other_entry(
@@ -268,21 +306,14 @@ impl DraftEditor<'_> {
         if let Some(record) = self.ready.draft.lists.get_mut(list)
             && super::super::reorder::move_item(&mut record.entries, from, to)
         {
-            shift_deleted_string(self.deleted_row, |place| {
-                if place.list == list {
-                    place.entry = moved_index(place.entry, from, to);
+            shift_deleted_search(self.deleted_row, |deleted_list, entry| {
+                if *deleted_list == list {
+                    *entry = moved_index(*entry, from, to);
                 }
             });
-            self.ready.selected_list = Some(list);
-            self.ready.selected_entry = Some(to);
-            self.ready.selected_string = None;
-            self.ready.reorder = RowGroup::Entry;
             hide_add(self.inputs, self.ready, cx);
-            reset_scroll(self.editor_scroll);
-            Some(true)
-        } else {
-            Some(false)
         }
+        Some(false)
     }
 
     fn toggle_enabled(&mut self, index: usize) -> Option<bool> {
@@ -328,6 +359,7 @@ impl DraftEditor<'_> {
         self.ready.new_name_text = format!("{} 사본", list.name);
         self.inputs[Field::NewId as usize].rebind(&self.ready.new_id_text, cx);
         self.inputs[Field::NewName as usize].rebind(&self.ready.new_name_text, cx);
+        self.reveal.set(Some(Reveal::AddList));
         self.ready.duplicate_list = Some(ListDuplicate {
             list,
             preserve_selection: self.ready.selected_list != Some(index),
@@ -337,17 +369,15 @@ impl DraftEditor<'_> {
 
     fn change_lists(&mut self, action: RowAction) -> Option<bool> {
         if let RowAction::Delete(index) = action {
-            let list = self
-                .ready
+            self.ready
                 .draft
                 .lists
                 .get(index)
                 .filter(|list| list.id != UNIVERSAL_ID)?;
-            self.ready.collapsed.remove(&list.id);
             *self.deleted_row = None;
         } else if let RowAction::Move(from, to) = action {
-            shift_deleted_string(self.deleted_row, |place| {
-                place.list = moved_index(place.list, from, to);
+            shift_deleted_search(self.deleted_row, |list, _| {
+                *list = moved_index(*list, from, to);
             });
         }
         let changed = change_rows(
@@ -355,8 +385,9 @@ impl DraftEditor<'_> {
             &mut self.ready.selected_list,
             action,
         );
-        if changed {
-            reset_scroll(self.editor_scroll);
+        if changed && matches!(action, RowAction::Delete(_)) {
+            self.ready.close();
+        } else if changed {
             self.ready.selected_entry = None;
             self.ready.selected_string = None;
         }
@@ -366,9 +397,9 @@ impl DraftEditor<'_> {
     fn change_entries(&mut self, action: RowAction) -> Option<bool> {
         let mut selected = self.ready.selected_entry;
         if let RowAction::Move(from, to) = action {
-            shift_deleted_string(self.deleted_row, |place| {
-                if Some(place.list) == self.ready.selected_list {
-                    place.entry = moved_index(place.entry, from, to);
+            shift_deleted_search(self.deleted_row, |list, entry| {
+                if Some(*list) == self.ready.selected_list {
+                    *entry = moved_index(*entry, from, to);
                 }
             });
         }
@@ -406,11 +437,7 @@ impl DraftEditor<'_> {
         let place = self.ready.selected_list.zip(self.ready.selected_entry);
         match action {
             RowAction::Move(from, to) => {
-                shift_deleted_string(self.deleted_row, |deleted| {
-                    if Some((deleted.list, deleted.entry)) == place {
-                        deleted.index = moved_gap(deleted.index, from, to);
-                    }
-                });
+                shift_deleted_string(self.deleted_row, place, from, to);
                 super::super::reorder::move_item(self.strings_ui, from, to);
             }
             RowAction::Delete(index) => {
@@ -441,6 +468,9 @@ impl DraftEditor<'_> {
             self.ready.adding_list = true;
         } else {
             rebind_add(self.inputs, self.ready, adding, cx);
+        }
+        if adding {
+            self.reveal.set(Some(Reveal::AddList));
         }
         Some(false)
     }
@@ -477,8 +507,8 @@ impl DraftEditor<'_> {
         list.id = std::mem::take(&mut self.ready.new_id_text);
         list.name = std::mem::take(&mut self.ready.new_name_text);
         self.ready.draft.lists.insert(index, list);
-        shift_deleted_string(self.deleted_row, |place| {
-            place.list += usize::from(index <= place.list);
+        shift_deleted_search(self.deleted_row, |list, _| {
+            *list += usize::from(index <= *list);
         });
         rebind_add(self.inputs, self.ready, false, cx);
         if preserve_selection {
@@ -492,17 +522,11 @@ impl DraftEditor<'_> {
             self.ready.selected_entry = None;
             self.ready.selected_string = None;
             self.ready.reorder = RowGroup::List;
-            reset_scroll(self.editor_scroll);
             Some(true)
         }
     }
 
-    fn add_entry(
-        &mut self,
-        to: AddTo,
-        kind: EntryKind,
-        cx: &mut Context<SettingsWindow>,
-    ) -> Option<bool> {
+    fn add_entry(&mut self, to: AddTo, cx: &mut Context<SettingsWindow>) -> Option<bool> {
         hide_add(self.inputs, self.ready, cx);
         let lists = &mut self.ready.draft.lists;
         let list_index = match to {
@@ -523,39 +547,26 @@ impl DraftEditor<'_> {
         };
         let list = lists.get_mut(list_index)?;
         let index = list.entries.len();
-        let (name, body) = match kind {
-            EntryKind::Strings => ("문자열 항목", EntryBody::Strings(vec![String::new()])),
-            EntryKind::Number => (
-                "숫자 항목",
-                EntryBody::Template {
-                    template: "{n}".into(),
-                    n: NumberRange {
-                        start: 1,
-                        min: 1,
-                        max: 10,
-                    },
-                },
-            ),
-        };
         list.entries.push(Entry {
-            name: name.into(),
-            body,
+            name: "새 항목".into(),
+            body: EntryBody::Strings(vec![String::new()]),
             when: Vec::new(),
         });
-        self.ready.collapsed.remove(&list.id);
         self.ready.selected_list = Some(list_index);
         self.ready.selected_entry = Some(index);
-        self.ready.selected_string =
-            matches!((to, kind), (AddTo::Universal, EntryKind::Strings)).then_some(0);
+        self.ready.selected_string = Some(0);
         self.ready.reorder = RowGroup::Entry;
-        reset_scroll(self.editor_scroll);
         Some(true)
     }
 
     fn delete_entry(&mut self, list_index: usize, index: usize) -> Option<bool> {
         *self.deleted_row = None;
         if self.ready.selected_list == Some(list_index) {
-            self.change_entries(RowAction::Delete(index))
+            let changed = self.change_entries(RowAction::Delete(index))?;
+            if changed {
+                self.ready.close();
+            }
+            Some(changed)
         } else {
             let list = self.ready.draft.lists.get_mut(list_index)?;
             if index < list.entries.len() {
@@ -570,9 +581,9 @@ impl DraftEditor<'_> {
         let mut duplicate = list.entries.get(index).cloned()?;
         duplicate.name.push_str(" (복사)");
         list.entries.insert(index + 1, duplicate);
-        shift_deleted_string(self.deleted_row, |place| {
-            if place.list == list_index {
-                place.entry += usize::from(place.entry > index);
+        shift_deleted_search(self.deleted_row, |list, entry| {
+            if *list == list_index {
+                *entry += usize::from(*entry > index);
             }
         });
         if self.ready.selected_list == Some(list_index) && self.ready.selected_entry == Some(index)
@@ -602,13 +613,10 @@ impl DraftEditor<'_> {
         };
         let index = strings.len();
         strings.push(String::new());
-        // 조건 묶음이 있으면 맨 아래로 내릴 때 새 입력칸이 화면 위로 밀려난다.
-        if entry.when.is_empty() {
-            self.editor_scroll.scroll_to_bottom();
-        }
+        self.reveal.set(Some(Reveal::String(index)));
         self.ready.selected_string = Some(index);
         self.ready.reorder = RowGroup::String;
-        let input = SearchInput::new(None, cx);
+        let input = SearchInput::expression(None, self.page, cx);
         window.focus(&input.entity.read(cx).focus_handle(cx), cx);
         self.strings_ui.push(input);
         Some(false)
@@ -616,25 +624,34 @@ impl DraftEditor<'_> {
 
     fn add_condition(&mut self, cx: &mut Context<SettingsWindow>) -> Option<bool> {
         let entry = self.ready.entry_mut()?;
+        self.reveal.set(Some(Reveal::Condition(entry.when.len())));
         entry.when.push(Condition::default());
         self.levels_ui
             .push([SearchInput::level("", cx), SearchInput::level("", cx)]);
         self.ready.picker = None;
-        self.editor_scroll.scroll_to_bottom();
         Some(false)
     }
 
     fn delete_condition(
         &mut self,
         group: usize,
+        row: gpui::EntityId,
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<bool> {
-        let entry = self
+        // 다시 그리기 전에는 다음 묶음이 같은 번호를 쓸 수 있다.
+        self.levels_ui
+            .get(group)
+            .filter(|fields| fields[0].entity.entity_id() == row)?;
+        let (list, entry) = self.ready.selected_list.zip(self.ready.selected_entry)?;
+        let condition = self
             .ready
             .entry_mut()
-            .filter(|entry| group < entry.when.len())?;
-        entry.when.remove(group);
+            .filter(|entry| group < entry.when.len())?
+            .when
+            .remove(group);
+        *self.deleted_row = (!condition.is_empty())
+            .then(|| DeletedRow::search_condition(list, entry, group, condition));
         let removed = self.levels_ui.remove(group);
         if removed
             .iter()
@@ -681,16 +698,21 @@ impl DraftEditor<'_> {
         Some(false)
     }
 
-    fn toggle_picker(&mut self, group: Option<usize>) -> Option<bool> {
+    fn toggle_picker(&mut self, target: Option<(usize, AreaField)>) -> Option<bool> {
         reset_scroll(self.picker_scroll);
-        self.ready.picker = group.and_then(|group| {
+        self.ready.picker = target.and_then(|(group, field)| {
             let row = self.levels_ui.get(group)?[0].entity.entity_id();
-            if self.ready.picker.is_some_and(|open| open.row == row) {
+            if self
+                .ready
+                .picker
+                .is_some_and(|open| open.row == row && open.field == field)
+            {
                 return None;
             }
             let condition = self.ready.entry()?.when.get(group)?;
             Some(Picker {
                 row,
+                field,
                 act: ordered_areas(self.pack).first_act(condition),
             })
         });
@@ -732,12 +754,12 @@ impl DraftEditor<'_> {
     }
 
     fn revert(&mut self, cx: &mut Context<SettingsWindow>) -> Option<bool> {
-        let restored_list = clamp_index(self.ready.selected_list, self.ready.opened.lists.len())
-            .map(|index| self.ready.opened.lists[index].id.as_str());
-        if self.ready.list().map(|list| list.id.as_str()) != restored_list {
-            reset_scroll(self.editor_scroll);
-        }
+        let list_id = |ready: &ReadyState| ready.list().map(|list| list.id.clone());
+        let open = list_id(self.ready);
         self.ready.draft = (*self.ready.opened).clone();
+        if list_id(self.ready) != open {
+            self.ready.close();
+        }
         *self.deleted_row = None;
         rebind_add(self.inputs, self.ready, false, cx);
         Some(true)

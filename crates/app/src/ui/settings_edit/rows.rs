@@ -845,7 +845,11 @@ impl SettingsWindow {
                 .gap_x(theme.px(12., scale))
                 .child(lead),
             KeyBox::Inline => row.min_w(theme.px(96., scale)).min_h(theme.px(28., scale)),
-            KeyBox::Narrow => row.w_full().min_h(theme.px(26., scale)).overflow_hidden(),
+            KeyBox::Narrow => row
+                .w_full()
+                .min_h(theme.px(26., scale))
+                .when(recording.is_some(), |row| row.px(theme.px(8., scale)))
+                .overflow_hidden(),
         };
         let value = div()
             .id("shortcut-value")
