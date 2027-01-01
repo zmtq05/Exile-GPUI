@@ -31,7 +31,7 @@ use crate::watch::diagnostics_text;
 
 const GUIDE_EXPORT: &str = "클립보드로 내보내기";
 const GUIDE_IMPORT: &str = "클립보드에서 가져오기";
-const GUIDE_EXPORTED: &str = "가이드를 클립보드에 복사했습니다";
+const GUIDE_EXPORTED: &str = "가이드를 클립보드에 복사했습니다.";
 
 impl SettingsWindow {
     pub(super) fn shortcut<Open>(
@@ -83,7 +83,7 @@ impl SettingsWindow {
             // 셸 오류의 글에는 연 폴더의 경로가 들어 있다.
             let message = result.await.is_err().then(|| {
                 log::warn!("{label} 실패");
-                format!("{label}에 실패했습니다. 다시 시도하세요")
+                format!("{label}에 실패했습니다. 다시 시도하세요.")
             });
             let _ = view.update(cx, |view, cx| {
                 view.shortcut_task = None;
@@ -198,11 +198,11 @@ impl SettingsWindow {
                 import_text(&text, &dirs, &pack, &copies_file, &stamp)
                     .map(|acts| {
                         let acts: Vec<_> = acts.iter().map(u8::to_string).collect();
-                        format!("{}막을 가져왔습니다", acts.join(", "))
+                        format!("{}막을 가져왔습니다.", acts.join(", "))
                     })
                     .map_err(|error| match error {
                         ImportError::Io(_) => report_error(
-                            "가이드를 저장하지 못했습니다. 가이드 폴더의 파일과 백업을 확인하세요",
+                            "가이드를 저장하지 못했습니다. 가이드 폴더의 파일과 백업을 확인하세요.",
                             NoPath("파일 입출력 실패".into()),
                         )
                         .to_owned(),
@@ -483,7 +483,7 @@ impl SettingsWindow {
             )
             .child(
                 widgets::settings_secondary(
-                    "60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다",
+                    "60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다.",
                     theme,
                     scale,
                 )

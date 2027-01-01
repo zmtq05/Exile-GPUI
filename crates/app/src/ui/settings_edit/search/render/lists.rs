@@ -348,7 +348,7 @@ impl SearchSection<'_, '_> {
                         } else {
                             row.child(
                                 widgets::settings_secondary(
-                                    "게임에서 이 목록의 창을 연 채 [보정]을 누르세요",
+                                    "게임에서 이 목록의 창을 연 채 [보정]을 누르세요.",
                                     self.theme,
                                     self.scale,
                                 )

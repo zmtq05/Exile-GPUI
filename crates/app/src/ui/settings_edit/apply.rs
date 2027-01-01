@@ -280,7 +280,7 @@ impl SettingsWindow {
             )
             .when_some(self.list_draft_key(cx).filter(|_| restart), |band, key| {
                 let section = key_section(key).label(self.game());
-                let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요");
+                let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요.");
                 band.child(
                     issue(theme, message.into(), false)
                         .debug_selector(|| "settings-apply-list-dirty".into()),
@@ -294,7 +294,7 @@ impl SettingsWindow {
                 )
             })
             .when(restart && self.has_unsaved_notes(cx), |band| {
-                band.child(issue(theme, "메모를 먼저 저장하세요".into(), false))
+                band.child(issue(theme, "메모를 먼저 저장하세요.".into(), false))
             })
             .when(
                 restart && self.map_notes.read(cx).has_unsaved_changes(cx),
@@ -309,7 +309,7 @@ impl SettingsWindow {
                 band.child(
                     issue(
                         theme,
-                        "정규식 변경 사항을 먼저 저장하거나 되돌리세요".into(),
+                        "정규식 변경 사항을 먼저 저장하거나 되돌리세요.".into(),
                         false,
                     )
                     .debug_selector(|| "settings-apply-search-dirty".into()),

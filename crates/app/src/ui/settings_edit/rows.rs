@@ -626,6 +626,19 @@ impl SettingsWindow {
         self.labeled_key_row(key, "단축키", None, scale, cx)
     }
 
+    pub(in crate::ui::settings_window) fn feature_key_card(
+        &self,
+        key: SettingKey,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        div().child(widgets::settings_card_body(
+            [self.feature_key_row(key, scale, cx)],
+            cx.global::<Theme>(),
+            scale,
+        ))
+    }
+
     pub(in crate::ui::settings_window) fn key_row(
         &self,
         key: SettingKey,

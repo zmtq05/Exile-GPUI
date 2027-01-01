@@ -20,6 +20,7 @@
 //! - 단축키 라벨에는 동사가 없다. 기능 화면에서는 `단축키`, `단축키` 화면과 충돌 안내에서는 기능 이름이다.
 //! - 창과 폴더는 `열기` / `닫기`, 게임 화면의 메모는 `고정` / `고정 해제`다. `표시 전환`, `보이기`, `띄우기`, `내리기`는 쓰지 않는다.
 //! - 안내는 합니다체와 `~하세요`로 쓴다. `~해요`와 `~해 주세요`는 쓰지 않는다.
+//! - 설정 화면의 안내와 도움말 문장은 마침표로 끝낸다. 칸에 붙는 오류와 게임 위 알림에는 붙이지 않는다.
 //! - 앱이 떠 있으면 설정 파일 키 대신 `설정 > 고급 설정 > 데이터 팩`처럼 화면 위치를 안내한다.
 //! - 복사 결과는 버튼 자리에서 `복사됨`, 알림과 문장에서 `복사했습니다`로 쓴다.
 
@@ -223,6 +224,7 @@ pub(crate) mod status {
     pub const ON: &str = "켬";
     pub const OFF: &str = "끔";
     pub const NONE: &str = "없음";
+    pub const NO_RESULTS: &str = "검색 결과 없음";
     pub const INPUT_STOPPED: &str = "입력 멈춤";
     pub const STOCK_LOCKED: &str = "재고 잠김";
     pub const REPEATING: &str = "반복";
@@ -244,7 +246,7 @@ pub(crate) mod notice {
     pub(crate) const DOWNLOADING: &str = "다운로드 중";
     pub const SEARCH_LEVEL_UNKNOWN: &str = "캐릭터 레벨을 확인할 수 없습니다. 현재 캐릭터의 슬롯을 선택하세요. 레벨 기록이 없으면 다음 레벨업 뒤에 다시 시도하세요.";
     pub const MAP_NOTES_READ_ONLY: &str =
-        "앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
+        "앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다.";
 
     pub fn guide_reset_incomplete(acts: &str) -> String {
         format!(
@@ -267,20 +269,21 @@ pub(crate) mod notice {
     }
 
     pub fn list_changed(label: &str) -> String {
-        format!("settings.toml에서 ‘{label}’ 목록이 바뀌어 저장하지 않았습니다")
+        format!("settings.toml에서 ‘{label}’ 목록이 바뀌어 저장하지 않았습니다.")
     }
-    pub const FILE_CHANGED_AGAIN: &str = "설정 파일이 다시 바뀌었습니다. 편집 내용은 그대로입니다. 다시 저장해 변경 내용을 확인하세요";
-    pub const NEEDS_RESTART: &str = "일부 설정은 재시작 후 적용됩니다";
+    pub const FILE_CHANGED_AGAIN: &str = "설정 파일이 다시 바뀌었습니다. 편집 내용은 그대로입니다. 다시 저장해 변경 내용을 확인하세요.";
+    pub const NEEDS_RESTART: &str = "일부 설정은 재시작 후 적용됩니다.";
     pub const GAME_SWITCH_FAILED: &str = "게임을 전환하려 했지만 앱을 재시작하지 못했습니다";
-    pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
+    pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다.";
     pub const HEX_COLOR_FORMAT: &str = "16진수 6자리 입력\n예시 00FF00";
-    pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
+    pub const INVALID_NOT_SAVED: &str =
+        "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다.";
     pub const CONDITIONAL_LIST_UNIVERSAL: &str = "조건이 있는 목록은 범용으로 복제할 수 없습니다";
-    pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";
+    pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요.";
     pub const PASTE_FAILED: &str = "붙여넣지 못했습니다. 다시 붙여넣거나 입력한 내용을 수정하세요.";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
-    pub const CLIPBOARD_READ_FAILED: &str = "클립보드를 읽지 못했습니다. 다시 시도하세요";
+    pub const CLIPBOARD_READ_FAILED: &str = "클립보드를 읽지 못했습니다. 다시 시도하세요.";
     pub const RESTORE_FAILED: &str = "클립보드 내용을 복원하지 못했습니다";
     pub const RETRY_CLIPBOARD_NOTE: &str =
         "메모를 붙이지 않았습니다. 잠시 후 원하는 글을 다시 복사하고 누르세요";
@@ -309,7 +312,7 @@ pub(crate) mod notice {
     pub const SETTINGS_UPDATE_PAUSED: &str =
         "설정을 읽지 못해 데이터 팩 갱신을 보류했습니다. settings.toml을 고친 뒤 다시 시도하세요";
     pub const GUIDE_UPDATE_PAUSED: &str = "데이터 팩 갱신을 보류했습니다. 가이드와 백업을 데이터 팩 밖으로 옮긴 뒤 settings.toml의 guide_dir 또는 기본 폴더 연결을 확인하세요";
-    pub const GUIDE_IN_DATAPACK: &str = "사용자 가이드 폴더는 데이터 팩 밖에 지정하세요. 팩을 갱신하면 가이드와 백업이 지워질 수 있습니다";
+    pub const GUIDE_IN_DATAPACK: &str = "사용자 가이드 폴더는 데이터 팩 밖에 지정하세요. 팩을 갱신하면 가이드와 백업이 지워질 수 있습니다.";
     pub const INPUT_HOOK_UNAVAILABLE: &str = "키 입력 감시를 쓸 수 없음";
     /// 첫 연결 알림에서, 퀵메뉴 키를 정하지 않았을 때.
     pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 퀵메뉴가 열립니다";

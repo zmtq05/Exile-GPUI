@@ -233,7 +233,7 @@ impl SettingsWindow {
             .gap(gap)
             .when(empty, |list| {
                 list.child(
-                    widgets::empty_state("검색 결과 없음", theme, scale)
+                    widgets::empty_state(status::NO_RESULTS, theme, scale)
                         .py_0()
                         .text_left()
                         .text_color(theme.colors.muted_text)

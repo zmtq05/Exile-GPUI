@@ -394,7 +394,7 @@ impl SearchSection<'_, '_> {
                 .child(
                     div()
                         .text_color(self.theme.colors.muted_text)
-                        .child("줄바꿈이나 탭 같은 제어 문자가 있어 search_strings.toml에서 직접 편집해야 합니다"),
+                        .child("줄바꿈이나 탭 같은 제어 문자가 있어 search_strings.toml에서 직접 편집해야 합니다."),
                 );
         }
         let input = &field.entity;
@@ -559,7 +559,7 @@ impl SearchSection<'_, '_> {
             CalibrationTestResult::Found => (NoticeLevel::Success, "테스트: 화면에서 찾음"),
             CalibrationTestResult::NotFound => (
                 NoticeLevel::Error,
-                "테스트: 찾지 못함. 게임에서 보정한 화면을 열고 다시 누르세요",
+                "테스트: 찾지 못함. 게임에서 보정한 화면을 열고 다시 누르세요.",
             ),
             CalibrationTestResult::Failed => (NoticeLevel::Error, "테스트: 화면 캡처 실패"),
         };
@@ -644,7 +644,7 @@ impl SearchSection<'_, '_> {
         match notice {
             SearchPageNotice::Status => match ready.status.as_ref() {
                 Some(SearchStatus::Stale) => {
-                    band(NoticeLevel::Error, "편집 중에 정규식 파일이 바뀌었습니다")
+                    band(NoticeLevel::Error, "편집 중에 정규식 파일이 바뀌었습니다.")
                         .debug_selector(|| "search-stale".into())
                 }
                 Some(SearchStatus::Error(message)) => {
@@ -756,13 +756,13 @@ impl SearchSection<'_, '_> {
                         div()
                             .truncate()
                             .debug_selector(|| "search-drops-comments".into())
-                            .child("저장하면 주석, 서식이 정리됩니다")
+                            .child("저장하면 주석, 서식이 정리됩니다.")
                     } else if stale {
                         autosave_note("자동 저장 중단 | 다시 읽기 또는 덮어쓰기")
                     } else if matches!(ready.status, Some(SearchStatus::Error(_))) {
                         autosave_note("자동 저장 중단 | 다시 저장을 누르세요")
                     } else {
-                        autosave_note("바꾸면 바로 저장됩니다")
+                        autosave_note("바꾸면 바로 저장됩니다.")
                     }),
             )
             .when(!self.composing, |row| {

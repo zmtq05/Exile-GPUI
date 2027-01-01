@@ -270,7 +270,7 @@ fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
         });
         opened.cx.run_until_parked_with_frame();
     };
-    const LOCKED: &str = "read-only:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
+    const LOCKED: &str = "read-only:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다.";
     read_only(&mut opened);
     assert!(opened.shows(LOCKED));
     publish_notes(&mut opened, vec![], vec![]);
@@ -279,7 +279,7 @@ fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
     // 적던 글이 있으면 지울 수 있게 칸을 열어 둔다.
     read_only(&mut opened);
     assert!(!opened.shows(LOCKED));
-    let reason = "input-note:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
+    let reason = "input-note:앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다.";
     assert!(opened.shows(reason));
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-map-note-add");

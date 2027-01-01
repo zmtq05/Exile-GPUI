@@ -114,7 +114,7 @@ impl SettingsWindow {
             widgets::settings_field_message(
                 SharedString::from(selector.clone()),
                 NoticeLevel::Info,
-                "PoE2에서는 /hideout과 /guild 외의 빠른 이동 목적지는 숨겨집니다",
+                "PoE2에서는 /hideout과 /guild 외의 빠른 이동 목적지는 숨겨집니다.",
                 theme,
                 scale,
             )

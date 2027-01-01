@@ -144,7 +144,7 @@ impl SearchSection<'_, '_> {
                 )
                 .when(several, |cell| {
                     cell.tooltip(|_, cx| {
-                        cx.new(|_| SettingHint::Text("문자열이 하나일 때 바꿀 수 있습니다"))
+                        cx.new(|_| SettingHint::Text("문자열이 하나일 때 바꿀 수 있습니다."))
                             .into()
                     })
                 }),

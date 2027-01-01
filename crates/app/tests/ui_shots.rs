@@ -1315,7 +1315,7 @@ fn capture_ui() -> Result<()> {
                     |_, cx| {
                         click(cx, "character-condition-league-start");
                         assert!(cx
-                            .debug_bounds("character-conditions:적용하면 진행이 초기화됩니다")
+                            .debug_bounds("character-conditions:적용하면 진행이 초기화됩니다.")
                             .is_some());
                         assert!(cx.debug_bounds("notice-icon:warning").is_some());
                         assert!(cx.debug_bounds("character-conditions-cancel").is_some());

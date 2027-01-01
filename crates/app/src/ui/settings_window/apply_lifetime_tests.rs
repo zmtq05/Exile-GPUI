@@ -769,7 +769,7 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     assert!(cx.debug_bounds(track).is_none());
     assert!(
         cx.debug_bounds(
-            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
+            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요."
         )
         .is_some()
     );
@@ -2349,7 +2349,7 @@ fn explicit_pack_folder_does_not_promise_to_apply_the_staged_update(app: &mut Te
     cx.run_until_parked_with_frame();
     let explained = cx
         .debug_bounds(
-            "settings-datapack-update-unsaved:지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다",
+            "settings-datapack-update-unsaved:지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다.",
         )
         .is_some();
     click(cx, "settings-apply");
@@ -2362,7 +2362,7 @@ fn explicit_pack_folder_does_not_promise_to_apply_the_staged_update(app: &mut Te
     std::fs::remove_file(path).unwrap();
     assert!(
         explained,
-        "현재 팩 폴더를 직접 지정하면 재시작해도 받아 둔 팩은 적용되지 않습니다"
+        "현재 팩 폴더를 직접 지정하면 재시작해도 받아 둔 팩은 적용되지 않습니다."
     );
 }
 
@@ -3353,7 +3353,7 @@ fn page_messages_update_row_hints_leave_the_rows_in_place() {
     cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds(
-            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
+            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요."
         )
         .is_some()
     );
@@ -3584,7 +3584,7 @@ fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
     assert!(cx.debug_bounds("notice-icon:error").is_some());
     assert!(
         cx.debug_bounds(
-            "character-conditions:표시할 단계가 없습니다\n적용하면 진행이 초기화됩니다"
+            "character-conditions:표시할 단계가 없습니다\n적용하면 진행이 초기화됩니다."
         )
         .is_some(),
         "오류와 상관없이 무엇이 사라지는지 보여야 한다"
@@ -4041,7 +4041,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     };
     click(cx, restart);
     assert!(!restarting(cx));
-    let hint = "settings-datapack-update-unsaved:메모를 저장한 뒤 재시작하세요";
+    let hint = "settings-datapack-update-unsaved:메모를 저장한 뒤 재시작하세요.";
     assert!(cx.debug_bounds(hint).is_some());
 
     navigation::open_section(cx, "memo");
@@ -6298,7 +6298,7 @@ fn guide_import_distinguishes_open_failure_from_empty_clipboard() {
     );
     for (failed, message) in [
         (false, "클립보드에 가이드가 없습니다"),
-        (true, "클립보드를 읽지 못했습니다. 다시 시도하세요"),
+        (true, "클립보드를 읽지 못했습니다. 다시 시도하세요."),
     ] {
         if failed {
             app.update(|cx| {
@@ -6413,7 +6413,7 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     let (done, error) = transfer(&mut app, "sentinel", false);
     assert_eq!(
         (done.as_deref(), error),
-        (Some("가이드를 클립보드에 복사했습니다"), None)
+        (Some("가이드를 클립보드에 복사했습니다."), None)
     );
     let exported = app
         .platform()

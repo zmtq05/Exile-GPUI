@@ -476,7 +476,7 @@ impl SettingsWindow {
                 writable,
                 error,
             } => {
-                const RESETS: &str = "적용하면 진행이 초기화됩니다";
+                const RESETS: &str = "적용하면 진행이 초기화됩니다.";
                 let (level, text) = match (error, resets_progress) {
                     // 오류는 초기화와 무관할 수 있으므로 무엇이 사라지는지도 함께 알린다.
                     (Some(error), true) => {
