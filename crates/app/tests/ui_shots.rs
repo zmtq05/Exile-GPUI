@@ -1437,7 +1437,7 @@ fn capture_ui() -> Result<()> {
                                 })
                             })
                         };
-                        cx.simulate_keystrokes("tab tab tab");
+                        cx.simulate_keystrokes("tab tab tab tab");
                         assert!(!has_cross(cx), "키 행에 포커스가 있으면 ×는 숨긴다");
                         cx.simulate_keystrokes("tab");
                         assert!(has_cross(cx), "지우기 단추에 포커스가 있으면 ×를 보인다");

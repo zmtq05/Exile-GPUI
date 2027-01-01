@@ -328,6 +328,8 @@ pub struct TextInput {
     clipboard_focus: Option<(Subscription, Subscription)>,
     last_layout: Option<TextRows>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// 꺼진 화면 안에 그려 Tab이 건너뛴다.
+    in_disabled: bool,
     scroll_x: Pixels,
     is_selecting: bool,
     style: InputStyle,
@@ -375,7 +377,7 @@ impl TextInput {
         content.retain(|ch| !ch.is_control());
         let end = content.len();
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: content.into(),
             max_chars: None,
             selected_range: end..end,
@@ -387,6 +389,7 @@ impl TextInput {
             clipboard_focus: None,
             last_layout: None,
             last_bounds: None,
+            in_disabled: false,
             scroll_x: Pixels::ZERO,
             is_selecting: false,
             style: InputStyle::Field,
@@ -402,6 +405,15 @@ impl TextInput {
     pub(super) fn with_note(mut self, note: fn(&str) -> Option<FieldNote>) -> Self {
         self.note = note;
         self
+    }
+
+    /// Tab으로 닿은 칸의 자리.
+    pub(super) fn tab_stop(&self) -> widgets::FocusedStop {
+        if self.in_disabled {
+            widgets::FocusedStop::Disabled
+        } else {
+            widgets::FocusedStop::At(self.last_bounds.unwrap_or_default())
+        }
     }
 
     /// 지금 글에 붙는 말. 조합이 끝나지 않은 글은 틀렸다고 하지 않는다.
@@ -1591,6 +1603,7 @@ struct PrepaintState {
     cursor: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
     scroll_x: Pixels,
+    in_disabled: bool,
 }
 
 impl TextInput {
@@ -1789,6 +1802,7 @@ impl Element for TextElement {
             cursor,
             selection,
             scroll_x,
+            in_disabled: widgets::TabStops::in_disabled(cx),
         }
     }
 
@@ -1842,7 +1856,9 @@ impl Element for TextElement {
         {
             window.paint_quad(cursor);
         }
+        let in_disabled = prepaint.in_disabled;
         self.input.update(cx, |input, _| {
+            input.in_disabled = in_disabled;
             input.last_layout = Some(rows);
             input.last_bounds = Some(bounds);
             input.scroll_x = prepaint.scroll_x;

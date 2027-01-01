@@ -3,6 +3,8 @@ use gpui::{
     InspectorElementId, LayoutId, MouseDownEvent, Pixels, Window, prelude::*,
 };
 
+use super::TabStops;
+
 pub(crate) trait Disable: Element + Styled + InteractiveElement {
     fn disabled(self, when: bool) -> impl IntoElement {
         if !when {
@@ -74,7 +76,11 @@ impl<E: Element + Styled> Element for Disabled<E> {
             Some(ContentMask {
                 bounds: Bounds::default(),
             }),
-            |window| self.0.prepaint(id, inspector, bounds, layout, window, cx),
+            |window| {
+                TabStops::draw_disabled(cx, |cx| {
+                    self.0.prepaint(id, inspector, bounds, layout, window, cx)
+                })
+            },
         );
         (state, hitbox)
     }

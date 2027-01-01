@@ -223,13 +223,14 @@ impl StashTabs {
 
     fn toggle(
         id: &'static str,
+        label: &'static str,
         checked: bool,
         edit: Edit,
         cx: &Context<Self>,
         scale: f32,
     ) -> Stateful<Div> {
         let theme = cx.global::<Theme>();
-        widgets::settings_toggle(checked, theme, scale)
+        let toggle = widgets::settings_toggle(checked, theme, scale)
             .debug_selector(move || format!("{id}:{checked}"))
             .pressable(
                 id,
@@ -237,7 +238,8 @@ impl StashTabs {
                 cx.listener(move |_, _, _, cx| {
                     cx.emit(SettingsEvent::StashNinja(edit.clone()));
                 }),
-            )
+            );
+        widgets::switch_stop(toggle, label, checked, true, scale, cx)
     }
 
     fn row(
@@ -279,38 +281,42 @@ impl StashTabs {
         let id = format!("stash-unit-{}-{name}", index + 1);
         let selector = format!("{id}:{selected}");
         let text = if icon.is_some() { "" } else { label };
-        widgets::joined_cell(
-            text,
-            selected,
-            true,
-            widgets::Surface::Settings,
-            theme,
-            scale,
-        )
-        // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
-        .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
-        .debug_selector(move || selector)
-        .pressable(
-            SharedString::from(id),
-            true,
-            cx.listener(move |view, _, _, cx| {
-                view.units[index] = unit;
-                // 끄면 범위를 고칠 수 없다. 마지막 값도 잘못된 경우에만 두 칸을 비운다.
-                if unit.is_none() && view.text(index, cx).parse().is_none() {
-                    let text = view
-                        .last_profile(index)
-                        .as_ref()
-                        .map(ProfileText::of)
-                        .filter(|text| text.parse().is_some())
-                        .unwrap_or_default();
-                    for input in view.inputs.iter().filter(|i| i.index == index) {
-                        input
-                            .entity
-                            .update(cx, |entity, cx| entity.set_text(text.get(input.field), cx));
+        widgets::tab_stop(
+            widgets::joined_cell(
+                text,
+                selected,
+                true,
+                widgets::Surface::Settings,
+                theme,
+                scale,
+            )
+            // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
+            .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
+            .debug_selector(move || selector)
+            .pressable(
+                SharedString::from(id),
+                true,
+                cx.listener(move |view, _, _, cx| {
+                    view.units[index] = unit;
+                    // 끄면 범위를 고칠 수 없다. 마지막 값도 잘못된 경우에만 두 칸을 비운다.
+                    if unit.is_none() && view.text(index, cx).parse().is_none() {
+                        let text = view
+                            .last_profile(index)
+                            .as_ref()
+                            .map(ProfileText::of)
+                            .filter(|text| text.parse().is_some())
+                            .unwrap_or_default();
+                        for input in view.inputs.iter().filter(|i| i.index == index) {
+                            input.entity.update(cx, |entity, cx| {
+                                entity.set_text(text.get(input.field), cx)
+                            });
+                        }
                     }
-                }
-                view.profile_typed(index, cx);
-            }),
+                    view.profile_typed(index, cx);
+                }),
+            ),
+            true,
+            cx,
         )
     }
 
@@ -441,6 +447,7 @@ impl StashTabs {
         };
         let global = Self::toggle(
             "stash-use-global",
+            "모든 탭에 공통 프로필 쓰기",
             config.use_global,
             Edit::UseGlobal(!config.use_global),
             cx,
@@ -477,12 +484,13 @@ impl StashTabs {
                 );
                 let step = |name: &'static str, wider| {
                     let edit = Edit::Gap { tab: id, wider };
-                    Self::edit(
+                    let button = Self::edit(
                         widgets::settings_stepper_button(wider, true, theme, scale),
                         name,
                         edit,
                         cx,
-                    )
+                    );
+                    widgets::framed_tab_stop(button, true, scale, cx)
                 };
                 let stepper = widgets::number_stepper(
                     step("stash-gap-minus", false),
@@ -501,10 +509,19 @@ impl StashTabs {
                         .items_center()
                         .gap(theme.px(6., scale))
                         .child(stepper)
-                        .child(Self::edit(
-                            widgets::settings_control("기본값", ButtonKind::Normal, theme, scale),
-                            "stash-gap-reset",
-                            Edit::GapReset(id),
+                        .child(widgets::tab_stop(
+                            Self::edit(
+                                widgets::settings_control(
+                                    "기본값",
+                                    ButtonKind::Normal,
+                                    theme,
+                                    scale,
+                                ),
+                                "stash-gap-reset",
+                                Edit::GapReset(id),
+                                cx,
+                            ),
+                            true,
                             cx,
                         )),
                     scale,
@@ -512,6 +529,7 @@ impl StashTabs {
                 ));
                 let folder = Self::toggle(
                     "stash-in-folder",
+                    "폴더 안의 탭",
                     tab.in_folder,
                     Edit::Folder(id),
                     cx,
@@ -520,6 +538,7 @@ impl StashTabs {
                 tab_rows.push(Self::row("폴더 안의 탭", None, folder, scale, cx));
                 let bookmarking = Self::toggle(
                     "stash-bookmarking",
+                    "북마크",
                     tab.bookmarking,
                     Edit::Bookmarking(id),
                     cx,

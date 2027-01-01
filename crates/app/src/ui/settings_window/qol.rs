@@ -57,13 +57,14 @@ pub(super) fn page_button<V: 'static>(
 ) -> Stateful<Div> {
     let id = id.into();
     let selector = id.clone();
-    widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
+    let button = widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
         .debug_selector(move || selector.to_string())
         .pressable(
             id,
             kind.interactive(),
             cx.listener(move |this, _, _, cx| action(this, cx)),
-        )
+        );
+    widgets::tab_stop(button, kind.interactive(), cx)
 }
 
 pub(super) fn enter_button<V: 'static>(

@@ -1951,7 +1951,8 @@ fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
             })
         })
     };
-    // 스마트키, 퀵메뉴, 퀵뷰와 지우기, 설정 창과 지우기 차례다.
+    // 설정 찾기, 스마트키, 퀵메뉴, 퀵뷰와 지우기, 설정 창과 지우기 차례다.
+    press(&mut opened, "tab");
     press(&mut opened, "tab");
     press(&mut opened, "enter");
     assert!(opened.shows("settings-recording"));

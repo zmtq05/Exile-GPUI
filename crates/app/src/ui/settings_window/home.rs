@@ -134,7 +134,7 @@ impl SettingsWindow {
             .rounded(theme.radius(theme::Radius::Card, scale))
             .overflow_hidden()
             .bg(theme.colors.settings_box)
-            .child(self.focusable_control(details, scale, cx))
+            .child(widgets::framed_tab_stop(details, true, scale, cx))
             .when_some(switch, |tile, key| {
                 tile.child(
                     div()

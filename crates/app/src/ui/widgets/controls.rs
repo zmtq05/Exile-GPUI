@@ -594,7 +594,9 @@ pub(crate) fn joined_cell(
         .justify_center()
         .flex_shrink_0()
         .h(theme.px(24., scale))
-        .px(theme.px(10., scale))
+        // Tab으로 닿았을 때 초점 테두리가 놓일 자리.
+        .border(border_width(scale))
+        .px(theme.px(10., scale) - border_width(scale))
         .rounded(theme.radius(Radius::Key, scale))
         .whitespace_nowrap()
         .font_weight(FontWeight::SEMIBOLD)

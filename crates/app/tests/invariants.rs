@@ -1268,7 +1268,6 @@ fn settings_rows_explain_themselves_in_tooltips() {
     assert_eq!(
         written,
         [
-            "settings_edit/rune_ninja.rs: PoE2 전용 기능입니다.",
             "settings_edit/search/render.rs: 바꾸면 바로 저장됩니다",
             "settings_edit/search/render.rs: 저장하면 주석, 서식이 정리됩니다",
             "settings_edit/search/render.rs: 줄바꿈이나 탭 같은 제어 문자가 있어 search_strings.toml에서 직접 편집해야 합니다",

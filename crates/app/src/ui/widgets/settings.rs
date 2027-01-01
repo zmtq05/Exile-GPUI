@@ -495,6 +495,8 @@ fn row_icon_button(
     icon_button_base(enabled, theme)
         .size(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(theme.radius(Radius::Control, scale))
+        // Tab으로 닿았을 때 초점 테두리가 놓일 자리.
+        .border(border_width(scale))
         .when(enabled, |button| {
             button.hover(|style| style.bg(hover.0).text_color(hover.1))
         })

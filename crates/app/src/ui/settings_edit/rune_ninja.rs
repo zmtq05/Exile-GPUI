@@ -159,11 +159,6 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        if !super::super::finder_routes::shown_in_game(self.game(), RuneNinjaEnabled) {
-            return widgets::settings_card_row(theme, scale)
-                .debug_selector(|| "rune-poe2-only".into())
-                .child("PoE2 전용 기능입니다.");
-        }
         let r = &self.edits.pending.pending().rune_ninja;
         let enabled = self.feature_on(Feature::RuneNinja);
         let ready = enabled && !self.is_applying(cx);

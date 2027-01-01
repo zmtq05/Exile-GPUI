@@ -213,7 +213,7 @@ impl Render for MapNotes {
                 let same = draft.as_ref().is_some_and(|draft| draft.text == note.text);
                 let line = widgets::settings_single_row(theme, scale)
                     .child(div().min_w_0().truncate().child(note_label(note)))
-                    .child(
+                    .child(widgets::tab_stop(
                         widgets::trash_button(enabled, theme, scale)
                             .debug_selector(move || selector)
                             .pressable(
@@ -226,7 +226,9 @@ impl Render for MapNotes {
                                     cx.notify();
                                 }),
                             ),
-                    );
+                        enabled,
+                        cx,
+                    ));
                 widgets::same_entry_frame(line, same, theme, scale)
             })
             .collect();
