@@ -56,7 +56,7 @@ pub(crate) fn primary_press(event: &gpui::MouseDownEvent, window: &gpui::Window)
     }
 }
 
-pub(crate) fn inner_physical(bounds: Bounds<Pixels>, scale: f32) -> PhysicalRect {
+fn inner_physical(bounds: Bounds<Pixels>, scale: f32) -> PhysicalRect {
     let left = (f32::from(bounds.left()) * scale).ceil();
     let top = (f32::from(bounds.top()) * scale).ceil();
     let right = (f32::from(bounds.right()) * scale).floor();
@@ -82,10 +82,8 @@ pub(crate) fn drag_area(
         HandleState::Hovered => Some(theme.colors.fill_strong),
         HandleState::Dragging => Some(theme.colors.accent_bg),
     };
-    let areas = Rc::clone(areas);
     let inset = 4.;
-    drag_events(area, on_event)
-        .relative()
+    let area = drag_events(area, on_event)
         .px(theme.px(inset, scale))
         .mx(theme.px(-inset, scale))
         .rounded(theme.radius(theme::Radius::Control, scale))
@@ -93,21 +91,28 @@ pub(crate) fn drag_area(
         .map(|area| match state {
             HandleState::Dragging => area.cursor_grabbing(),
             HandleState::Idle | HandleState::Hovered => area.cursor_grab(),
-        })
-        .child(
-            gpui::canvas(
-                move |bounds, window, _| {
-                    areas
-                        .grip
-                        .set(Some(inner_physical(bounds, window.scale_factor())));
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
+        });
+    hit_area(area, areas, |areas| &areas.grip)
+}
+
+pub(crate) fn hit_area(
+    area: Div,
+    areas: &Rc<HitAreas>,
+    slot: fn(&HitAreas) -> &Cell<Option<PhysicalRect>>,
+) -> Div {
+    let areas = Rc::clone(areas);
+    area.relative().child(
+        gpui::canvas(
+            move |bounds, window, _| {
+                slot(&areas).set(Some(inner_physical(bounds, window.scale_factor())));
+            },
+            |_, (), _, _| {},
         )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
 }
 
 pub(crate) fn drag_events(

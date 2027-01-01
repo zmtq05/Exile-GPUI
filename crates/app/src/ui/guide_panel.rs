@@ -15,7 +15,7 @@ use crate::session::VendorBadgeUpdate;
 
 use super::{
     SessionModel,
-    drag_handle::{HandleEvent, HitAreas, drag_area, inner_physical},
+    drag_handle::{HandleEvent, HitAreas, drag_area, hit_area},
     icon_set::IconSet,
     theme::{self, Theme},
     widgets::{self, ButtonKind, HoldConfirm, HoldOwner},
@@ -405,11 +405,10 @@ impl Render for GuidePanel {
                 }),
             );
             let press = (target, self.areas.timer_exits.get());
-            footer = footer.child(widgets::hold_press(
-                button,
-                Some(press),
-                Self::RESET_HOLD,
-                cx,
+            footer = footer.child(hit_area(
+                widgets::hold_press(button, Some(press), Self::RESET_HOLD, cx),
+                &self.areas,
+                |areas| &areas.timer,
             ));
             let clock = |seconds| {
                 div()
@@ -440,6 +439,7 @@ impl Render for GuidePanel {
                 );
             }
         } else {
+            self.areas.timer.set(None);
             footer = footer.child(draggable(
                 small(theme.colors.muted_text)
                     .min_w(widths.act)
@@ -505,13 +505,6 @@ impl Render for GuidePanel {
                     .child(badge.level.to_string()),
             );
         }
-        let areas = Rc::clone(&self.areas);
-        let timer_button_shown = timer.is_some();
-        footer = footer.on_children_prepainted(move |bounds, window, _| {
-            let scale = window.scale_factor();
-            let timer = bounds.get(1).filter(|_| timer_button_shown);
-            areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
-        });
         let measured_upper = upper_width.clone();
         body = body.on_children_prepainted(move |bounds, _, _| {
             let Some(left) = bounds.iter().map(|b| b.left()).reduce(Pixels::min) else {

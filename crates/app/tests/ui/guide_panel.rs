@@ -719,7 +719,10 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     let seen = events.clone();
     let (panel, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            if !matches!(event, GuidePanelEvent::ContentSize(_)) {
+            if !matches!(
+                event,
+                GuidePanelEvent::ContentSize(_) | GuidePanelEvent::Handle(_)
+            ) {
                 seen.borrow_mut().push(*event);
             }
         })
