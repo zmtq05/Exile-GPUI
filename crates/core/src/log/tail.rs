@@ -153,31 +153,20 @@ pub fn scan_startup_with_lines(
             filled += n;
         }
         let mut block = &buffer[..size];
-        if trailing {
-            if let Some(newline) = memchr::memrchr(b'\n', block) {
-                let suffix = &block[newline + 1..];
-                block = &block[..newline];
-                discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
-                if !discarding {
-                    prepend(&mut carry, suffix);
-                    tail.partial = std::mem::take(&mut carry);
-                }
-                tail.discarding = discarding;
-                trailing = false;
-                carry.clear();
-                discarding = false;
-            } else {
-                if !discarding && block.len() + carry.len() <= MAX_PARTIAL {
-                    prepend(&mut carry, block);
-                } else {
-                    carry.clear();
-                    discarding = true;
-                }
-                end = start;
-                continue;
+        if trailing && let Some(newline) = memchr::memrchr(b'\n', block) {
+            let suffix = &block[newline + 1..];
+            block = &block[..newline];
+            discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
+            if !discarding {
+                prepend(&mut carry, suffix);
+                tail.partial = std::mem::take(&mut carry);
             }
+            tail.discarding = discarding;
+            trailing = false;
+            carry.clear();
+            discarding = false;
         }
-        if let Some(last_nl) = memchr::memrchr(b'\n', block) {
+        if !trailing && let Some(last_nl) = memchr::memrchr(b'\n', block) {
             let suffix = &block[last_nl + 1..];
             discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
             if !discarding {

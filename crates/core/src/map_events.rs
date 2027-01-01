@@ -280,6 +280,11 @@ impl MapEvents {
         event: &LogEvent,
         settings: &MapEventsSettings,
     ) -> Option<MapEventStep> {
+        let show = |event: MapEvent| {
+            event
+                .is_enabled(settings)
+                .then_some(MapEventStep::Show(event))
+        };
         match event {
             LogEvent::AreaGenerated { area, seed, level } => {
                 self.current = Some(MapInstanceKey::new(area.as_str(), *seed, *level));
@@ -291,16 +296,15 @@ impl MapEvents {
             }
             LogEvent::HideoutSpawned => {
                 let instance = self.current.clone()?;
-                if !settings.enabled
-                    || !settings.hideout
-                    || self
-                        .hideout
-                        .as_ref()
-                        .is_some_and(|pending| pending.instance == instance)
+                if self
+                    .hideout
+                    .as_ref()
+                    .is_some_and(|pending| pending.instance == instance)
                 {
                     return None;
                 }
-                let tier = hideout_tier(&instance.area).filter(|&tier| settings.tier(tier))?;
+                let tier = hideout_tier(&instance.area)
+                    .filter(|&tier| MapEvent::Hideout { tier }.is_enabled(settings))?;
                 self.generation += 1;
                 self.hideout = Some(PendingHideout {
                     instance,
@@ -309,12 +313,8 @@ impl MapEvents {
                 });
                 Some(MapEventStep::CheckHideoutLater(self.generation))
             }
-            LogEvent::InfamousMercenary => MapEvent::InfamousMercenary
-                .is_enabled(settings)
-                .then_some(MapEventStep::Show(MapEvent::InfamousMercenary)),
-            LogEvent::GraftbloodWarning => MapEvent::Graftblood
-                .is_enabled(settings)
-                .then_some(MapEventStep::Show(MapEvent::Graftblood)),
+            LogEvent::InfamousMercenary => show(MapEvent::InfamousMercenary),
+            LogEvent::GraftbloodWarning => show(MapEvent::Graftblood),
             LogEvent::AreaEntered { .. }
             | LogEvent::LevelUp { .. }
             | LogEvent::PlayerDeath { .. }
@@ -496,6 +496,20 @@ mod tests {
             MapEvents::default().on_log(&LogEvent::HideoutSpawned, &enabled()),
             None
         );
+    }
+
+    #[test]
+    fn disabled_tier_does_not_reserve_an_instance_before_it_is_enabled() {
+        let mut settings = enabled();
+        let mut events = MapEvents::default();
+        events.on_log(&area("MapWorldsSummit", 7), &settings);
+        settings.hideout_t2 = false;
+        assert_eq!(events.on_log(&LogEvent::HideoutSpawned, &settings), None);
+        settings.hideout_t2 = true;
+        assert!(matches!(
+            events.on_log(&LogEvent::HideoutSpawned, &settings),
+            Some(MapEventStep::CheckHideoutLater(_))
+        ));
     }
 
     #[test]

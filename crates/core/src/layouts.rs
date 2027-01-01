@@ -70,43 +70,45 @@ fn variant_order(variant: &str) -> Vec<(bool, u32)> {
         .collect()
 }
 
+fn layout_files<T>(
+    dir: &Path,
+    mut select: impl FnMut(LayoutFile<'_>, std::fs::DirEntry) -> Option<T>,
+) -> impl Iterator<Item = T> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(move |entry| {
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let name = entry.file_name();
+            select(parse_file_name(name.to_str()?)?, entry)
+        })
+}
+
 /// `dir`에서 지역의 그림을 하위 그림까지 모두 모은다. 같은 깊이에서는 `1, 2, …, x` 순서다.
 pub fn zone_files(dir: &Path, zone: &str) -> Vec<ZoneFile> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<ZoneFile> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let file = parse_file_name(name.to_str()?)?;
-            file.zone.eq_ignore_ascii_case(zone).then(|| ZoneFile {
-                variant: file.variant.to_owned(),
-                turning: Turning::of(file),
-                path: entry.path(),
-            })
+    let mut found: Vec<_> = layout_files(dir, |file, entry| {
+        file.zone.eq_ignore_ascii_case(zone).then(|| ZoneFile {
+            variant: file.variant.to_owned(),
+            turning: Turning::of(file),
+            path: entry.path(),
         })
-        .collect();
+    })
+    .collect();
     found.sort_by_cached_key(|file| variant_order(&file.variant));
     found
 }
 
 /// 처음 열 때 보여 줄 배치도가 있는 지역 ID(소문자).
 pub fn zones(dir: &Path) -> HashSet<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return HashSet::new();
-    };
-    entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            parse_file_name(name.to_str()?)
-                .filter(|file| parent(file.variant).is_none())
-                .map(|file| file.zone.to_ascii_lowercase())
-        })
-        .collect()
+    layout_files(dir, |file, _| {
+        parent(file.variant)
+            .is_none()
+            .then(|| file.zone.to_ascii_lowercase())
+    })
+    .collect()
 }
 
 /// 그림을 돌리고 뒤집은 상태. 원본을 좌우로 뒤집은(`mirrored`) 다음 시계 방향으로

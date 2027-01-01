@@ -110,32 +110,27 @@ impl MapReport {
         self.mods.sort_by_key(|modifier| Reverse(modifier.danger));
     }
 
-    pub fn critical_count(&self) -> usize {
+    fn count_danger(&self, danger: ModDanger) -> usize {
         self.mods
             .iter()
-            .filter(|modifier| modifier.danger == ModDanger::Critical)
+            .filter(|modifier| modifier.danger == danger)
             .count()
+    }
+
+    pub fn critical_count(&self) -> usize {
+        self.count_danger(ModDanger::Critical)
     }
 
     pub fn warn_count(&self) -> usize {
-        self.mods
-            .iter()
-            .filter(|modifier| modifier.danger == ModDanger::Warn)
-            .count()
+        self.count_danger(ModDanger::Warn)
     }
 
     pub fn info_count(&self) -> usize {
-        self.mods
-            .iter()
-            .filter(|modifier| modifier.danger == ModDanger::Info)
-            .count()
+        self.count_danger(ModDanger::Info)
     }
 
     pub fn safe_count(&self) -> usize {
-        self.mods
-            .iter()
-            .filter(|modifier| modifier.danger == ModDanger::Safe)
-            .count()
+        self.count_danger(ModDanger::Safe)
     }
 }
 

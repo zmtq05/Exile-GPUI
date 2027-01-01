@@ -180,6 +180,23 @@ fn startup_carries_unterminated_web_root_until_completion() {
 }
 
 #[test]
+fn startup_keeps_an_exact_block_and_discards_only_longer_tails() {
+    let root = b"[synthetic] Web root: https://example.invalid/patch/3.29/\n";
+    for len in [MAX_PARTIAL, MAX_PARTIAL + 1, 2 * MAX_PARTIAL + 1] {
+        let mut data = root.to_vec();
+        data.resize(data.len() + len, b'x');
+        let (mut tail, patch) = scan_with_tail(&data, 97, 0).unwrap();
+        assert_eq!(patch.as_deref(), Some("3.29"));
+        let chunk = tail.on_bytes(b"\nfresh\n");
+        if len == MAX_PARTIAL {
+            assert_eq!(chunk.lines, ["x".repeat(len), "fresh".to_owned()]);
+        } else {
+            assert_eq!(chunk.lines, ["fresh"]);
+        }
+    }
+}
+
+#[test]
 fn startup_discards_oversized_trailing_record_through_its_newline() {
     let data = vec![b'x'; MAX_PARTIAL + 1];
     let (mut tail, patch) = scan_with_tail(&data, usize::MAX, 0).unwrap();

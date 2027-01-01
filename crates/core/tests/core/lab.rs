@@ -307,6 +307,18 @@ fn restart_and_import_choose_the_earliest_match_and_consume_only_one_name() {
 }
 
 #[test]
+fn lost_tracker_uses_an_unseeded_match_but_prefers_a_known_seed_on_return() {
+    let compass = compass();
+    let mut tracker = Tracker::start(&compass, ROOM, Some(HALL), Some(11));
+    enter(&mut tracker, &compass, ROOM, 20, "unknown");
+    assert_eq!(tracker.current(), None);
+    enter(&mut tracker, &compass, ROOM, 12, HALL);
+    assert_eq!(tracker.current(), Some(2));
+    enter(&mut tracker, &compass, ROOM, 11, HALL);
+    assert_eq!(tracker.current(), Some(1));
+}
+
+#[test]
 fn manual_placement_replaces_the_old_visit_only_when_names_match() {
     let compass = compass();
     let mut tracker = Tracker::start(&compass, ROOM, Some(HALL), None);
