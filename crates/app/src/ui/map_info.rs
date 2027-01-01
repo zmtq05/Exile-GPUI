@@ -743,6 +743,8 @@ impl Render for MapInfoView {
 
         let buttons = div()
             .flex()
+            .flex_wrap()
+            .justify_end()
             .gap(theme.px(6., scale))
             .child(
                 widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
