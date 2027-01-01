@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "e5a7a6c186b2f1d3f3dfb560869d4aa5",
+  "request_id": "3c41085e12b161046eda28d8809e5edd",
   "pr_number": 485,
-  "head_sha": "8e02ca21104ce464ec27b47ebfedd0cebcd30ca1",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8e02ca2`\n\n이전 지적은 모두 해결됐습니다. 새 P3 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/map_info.rs",
-      "line": 744,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 좁은 지도 정보 창에서 복사 또는 아이템 링크 버튼이 잘릴 수 있습니다**\n\n창 너비가 각 버튼을 개별적으로 표시하기에는 충분하지만 두 버튼과 간격을 한 줄에 배치하기에는 부족한 경우, 기존에는 버튼이 각각 다음 줄로 이동할 수 있었습니다. 이제 두 버튼을 줄바꿈 없는 하나의 그룹으로 묶고 창 너비는 그대로 제한하므로 버튼 일부가 창 밖으로 잘려 해당 동작을 사용할 수 없습니다."
-    }
-  ]
+  "head_sha": "bcd5c5b0b8394dcad08f7e8b864a4e5a3fa10d36",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bcd5c5b`\n\n이전 지적은 모두 해결됐습니다. 새 지적은 없습니다.",
+  "comments": []
 }
