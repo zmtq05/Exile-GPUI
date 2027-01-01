@@ -26,7 +26,7 @@ pub struct TreeReport {
 
 pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<TreeReport> {
     let patch = PatchVersion::parse(&cfg.patch).context("잘못된 패치 번호")?;
-    let staging = build_dir.join("pack-staging").join(&cfg.patch);
+    let staging = cfg.staging_dir(build_dir);
     // 공유 러너 IP는 비인증 GitHub API 한도에 자주 걸려서, 있으면 토큰으로 태그 목록만 요청한다.
     let token = std::env::var("GITHUB_TOKEN").ok();
     run_with(
@@ -410,22 +410,13 @@ fn run_with(
         )?;
 
         let previous = tree.is_dir().then_some(backup.as_path());
-        staging::replace_dir(&temporary, &tree, previous, || Ok(()))?;
-        if let Some(previous) = previous {
-            remove_temporary(previous);
-        }
+        staging::replace_dir_and_remove_backup(&temporary, &tree, previous, "트리")?;
         Ok(TreeReport { tags, bytes })
     })();
     if result.is_err() {
-        remove_temporary(&temporary);
+        staging::remove_temporary(&temporary, "트리");
     }
     result
-}
-
-fn remove_temporary(path: &Path) {
-    if let Err(error) = fs::remove_dir_all(path) {
-        eprintln!("임시 트리 폴더 제거 실패: {}: {error}", path.display());
-    }
 }
 
 #[cfg(test)]

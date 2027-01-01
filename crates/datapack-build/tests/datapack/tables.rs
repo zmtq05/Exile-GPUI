@@ -1859,6 +1859,42 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
 }
 
 #[test]
+fn armour_tables_reject_missing_bases_in_both_games() {
+    let raw = scratch("dangling-armour-poe1");
+    copy_dir(&fixture(), &raw);
+    for (raw, cfg) in [(raw, cfg()), poe2_fixture("dangling-armour-poe2")] {
+        let row = match cfg.game {
+            Game::Poe1 => json!({
+                "_index": 0, "BaseItemTypesKey": 9999,
+                "ArmourMin": 1, "EvasionMin": 0, "EnergyShieldMin": 0
+            }),
+            Game::Poe2 => json!({
+                "_index": 0, "BaseItemType": 9999,
+                "Armour": 1, "Evasion": 0, "EnergyShield": 0
+            }),
+        };
+        fs::write(
+            raw.join("tables/English/ArmourTypes.json"),
+            json!([row]).to_string(),
+        )
+        .unwrap();
+        let out = raw.join("output");
+        let error = match cfg.game {
+            Game::Poe1 => tables::run(&raw, &cfg, &Exceptions::default(), &out),
+            Game::Poe2 => tables::run_poe2(&raw, &cfg, &out),
+        }
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("ArmourTypes 행 0: 없는 BaseItemTypes 행 9999"),
+            "{error:#}"
+        );
+        assert!(!out.join("game/names.json").exists());
+    }
+}
+
+#[test]
 fn dangling_row_references_name_the_table_and_target() {
     let missing = 1_000_000;
     for (table, field, value, expected) in [

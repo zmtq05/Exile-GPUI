@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::fs;
 use std::path::{Component, Path};
 
 use anyhow::{Context, ensure};
+use exile_core::datapack::table_files::{GEMS, NAMES, VENDOR_JSON};
 use exile_core::guide::sources::file_hash;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -11,10 +11,9 @@ use sha2::{Digest, Sha256};
 
 use crate::staging::check_file;
 
-pub(crate) const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
 pub(crate) const VENDOR_NOTICE: &str = "vendor/LICENSE-vendor-data";
 pub(crate) const POB_NOTICE: &str = "NOTICE-PathOfBuilding.txt";
-const ID_DIFF_FILES: [&str; 2] = ["game/names.json", "game/gems.json"];
+const ID_DIFF_FILES: [&str; 2] = [NAMES, GEMS];
 const ID_DIFF_SAMPLES: usize = 10;
 
 pub(crate) struct ContentHashes<'a> {
@@ -112,13 +111,7 @@ fn normalize_vendor_hash(bytes: &[u8]) -> anyhow::Result<String> {
 }
 
 fn hash_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hash = String::with_capacity(7 + 2 * digest.len());
-    hash.push_str("sha256:");
-    for byte in digest {
-        write!(hash, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
-    }
-    hash
+    format!("sha256:{}", exile_core::sha256_hex(Sha256::digest(bytes)))
 }
 
 #[derive(Deserialize)]
@@ -150,7 +143,7 @@ fn id_groups<'a>(
     let object = value
         .as_object()
         .context("최상위 값이 JSON 객체가 아닙니다")?;
-    if file == "game/gems.json" {
+    if file == GEMS {
         return Ok(BTreeMap::from([("gems", object)]));
     }
     object

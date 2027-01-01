@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, ensure};
-use exile_core::datapack::{Gems, Names, QuestRewards, VendorRewards};
+use exile_core::datapack::{Gems, Names, QuestRewards, VendorRewards, table_files};
 use exile_core::ids::QuestId;
 use exile_core::state::store::utc_civil_secs;
 use serde::{Deserialize, Serialize};
@@ -28,8 +28,12 @@ use mapping::load_npc_shops;
 
 const LOG_TARGET: &str = module_path!();
 
-const ENDPOINT: &str = "https://www.poewiki.net/w/api.php";
-const LICENSE: &str = "CC BY-NC-SA 3.0";
+pub(crate) const ENDPOINT: &str = "https://www.poewiki.net/w/api.php";
+pub(crate) const LICENSE: &str = "CC BY-NC-SA 3.0";
+pub(crate) const LICENSE_NOTICE: &str =
+    "Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)";
+pub(crate) const LEGALCODE: &str = "https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode";
+pub(crate) const COPYRIGHTS: &str = "https://www.poewiki.net/wiki/Project:Copyrights";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CargoRow {
@@ -141,16 +145,15 @@ fn run_with(
     fetched_at: &str,
     sleep: &mut impl FnMut(Duration),
 ) -> anyhow::Result<WikiReport> {
-    let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    let _lock = staging::Lock::acquire(&staging)?;
-    staging::require_complete_tables(&staging)?;
+    let staging = cfg.staging_dir(build_dir);
+    let _lock = staging::Lock::for_tables(&staging)?;
     let read = |file: &str| -> anyhow::Result<String> {
-        let path = staging.join("game").join(file);
+        let path = staging.join(file);
         fs::read_to_string(&path).with_context(|| format!("Reading {}", path.display()))
     };
-    let names: Names = serde_json::from_str(&read("names.json")?)?;
-    let gems: Gems = serde_json::from_str(&read("gems.json")?)?;
-    let rewards: QuestRewards = serde_json::from_str(&read("quest_rewards.json")?)?;
+    let names: Names = serde_json::from_str(&read(table_files::NAMES)?)?;
+    let gems: Gems = serde_json::from_str(&read(table_files::GEMS)?)?;
+    let rewards: QuestRewards = serde_json::from_str(&read(table_files::QUEST_REWARDS)?)?;
     let exceptions = exceptions::load(repo)?;
     let errors = exceptions.validate(&names);
     ensure!(
@@ -207,7 +210,7 @@ fn run_with(
         fs::write(
             temporary.join("LICENSE-vendor-data"),
             format!(
-                "Source: Path of Exile Wiki — {ENDPOINT}\nOriginal authors: Path of Exile Wiki contributors (https://www.poewiki.net/)\nLicense: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)\nOriginal license: https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode\nWiki Copyrights: https://www.poewiki.net/wiki/Project:Copyrights\nFetched at: {fetched_at}\nTransformation: Cargo vendor_rewards/items join; metadata/title gem matching; Character class-code mapping; quest/NPC resolution; approved exceptions. Korean names remain in game/names.json. Unresolved rows and skipped-rule counts are recorded in report.json.\n"
+                "Source: Path of Exile Wiki — {ENDPOINT}\nOriginal authors: Path of Exile Wiki contributors (https://www.poewiki.net/)\nLicense: {LICENSE_NOTICE}\nOriginal license: {LEGALCODE}\nWiki Copyrights: {COPYRIGHTS}\nFetched at: {fetched_at}\nTransformation: Cargo vendor_rewards/items join; metadata/title gem matching; Character class-code mapping; quest/NPC resolution; approved exceptions. Korean names remain in game/names.json. Unresolved rows and skipped-rule counts are recorded in report.json.\n"
             ),
         )?;
         fs::write(&temporary_report, serde_json::to_vec_pretty(&report)?)?;

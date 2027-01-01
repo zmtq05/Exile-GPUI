@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, bail};
-use exile_core::datapack::{Names, QuestRewards};
+use exile_core::datapack::{Names, QuestRewards, table_files};
 use exile_core::guide::{
     GUIDE_FORMAT,
     conditions::{Bandit, When},
@@ -50,8 +50,6 @@ pub struct RouteCond {
     pub negate: bool,
 }
 
-const BANDITS: [Bandit; 4] = [Bandit::None, Bandit::Alira, Bandit::Kraityn, Bandit::Oak];
-
 fn normalized(s: &str) -> String {
     s.nfc().collect()
 }
@@ -82,7 +80,7 @@ fn canonical_step<'a>(
         .map(|(k, v)| (normalized(k), normalized(v)))
         .collect();
     let bandit = when.bandit.as_ref().map(|set| {
-        BANDITS
+        Bandit::ALL
             .into_iter()
             .filter(|b| set.contains(b))
             .collect::<Vec<_>>()
@@ -125,7 +123,7 @@ fn condition(cond: Option<&RouteCond>) -> anyhow::Result<When> {
                 _ => bail!("알 수 없는 조건: {symbol}"),
             };
             when.bandit = Some(
-                BANDITS
+                Bandit::ALL
                     .into_iter()
                     .filter(|b| (*b == selected) != c.negate)
                     .collect(),
@@ -588,12 +586,11 @@ pub fn run(
     cfg: &BuildConfig,
     ex: &Exceptions,
 ) -> anyhow::Result<()> {
-    let staging = build_dir.join("pack-staging").join(&cfg.patch);
+    let staging = cfg.staging_dir(build_dir);
     let (names, rewards, bosses) = {
-        let _lock = staging::Lock::acquire(&staging)?;
-        staging::require_complete_tables(&staging)?;
-        let names = staging.join("game/names.json");
-        let rewards = staging.join("game/quest_rewards.json");
+        let _lock = staging::Lock::for_tables(&staging)?;
+        let names = staging.join(table_files::NAMES);
+        let rewards = staging.join(table_files::QUEST_REWARDS);
         let bosses = staging.join("build-cache/area_bosses.json");
         for path in [&names, &rewards, &bosses] {
             staging::check_file(path)?;
@@ -640,7 +637,7 @@ pub fn run(
     fs::create_dir(&temporary)?;
     let result = publish_acts(&temporary, &out_dir, &backup, converted);
     if result.is_err() {
-        remove_temporary(&temporary);
+        staging::remove_temporary(&temporary, "변환 가이드");
     }
     result?;
     println!("경고: {warning_count}개\n출력: {}", out_dir.display());
@@ -680,20 +677,7 @@ fn publish_acts(
         fs::write(&path, text)
             .with_context(|| format!("변환 가이드 쓰기 실패: {}", path.display()))?;
     }
-    staging::replace_dir(temporary, out_dir, previous, || Ok(()))?;
-    if let Some(previous) = previous {
-        remove_temporary(previous);
-    }
-    Ok(())
-}
-
-fn remove_temporary(path: &Path) {
-    if let Err(error) = fs::remove_dir_all(path) {
-        eprintln!(
-            "임시 변환 가이드 폴더 제거 실패: {}: {error}",
-            path.display()
-        );
-    }
+    staging::replace_dir_and_remove_backup(temporary, out_dir, previous, "변환 가이드")
 }
 
 #[cfg(test)]

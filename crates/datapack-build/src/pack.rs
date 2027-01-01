@@ -9,6 +9,7 @@ use std::thread;
 
 use anyhow::{Context, bail, ensure};
 use exile_core::datapack::install::validate_archive;
+use exile_core::datapack::table_files::{self, VENDOR_JSON};
 use exile_core::datapack::{
     DATAPACK_FORMAT, DataPack, FREE_NODES_FILE, GuideSource, Meta, TreeChanges, TreeIndex,
 };
@@ -23,16 +24,11 @@ use zip::write::SimpleFileOptions;
 
 use crate::assets;
 use crate::config::BuildConfig;
-use crate::content::{ContentHashes, POB_NOTICE, VENDOR_JSON, VENDOR_NOTICE};
+use crate::content::{ContentHashes, POB_NOTICE, VENDOR_NOTICE};
 use crate::staging::{self, check_file, checked_metadata, metadata_if_present, reject_link};
+use crate::wiki;
 
-const WIKI_SOURCE: &str = "https://www.poewiki.net/w/api.php";
 const PUBLISH_MARKER: &str = "publishing";
-const WIKI_LICENSE: &str = "CC BY-NC-SA 3.0";
-const WIKI_LICENSE_NOTICE: &str =
-    "Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)";
-const WIKI_LEGALCODE: &str = "https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode";
-const WIKI_COPYRIGHTS: &str = "https://www.poewiki.net/wiki/Project:Copyrights";
 
 const POB_LICENSE: &str = r#"Path of Building Community
 Source: https://github.com/PathOfBuildingCommunity/PathOfBuilding/blob/3dbca4463c0a59079d9f7f032d8240cf868e09da/src/Classes/PassiveTree.lua
@@ -145,13 +141,13 @@ fn copy_game_tables(staging: &Path, output: &Path, game: Game) -> anyhow::Result
     fs::create_dir(output.join("game"))?;
     for (path, source) in files {
         let include = match path.as_str() {
-            "game/names.json"
-            | "game/gems.json"
-            | "game/items.json"
-            | crate::tables::PASSIVE_NAMES_FILE
+            table_files::NAMES
+            | table_files::GEMS
+            | table_files::ITEMS
+            | table_files::PASSIVES
             | exile_core::anoints::RECIPES_FILE => true,
-            "game/gem_tiers.json" | exile_core::rune_ninja::RUNESHAPES_FILE => game == Game::Poe2,
-            "game/quest_rewards.json" | "game/regex_ko.json" => game == Game::Poe1,
+            table_files::GEM_TIERS | exile_core::rune_ninja::RUNESHAPES_FILE => game == Game::Poe2,
+            table_files::QUEST_REWARDS | table_files::REGEX_KO => game == Game::Poe1,
             _ => false,
         };
         if include {
@@ -386,12 +382,13 @@ fn copy_vendor(staging: &Path, output: &Path) -> anyhow::Result<Option<String>> 
     let provenance: VendorProvenance<'_> = serde_json::from_slice(&json)
         .with_context(|| format!("{} JSON 오류", json_path.display()))?;
     ensure!(
-        provenance.source == WIKI_SOURCE,
+        provenance.source == wiki::ENDPOINT,
         "{VENDOR_JSON}: 승인된 Wiki API 출처가 아닙니다"
     );
     ensure!(
-        provenance.license == WIKI_LICENSE,
-        "{VENDOR_JSON}: 승인된 라이선스({WIKI_LICENSE})와 다릅니다"
+        provenance.license == wiki::LICENSE,
+        "{VENDOR_JSON}: 승인된 라이선스({})와 다릅니다",
+        wiki::LICENSE
     );
     ensure!(
         valid_wiki_timestamp(&provenance.fetched_at),
@@ -407,9 +404,9 @@ fn copy_vendor(staging: &Path, output: &Path) -> anyhow::Result<Option<String>> 
         "{VENDOR_NOTICE}: Source가 없거나 JSON과 다릅니다"
     );
     for (field, expected) in [
-        ("License", WIKI_LICENSE_NOTICE),
-        ("Original license", WIKI_LEGALCODE),
-        ("Wiki Copyrights", WIKI_COPYRIGHTS),
+        ("License", wiki::LICENSE_NOTICE),
+        ("Original license", wiki::LEGALCODE),
+        ("Wiki Copyrights", wiki::COPYRIGHTS),
         ("Fetched at", provenance.fetched_at.as_ref()),
     ] {
         ensure!(
@@ -506,9 +503,8 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
     } else {
         recover_pack(&dist.join(root_name))?;
     }
-    let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    let _lock = staging::Lock::acquire(&staging)?;
-    staging::require_complete_tables(&staging)?;
+    let staging = cfg.staging_dir(build_dir);
+    let _lock = staging::Lock::for_tables(&staging)?;
     let (temporary, _) = staging::generation_paths(&dist, "pack", "", &staging::generation_id()?);
     fs::create_dir(&temporary)?;
     let result = (|| {
@@ -524,7 +520,7 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             .with_context(|| format!("팩 배포 실패: {}", output.display()))?;
         Ok(output)
     })();
-    remove_temporary(&temporary);
+    staging::remove_temporary(&temporary, "배포");
     result
 }
 
@@ -657,12 +653,6 @@ fn recover_pack(output: &Path) -> anyhow::Result<()> {
     recover().with_context(|| format!("팩 배포 복구 실패: {}", output.display()))
 }
 
-fn remove_temporary(path: &Path) {
-    if let Err(error) = fs::remove_dir_all(path) {
-        eprintln!("임시 배포 폴더 제거 실패: {}: {error}", path.display());
-    }
-}
-
 fn build(
     build_dir: &Path,
     repo: &Path,
@@ -683,9 +673,9 @@ fn build(
         extract.game.token(),
         cfg.game.token()
     );
-    let staging = build_dir.join("pack-staging").join(&cfg.patch);
+    let staging = cfg.staging_dir(build_dir);
     copy_game_tables(&staging, output, cfg.game)?;
-    require_gem_colors(&output.join("game/gems.json"))?;
+    require_gem_colors(&output.join(table_files::GEMS))?;
     let assets_patch = copy_assets(&staging, output, cfg.game)?;
     copy_hints(repo, build_dir, output, cfg.game)?;
     copy_layouts(repo, build_dir, output, cfg.game)?;

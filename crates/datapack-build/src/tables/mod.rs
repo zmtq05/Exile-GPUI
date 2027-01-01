@@ -5,9 +5,9 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use exile_core::anoints::AnointDatabase;
-use exile_core::datapack::{AscendancyEntry, Items, NameEntry, Names};
+use exile_core::datapack::{AscendancyEntry, Items, NameEntry, Names, QuestEntry};
 use exile_core::game::Game;
-use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, ItemClassId};
+use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, ItemClassId, QuestId};
 use serde::Serialize;
 
 use crate::config::BuildConfig;
@@ -28,7 +28,6 @@ pub use poe2::run_poe2;
 
 const CONFIRM_GEM_KO: &str = "화염구";
 const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
-pub(crate) const PASSIVE_NAMES_FILE: &str = "game/passives.json";
 
 fn build_passives(
     raw_dir: &Path,
@@ -140,7 +139,7 @@ impl Ctx {
         self.errs.push(msg);
     }
 
-    fn ko(&mut self, table: &str, id: &str, ko: &str, en: &str) -> String {
+    fn ko(&mut self, table: &str, id: impl fmt::Display, ko: &str, en: &str) -> String {
         if !ko.trim().is_empty() {
             return ko.to_owned();
         }
@@ -148,6 +147,21 @@ impl Ctx {
             self.english_fallback.push(format!("{table} {id}: {en}"));
         }
         en.to_owned()
+    }
+
+    fn insert_name<K: Ord + fmt::Display>(
+        &mut self,
+        table: &str,
+        map: &mut BTreeMap<K, NameEntry>,
+        id: K,
+        en: &str,
+        ko: &str,
+    ) {
+        let entry = NameEntry {
+            en: en.to_owned(),
+            ko: self.ko(table, &id, ko, en),
+        };
+        self.insert(table, map, id, entry);
     }
 
     fn insert<K: Ord + fmt::Display, V>(
@@ -211,6 +225,25 @@ fn areas_by_act(names: &Names) -> BTreeMap<u8, ActAreas> {
     by_act
 }
 
+fn add_quest_names(quests: &Pair<raw::Quest>, last_act: i32, names: &mut Names, ctx: &mut Ctx) {
+    for (e, k) in quests
+        .rows()
+        .filter(|(e, _)| (1..=last_act).contains(&e.Act))
+    {
+        let entry = QuestEntry {
+            en: e.Name.clone(),
+            ko: ctx.ko("Quest", &e.Id, &k.Name, &e.Name),
+            act: act("Quest", &e.Id, e.Act, ctx),
+        };
+        ctx.insert(
+            "Quest",
+            &mut names.quests,
+            QuestId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+}
+
 fn add_item_class_names(classes: &Pair<raw::ItemClasses>, names: &mut Names, ctx: &mut Ctx) {
     for (e, k) in classes.rows().filter(|(_, k)| !k.Name.trim().is_empty()) {
         ctx.insert(
@@ -232,16 +265,12 @@ fn add_class_names(
     ctx: &mut Ctx,
 ) {
     for (e, k) in characters.rows() {
-        let ko = ctx.ko("Characters", &e.Id, &k.Name, &e.Name);
-        let entry = NameEntry {
-            en: e.Name.clone(),
-            ko,
-        };
-        ctx.insert(
+        ctx.insert_name(
             "Characters",
             &mut names.characters,
             ClassId::from(e.Id.as_str()),
-            entry,
+            &e.Name,
+            &k.Name,
         );
     }
     for (e, k) in ascendancy.rows() {
@@ -276,16 +305,12 @@ fn add_client_strings(
     for wanted in &cfg.client_strings {
         match strings.rows().find(|(e, _)| &e.Id == wanted) {
             Some((e, k)) => {
-                let ko = ctx.ko("ClientStrings", &e.Id, &k.Text, &e.Text);
-                let entry = NameEntry {
-                    en: e.Text.clone(),
-                    ko,
-                };
-                ctx.insert(
+                ctx.insert_name(
                     "ClientStrings",
                     &mut names.client_strings,
                     e.Id.clone(),
-                    entry,
+                    &e.Text,
+                    &k.Text,
                 );
             }
             None => ctx.err(format!("ClientStrings {wanted}: 원본 표에 없습니다")),

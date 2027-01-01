@@ -10,26 +10,18 @@ use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
 use exile_core::{
-    chat_macros::fast_travel_icon_destinations, game::Game, item_icons, rune_ninja::rune_icon_kind,
+    chat_macros::{fast_travel_icon_destinations, fast_travel_icon_kind},
+    datapack::icon_path,
+    game::Game,
+    guide::Icon as GuideIcon,
+    item_icons,
+    rune_ninja::rune_icon_kind,
     stash_ninja::Unit,
 };
 
 use crate::config::BuildConfig;
 use crate::staging;
 
-const ICON_KINDS: [&str; 10] = [
-    "quest",
-    "quest_item",
-    "waypoint",
-    "portal",
-    "town",
-    "area_move",
-    "kill",
-    "trial",
-    "buy",
-    "crafting",
-];
-const DIRECTION_STEPS: std::ops::Range<i32> = 0..8;
 pub(crate) const INCOMPLETE_FILE: &str = ".assets-incomplete";
 pub(crate) const SOURCE_PATCH_FILE: &str = "build-cache/assets_patch.txt";
 
@@ -51,9 +43,10 @@ struct Icon {
 }
 
 fn icon_kinds(game: Game) -> impl Iterator<Item = String> {
-    ICON_KINDS.into_iter().map(str::to_owned).chain(
-        fast_travel_icon_destinations(game).map(|destination| format!("travel_{destination}")),
-    )
+    GuideIcon::SPRITES
+        .into_iter()
+        .map(|(_, kind)| kind.to_owned())
+        .chain(fast_travel_icon_destinations(game).map(fast_travel_icon_kind))
 }
 
 /// 없어도 팩을 만드는 그림(창고 시세 화폐, 스마트키 안내의 아이템). `-AssetsFrom`으로 이 그림을
@@ -68,7 +61,7 @@ fn optional_icon_kinds(game: Game) -> impl Iterator<Item = &'static str> {
 pub(crate) fn staged_files(game: Game) -> impl Iterator<Item = String> {
     icon_kinds(game)
         .map(|kind| icon_path(&kind))
-        .chain(DIRECTION_STEPS.map(direction_path))
+        .chain(GuideIcon::DIRECTIONS.map(|icon| icon.pack_path().to_owned()))
 }
 
 pub(crate) fn optional_staged_files(game: Game) -> impl Iterator<Item = String> {
@@ -92,19 +85,19 @@ pub(crate) fn staged_rune_files(staging: &Path) -> anyhow::Result<Vec<String>> {
     Ok(files)
 }
 
-fn icon_path(kind: &str) -> String {
-    format!("icons/{kind}.png")
-}
-
-fn direction_path(step: i32) -> String {
-    format!("icons/dir_{step}.png")
-}
-
 pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::Result<()> {
-    let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    let _lock = staging::Lock::acquire(&staging)?;
-    let incomplete = staging.join(INCOMPLETE_FILE);
-    staging::mark_incomplete(&incomplete)?;
+    let staging = cfg.staging_dir(build_dir);
+    staging::publish_files(&staging, INCOMPLETE_FILE, || {
+        build_assets(build_dir, cfg, source_patch, &staging)
+    })
+}
+
+fn build_assets(
+    build_dir: &Path,
+    cfg: &BuildConfig,
+    source_patch: &str,
+    staging: &Path,
+) -> anyhow::Result<()> {
     let source_patch_file = staging.join(SOURCE_PATCH_FILE);
     for relative in staged_files(cfg.game).chain(optional_staged_files(cfg.game)) {
         staging::metadata_if_present(&staging.join(relative))?;
@@ -135,7 +128,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
             }
         }
     }
-    for stale in staged_rune_files(&staging)? {
+    for stale in staged_rune_files(staging)? {
         let stale = staging.join(stale);
         fs::remove_file(&stale).with_context(|| format!("{} 제거 실패", stale.display()))?;
     }
@@ -150,7 +143,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     thread::scope(|scope| {
         let mut jobs = Vec::new();
         for chunk in groups.chunks(chunk_size) {
-            let (icons_dir, staging) = (&icons_dir, &staging);
+            let icons_dir = &icons_dir;
             jobs.push(scope.spawn(move || {
                 for icons in chunk {
                     build_sheet(icons_dir, staging, icons)?;
@@ -165,8 +158,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     })?;
     fs::create_dir_all(source_patch_file.parent().unwrap())?;
     fs::write(&source_patch_file, source_patch)
-        .with_context(|| format!("{} 쓰기 실패", source_patch_file.display()))?;
-    fs::remove_file(&incomplete).with_context(|| format!("{} 제거 실패", incomplete.display()))
+        .with_context(|| format!("{} 쓰기 실패", source_patch_file.display()))
 }
 
 fn build_sheet(icons_dir: &Path, staging: &Path, icons: &[Icon]) -> anyhow::Result<()> {
@@ -206,11 +198,11 @@ fn build_sheet(icons_dir: &Path, staging: &Path, icons: &[Icon]) -> anyhow::Resu
         }
         .with_context(crop_error)?;
         if let Some(points) = icon.points {
-            for step in DIRECTION_STEPS {
+            for (step, direction) in (0..).zip(GuideIcon::DIRECTIONS) {
                 save_direction(
                     &sprite,
                     step * 45 - i32::from(points),
-                    &staging.join(direction_path(step)),
+                    &staging.join(direction.pack_path()),
                 )?;
             }
         } else {
@@ -411,6 +403,24 @@ mod tests {
     use exile_core::chat_macros::fast_travel_icon_path;
 
     use super::*;
+
+    #[test]
+    fn guide_icons_are_staged_once_including_the_shared_town_icon() {
+        let staged: Vec<_> = staged_files(Game::Poe1).collect();
+        for (icon, kind) in GuideIcon::SPRITES {
+            assert_eq!(icon.pack_path(), icon_path(kind));
+        }
+        for icon in GuideIcon::assets().chain([GuideIcon::Logout]) {
+            assert_eq!(
+                staged
+                    .iter()
+                    .filter(|path| path.as_str() == icon.pack_path())
+                    .count(),
+                1,
+                "{icon:?}"
+            );
+        }
+    }
 
     #[test]
     fn currency_icons_are_staged_where_the_app_loads_them() {

@@ -59,22 +59,35 @@ pub(super) fn unambiguous_names<'a, T>(
         .map(|((ko, _), group)| (ko, group.en, group.first))
 }
 
-pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>) -> Items {
-    let mut defence = vec![[false; 3]; t.base_item_types.en.len()];
-    for row in &t.armour_types {
-        if let Some(flags) = defence.get_mut(row.BaseItemTypesKey) {
-            *flags = [
-                row.ArmourMin > 0,
-                row.EvasionMin > 0,
-                row.EnergyShieldMin > 0,
-            ];
+pub(super) fn defence_flags(
+    base_count: usize,
+    rows: impl Iterator<Item = (usize, [i32; 3])>,
+    ctx: &mut Ctx,
+) -> Vec<[bool; 3]> {
+    let mut defence = vec![[false; 3]; base_count];
+    for (index, (base, values)) in rows.enumerate() {
+        if let Some(flags) = defence.get_mut(base) {
+            *flags = values.map(|value| value > 0);
         } else {
             ctx.err(format!(
-                "ArmourTypes 행 {}: 없는 BaseItemTypes 행 {}",
-                row.index, row.BaseItemTypesKey
+                "ArmourTypes 행 {index}: 없는 BaseItemTypes 행 {base}"
             ));
         }
     }
+    defence
+}
+
+pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>) -> Items {
+    let defence = defence_flags(
+        t.base_item_types.en.len(),
+        t.armour_types.iter().map(|row| {
+            (
+                row.BaseItemTypesKey,
+                [row.ArmourMin, row.EvasionMin, row.EnergyShieldMin],
+            )
+        }),
+        ctx,
+    );
     let base_rows = t
         .base_item_types
         .en

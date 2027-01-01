@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use exile_core::game::Game;
@@ -20,6 +20,12 @@ pub struct BuildConfig {
     #[serde(default)]
     pub exile_leveling_commit: String,
     pub client_strings: Vec<String>,
+}
+
+impl BuildConfig {
+    pub fn staging_dir(&self, build_dir: &Path) -> PathBuf {
+        build_dir.join("pack-staging").join(&self.patch)
+    }
 }
 
 #[derive(Deserialize)]

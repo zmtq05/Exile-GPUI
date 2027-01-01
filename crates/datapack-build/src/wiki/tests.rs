@@ -31,7 +31,7 @@ fn incomplete_tables_block_wiki_fetch_and_preserve_publication() {
     fs::write(staging.join(".tables-incomplete"), "").unwrap();
     let published = [
         (
-            staging.join(crate::content::VENDOR_JSON),
+            staging.join(exile_core::datapack::table_files::VENDOR_JSON),
             "previous rewards",
         ),
         (

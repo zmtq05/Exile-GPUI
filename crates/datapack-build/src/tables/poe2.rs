@@ -4,9 +4,9 @@ use std::path::Path;
 use anyhow::Context;
 use exile_core::anoints::RECIPES_FILE;
 use exile_core::datapack::{
-    AreaEntry, BaseEntry, GemEntry, GemKind, Gems, Items, NameEntry, Names, QuestEntry,
+    AreaEntry, BaseEntry, GemEntry, GemKind, Gems, Items, Names, table_files,
 };
-use exile_core::ids::{AreaId, GemId, ItemClassId, MonsterId, NpcId, QuestId};
+use exile_core::ids::{AreaId, GemId, ItemClassId, MonsterId, NpcId};
 use exile_core::item_menu::poe2_equipment_class;
 use exile_core::item_text::{POE2_UNCUT_CLASSES, is_poe2_augment_class, poe2_uncut_kind};
 use exile_core::rune_ninja::{RUNESHAPES_FILE, Runeshape};
@@ -14,12 +14,12 @@ use exile_core::rune_ninja::{RUNESHAPES_FILE, Runeshape};
 use crate::config::BuildConfig;
 use crate::staging;
 
-use super::items::{unambiguous_names, unique_names};
+use super::items::{defence_flags, unambiguous_names, unique_names};
 use super::raw::{self, Pair, load_rows};
 use super::{
-    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings,
-    add_item_class_names, areas_by_act, build_passives, check_extract_meta, check_korean,
-    common_rows, duplicate_gem_names, write_json,
+    Ctx, TablesReport, act, add_class_names, add_client_strings, add_item_class_names,
+    add_quest_names, areas_by_act, build_passives, check_extract_meta, check_korean, common_rows,
+    duplicate_gem_names, write_json,
 };
 
 const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
@@ -78,16 +78,13 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             )
         })?;
         let id = GemId::from(base.Id.as_str());
-        let entry = NameEntry {
-            en: base.Name.clone(),
-            ko: ctx.ko(
-                "BaseItemTypes",
-                &base.Id,
-                &bases.ko[base.index].Name,
-                &base.Name,
-            ),
-        };
-        ctx.insert("BaseItemTypes", &mut names.gems, id.clone(), entry);
+        ctx.insert_name(
+            "BaseItemTypes",
+            &mut names.gems,
+            id.clone(),
+            &base.Name,
+            &bases.ko[base.index].Name,
+        );
         if let Some(tier) = g.Tier {
             tiers.insert(id.clone(), tier.max(0) as u32);
         }
@@ -115,17 +112,16 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         );
     }
     let armour_types = load_rows::<raw::Poe2ArmourTypes>(raw_dir, "English", "ArmourTypes")?;
-    let mut defence = vec![[false; 3]; bases.en.len()];
-    for row in &armour_types {
-        if let Some(flags) = defence.get_mut(row.BaseItemType) {
-            *flags = [row.Armour > 0, row.Evasion > 0, row.EnergyShield > 0];
-        } else {
-            ctx.err(format!(
-                "ArmourTypes 행 {}: 없는 BaseItemTypes 행 {}",
-                row.index, row.BaseItemType
-            ));
-        }
-    }
+    let defence = defence_flags(
+        bases.en.len(),
+        armour_types.iter().map(|row| {
+            (
+                row.BaseItemType,
+                [row.Armour, row.Evasion, row.EnergyShield],
+            )
+        }),
+        &mut ctx,
+    );
     let mut items = Items::default();
     let mut menu_bases = Vec::new();
     for (e, k) in bases.rows() {
@@ -201,13 +197,13 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     let mut rows = common_rows(&names, &items, &passives, &anoints);
     rows.insert("runeshapes".into(), runeshapes.len());
     staging::publish_tables(out_dir, || {
-        write_json(&out_dir.join("game/names.json"), &names)?;
-        write_json(&out_dir.join("game/gems.json"), &gems)?;
-        write_json(&out_dir.join("game/gem_tiers.json"), &tiers)?;
-        write_json(&out_dir.join("game/items.json"), &items)?;
+        write_json(&out_dir.join(table_files::NAMES), &names)?;
+        write_json(&out_dir.join(table_files::GEMS), &gems)?;
+        write_json(&out_dir.join(table_files::GEM_TIERS), &tiers)?;
+        write_json(&out_dir.join(table_files::ITEMS), &items)?;
         write_json(&out_dir.join(RECIPES_FILE), &anoints)?;
         write_json(&out_dir.join(RUNESHAPES_FILE), &runeshapes)?;
-        write_json(&out_dir.join(PASSIVE_NAMES_FILE), &passives)
+        write_json(&out_dir.join(table_files::PASSIVES), &passives)
     })?;
     Ok(TablesReport {
         rows,
@@ -282,40 +278,27 @@ fn runeshapes(
 fn add_guide_names(raw_dir: &Path, names: &mut Names, ctx: &mut Ctx) -> anyhow::Result<()> {
     let npcs = Pair::<raw::NPCs>::load(raw_dir, "NPCs")?;
     for (e, k) in npcs.rows().filter(|(e, _)| !e.Name.trim().is_empty()) {
-        let entry = NameEntry {
-            en: e.Name.clone(),
-            ko: ctx.ko("NPCs", &e.Id, &k.Name, &e.Name),
-        };
-        ctx.insert("NPCs", &mut names.npcs, NpcId::from(e.Id.as_str()), entry);
+        ctx.insert_name(
+            "NPCs",
+            &mut names.npcs,
+            NpcId::from(e.Id.as_str()),
+            &e.Name,
+            &k.Name,
+        );
     }
 
     let monsters = Pair::<raw::MonsterVarieties>::load(raw_dir, "MonsterVarieties")?;
     for (e, k) in monsters.rows().filter(|(e, _)| !e.Name.trim().is_empty()) {
-        let entry = NameEntry {
-            en: e.Name.clone(),
-            ko: ctx.ko("MonsterVarieties", &e.Id, &k.Name, &e.Name),
-        };
-        ctx.insert(
+        ctx.insert_name(
             "MonsterVarieties",
             &mut names.monsters,
             MonsterId::from(e.Id.as_str()),
-            entry,
+            &e.Name,
+            &k.Name,
         );
     }
 
     let quests = Pair::<raw::Quest>::load(raw_dir, "Quest")?;
-    for (e, k) in quests.rows().filter(|(e, _)| (1..=6).contains(&e.Act)) {
-        let entry = QuestEntry {
-            en: e.Name.clone(),
-            ko: ctx.ko("Quest", &e.Id, &k.Name, &e.Name),
-            act: act("Quest", &e.Id, e.Act, ctx),
-        };
-        ctx.insert(
-            "Quest",
-            &mut names.quests,
-            QuestId::from(e.Id.as_str()),
-            entry,
-        );
-    }
+    add_quest_names(&quests, 6, names, ctx);
     Ok(())
 }
