@@ -23,13 +23,19 @@ impl Guide {
         Guide { files }
     }
 
-    pub fn uses_optionals(&self) -> bool {
+    pub(crate) fn pages(&self) -> impl Iterator<Item = &Page> {
         self.files
             .iter()
             .flat_map(|file| &file.sections)
             .flat_map(|section| &section.pages)
-            .flat_map(|page| &page.steps)
-            .any(|step| step.when.optionals.is_some())
+    }
+
+    pub fn steps(&self) -> impl Iterator<Item = &Step> {
+        self.pages().flat_map(|page| &page.steps)
+    }
+
+    pub fn uses_optionals(&self) -> bool {
+        self.steps().any(|step| step.when.optionals.is_some())
     }
 }
 
@@ -231,17 +237,9 @@ pub fn visible_steps<'a>(
 
 /// 표시할 offer 누락과 팩에 anchor가 없는 판매 선택을 게임 Id로만 진단한다.
 pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String> {
-    let steps = || {
-        guide
-            .files
-            .iter()
-            .flat_map(|file| &file.sections)
-            .flat_map(|section| &section.pages)
-            .flat_map(|page| &page.steps)
-    };
     let mut diagnostics = Vec::new();
     for (offer, lines) in &build.lines_by_offer {
-        if !lines.is_empty() && !steps().any(|step| step.reward_offers.contains(offer)) {
+        if !lines.is_empty() && !guide.steps().any(|step| step.reward_offers.contains(offer)) {
             diagnostics.push(format!("획득 안내 anchor 누락: offer:{offer}"));
         }
     }
@@ -257,7 +255,9 @@ pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>
             .lines_by_quest
             .get(&selected.quest)
             .is_some_and(|lines| lines.iter().any(is_line))
-            && steps().any(|step| step.quest.as_ref() == Some(&selected.quest));
+            && guide
+                .steps()
+                .any(|step| step.quest.as_ref() == Some(&selected.quest));
         if !by_offer && !by_quest {
             diagnostics.push(format!(
                 "판매 안내 anchor 누락: gem:{} quest:{} npc:{}",

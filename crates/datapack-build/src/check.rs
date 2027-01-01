@@ -52,11 +52,7 @@ pub(crate) fn check_pack_guide(pack_dir: &Path, pack: &DataPack) -> anyhow::Resu
     if pack.meta.game == Game::Poe1 || !files.is_empty() {
         let guide = read_checked_files(&dir, &files, pack)?;
         let hints: BTreeSet<_> = guide
-            .files
-            .iter()
-            .flat_map(|file| &file.sections)
-            .flat_map(|section| &section.pages)
-            .flat_map(|page| &page.steps)
+            .steps()
             .filter_map(|step| step.hint.as_deref())
             .collect();
         for hint in hints {

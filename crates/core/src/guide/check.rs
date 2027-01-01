@@ -419,15 +419,10 @@ pub fn build_page_warnings(guide: &Guide, game: Game, build: &BuildPlan) -> Vec<
     let all = all_combinations();
     let uses_optionals = guide.uses_optionals();
     let combos = combinations_for(&all, game, uses_optionals);
-    let mut pages = guide
-        .files
-        .iter()
-        .flat_map(|file| &file.sections)
-        .flat_map(|section| &section.pages);
     // 획득 계획은 선택 보상 단계만 숨긴다. 각 페이지의 첫 표시 단계가 남으면
     // 페이지 병합과 경고 위치가 그대로이고 줄 수는 늘지 않는다.
     let optional_reward = |step: &Step| step.optional && !step.reward_offers.is_empty();
-    if !pages.any(|page| {
+    if !guide.pages().any(|page| {
         page.steps.iter().any(optional_reward)
             && combos.clone().any(|c| {
                 page.steps
@@ -615,15 +610,7 @@ pub(super) fn check_impl(
     if let Some(file) = guide.files.first() {
         let empty_in: Vec<String> = combos
             .clone()
-            .filter(|c| {
-                !guide
-                    .files
-                    .iter()
-                    .flat_map(|f| &f.sections)
-                    .flat_map(|section| &section.pages)
-                    .flat_map(|page| &page.steps)
-                    .any(|step| step.when.matches(c))
-            })
+            .filter(|c| !guide.steps().any(|step| step.when.matches(c)))
             .map(describe)
             .collect();
         if !empty_in.is_empty() {
