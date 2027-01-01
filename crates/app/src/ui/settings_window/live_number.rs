@@ -255,6 +255,13 @@ impl SettingsWindow {
         self.show_number(number, cx);
     }
 
+    /// 치던 숫자를 포커스를 잃기 전에 모두 저장한다.
+    pub(super) fn commit_numbers(&mut self, cx: &mut Context<Self>) {
+        for number in LiveNumber::all() {
+            self.commit_number(number, cx);
+        }
+    }
+
     fn finish_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
         self.commit_number(number, cx);
         self.number_input(number).editing = false;

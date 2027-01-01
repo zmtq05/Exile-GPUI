@@ -1004,6 +1004,7 @@ impl SettingsWindow {
 
     pub(crate) fn warn_before_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_preset_rename(cx);
+        self.commit_numbers(cx);
         if self.character.read(cx).has_tracked_draft(cx) {
             self.character.update(cx, CharacterSettings::submit_tracked);
         }

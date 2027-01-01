@@ -359,6 +359,15 @@ impl SettingsWindow {
                     scroll.set_offset(scroll.offset() + point(px(0.), shift));
                     window.refresh();
                 }
+                let input = self
+                    .text_inputs(cx)
+                    .find(|input| {
+                        gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
+                    })
+                    .cloned();
+                if let Some(input) = input {
+                    input.update(cx, TextInput::reveal_caret);
+                }
             }
         }
     }

@@ -1629,6 +1629,41 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
 }
 
 #[test]
+fn tab_shows_the_caret_of_an_expression_longer_than_the_list() {
+    use gpui::Focusable as _;
+
+    let mut editor = Editor::open_scrollable(SOURCE);
+    editor.click("search-string-0");
+    editor.replace("search-value", &"가".repeat(3000));
+    activate_window(&mut editor.cx);
+    let name = editor.input("search-entry-name");
+    let value = editor.input("search-value");
+    name.update_in(&mut editor.cx, |input, window, cx| {
+        window.focus(&input.focus_handle(cx), cx);
+    });
+    editor.cx.run_until_parked_with_frame();
+    editor.scroll_entries(px(10_000.));
+    for _ in 0..10 {
+        editor.keys("tab");
+        let focused = value.update_in(&mut editor.cx, |input, window, cx| {
+            input.focus_handle(cx).is_focused(window)
+        });
+        if focused {
+            editor.cx.run_until_parked_with_frame();
+            let field = editor.bounds("search-string-input-0");
+            let view = editor.bounds("search-entries");
+            assert!(field.size.height > view.size.height);
+            assert!(
+                field.bottom() <= view.bottom() + px(8.),
+                "{field:?} {view:?}"
+            );
+            return;
+        }
+    }
+    panic!("문자열 칸에 닿지 못했습니다");
+}
+
+#[test]
 fn tab_scrolls_the_list_to_the_next_field() {
     use gpui::Focusable as _;
 

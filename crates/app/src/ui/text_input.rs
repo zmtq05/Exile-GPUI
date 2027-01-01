@@ -622,6 +622,14 @@ impl TextInput {
         }
     }
 
+    /// 접히는 글이 화면보다 길어도 커서가 있는 줄을 보인다.
+    pub(super) fn reveal_caret(&mut self, cx: &mut Context<Self>) {
+        if let Some(wrap) = &mut self.wrap {
+            wrap.follow_caret = true;
+            cx.notify();
+        }
+    }
+
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
         self.end_typing_color();
         self.selected_range = 0..self.text().len();

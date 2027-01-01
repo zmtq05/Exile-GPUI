@@ -3799,6 +3799,16 @@ fn a_number_being_typed_holds_the_restart_until_it_is_stored() {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked_with_frame();
     assert!(!in_progress(cx));
+
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("42");
+    let stored = handle
+        .update(cx, |view, _, cx| {
+            view.warn_before_close(cx);
+            view.settings.read(cx).live().app.auto_close_minutes
+        })
+        .unwrap();
+    assert_eq!(stored, 42);
 }
 
 #[test]
