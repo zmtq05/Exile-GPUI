@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "cf188e17850edc5b6858a928afb607b4",
+  "request_id": "f82d05e923d0815fe9960836d193e6ba",
   "pr_number": 482,
-  "head_sha": "532e77045dbbb44ce04ac1768d1ee1edd23ed923",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `532e770`\n\n새 P3 지적이 1건 있습니다. 재시작 대기 중 숫자 입력 유실과 일반 정규식 칸의 Tab 스크롤 문제는 해결됐습니다. 다만 내부 스크롤 영역보다 긴 정규식 칸으로 Shift+Tab 이동 시 칸의 상단만 노출되고 커서는 가려지는 문제가 남아 있습니다. 최신 `main`과 충돌해 병합본 CI는 확인되지 않았습니다.",
+  "head_sha": "465aab8d349d68f1359983fbce9a47402ee6e843",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `465aab8`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
   "comments": [
     {
       "path": "crates/app/src/ui/settings_window/mod.rs",
-      "line": 1047,
+      "line": 1048,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 게임 미연결 상태에서 설정 창을 닫으면 숫자 입력값이 사라질 수 있습니다**\n\n게임이 연결되지 않은 상태에서 숫자 입력 칸을 수정하고 닫기 단축키를 누르면, 일반 창 닫기 경로는 재시작 경로와 다른 미저장 입력 검사를 사용합니다. 이 검사에는 숫자 입력값이 포함되지 않아 포커스 해제로 값이 확정되기 전에 창이 제거되면 편집 중인 값이 경고 없이 사라질 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 자동 게임 전환 시 편집 중인 숫자가 저장되기 전에 앱이 재시작될 수 있습니다**\n\n설정창에서 숫자를 편집하는 동안 다른 게임 창이 감지되면 자동 게임 전환이 요청될 수 있습니다. 이 재시작 경로는 `has_input_in_progress`의 숫자 입력값 검사를 사용하지 않아 이전 저장 상태가 깨끗하면 재시작을 허용합니다. 종료가 먼저 시작되면 뒤늦은 포커스 해제에 따른 저장도 거절되므로 편집 중인 값이 사라질 수 있습니다."
     }
   ]
 }
