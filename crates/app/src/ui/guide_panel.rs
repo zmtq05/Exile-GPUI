@@ -7,7 +7,7 @@ use exile_core::{
     timer::{TimerStatus, format_time},
 };
 use gpui::{
-    App, Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Task, Window, div,
+    App, Context, Div, Entity, EventEmitter, MouseButton, Pixels, Subscription, Task, Window, div,
     prelude::*, px, relative,
 };
 
