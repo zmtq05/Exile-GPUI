@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "4071a60aa0d8feabe4ea0466c03fa144",
-  "pr_number": 471,
-  "head_sha": "d8421a4f64490c33be305c8c9731efe1ee83a73e",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `d8421a4`\n\n이전 지적은 모두 해결됐습니다. 새 지적은 없습니다.",
-  "comments": []
+  "request_id": "6f8057dbacbeb16da341447ac13002ce",
+  "pr_number": 472,
+  "head_sha": "c9c082d080e4c90cd9c205beb2be5611d0885dd1",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c9c082d`\n\n이전 지적 3건이 남아 있습니다. 새 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/tests/startup_and_reload.rs",
+      "line": 916,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> RC 시험이 실제 교체 실패 후 복구 자료 보존을 검증하지 않습니다**\n\nRC에서는 `switch_to_staged`의 교체 실패 경로 대신 시험이 `apply_staged`를 직접 호출하고 원래 실행 파일의 존재를 확인해 스테이징 삭제 여부도 직접 결정합니다. 실제 `switch_to_staged`가 원래 실행 파일이 없는 상황에서도 남겨야 할 복구 자료를 삭제하도록 잘못 변경돼도 이 RC 시험은 통과할 수 있습니다."
+    }
+  ]
 }
