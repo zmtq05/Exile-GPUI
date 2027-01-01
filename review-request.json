@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "ff72cac3a72001b826958bd8acaa2e48",
-  "pr_number": 472,
-  "head_sha": "d21e64444c1573b0d58f53e9c3c58ad70fe4f9c0",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `d21e644`\n\n이전 P2 지적은 해결됐습니다. RC 수동 업그레이드 안내는 추가됐으나 다운로드 링크와 두 업데이트 시험에 관한 기존 P3 지적 3건은 남아 있습니다. 새 지적은 없습니다.",
-  "comments": []
+  "request_id": "bb1f6f21d5247e8ab87815f8aa6fbc67",
+  "pr_number": 475,
+  "head_sha": "46f2b578ca8a36a516e1af3bc24cee79c77d074b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `46f2b57`\n\n수정이 필요한 지적이 2건 있습니다. P2 1건, P3 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_edit/search/actions.rs",
+      "line": 267,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> 다른 정규식 항목에 이전 항목의 숫자 범위가 복원됩니다**\n\n숫자 서식을 문자열로 바꾼 이력을 항목의 위치와 변환 후 본문으로만 식별합니다. 항목 A의 `tier:{n}`을 `tier:2`로 바꾼 뒤 A를 삭제하거나 이동해 같은 문자열을 가진 B가 그 위치로 오면, B를 숫자 서식으로 바꿀 때 A의 숫자 범위가 복원됩니다. B와 무관한 검색 조건이 자동 저장됩니다."
+    },
+    {
+      "path": "crates/app/src/ui/text_input.rs",
+      "line": 1610,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 긴 정규식을 편집할 때 커서가 화면 밖에 남습니다**\n\n줄바꿈을 사용하는 입력에서 세로 커서 이동은 `multiline` 상태가 있을 때만 스크롤에 반영됩니다. 새 정규식 입력 칸은 줄바꿈만 활성화하므로 화면 아래쪽에서 긴 표현식을 입력하거나 End로 이동하면 커서와 편집 중인 텍스트가 화면 밖에 놓여도 목록이 따라 스크롤되지 않습니다."
+    }
+  ]
 }
