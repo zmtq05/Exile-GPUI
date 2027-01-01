@@ -1795,8 +1795,8 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                         .matcher
                         .find_overlapping_iter(&normalized)
                         .peekable();
-                    // 고정 속성도 위험 규칙을 검사하되, 규칙에 없는 지역 정보는 경고하지 않는다.
-                    if header != Some(ModKind::Implicit) && matches.peek().is_none() {
+                    let is_implicit = header == Some(ModKind::Implicit);
+                    if !is_implicit && matches.peek().is_none() {
                         report.unknown_mods.push(line.replace(['\r', '\n'], " "));
                     }
                     for found in matches {

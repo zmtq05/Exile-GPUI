@@ -237,6 +237,37 @@ fn version_of(exe: &Path) -> String {
     String::from_utf8(output.stdout).unwrap().trim_end().into()
 }
 
+fn stage_for_running_swap(
+    app: &Install,
+    server: &Server,
+    folder: &AppFolder,
+    zip: &[u8],
+) -> &'static str {
+    if exile_core::patch::PatchVersion::parse(NEW).is_ok() {
+        assert_eq!(
+            app.update(server),
+            AppUpdateState::Ready {
+                version: NEW.into()
+            }
+        );
+        assert_eq!(
+            server.paths.lock().unwrap()[..],
+            [MANIFEST.to_owned(), format!("/download/v{NEW}/app.zip")]
+        );
+        return NEW;
+    }
+    assert_eq!(
+        app.update(server),
+        AppUpdateState::CheckFailed("앱 릴리스 정보 형식이 올바르지 않습니다".into())
+    );
+    assert_eq!(server.paths.lock().unwrap()[..], [MANIFEST]);
+    let update = folder.begin().unwrap();
+    fs::write(update.zip(), zip).unwrap();
+    update.unpack().unwrap();
+    update.finish("99.0.0").unwrap();
+    "99.0.0"
+}
+
 #[test]
 fn verified_release_replaces_a_running_exe() {
     // 복사본은 부모가 표준 입력을 닫을 때까지 실행 중인 구버전 역할을 한다.
@@ -257,32 +288,7 @@ fn verified_release_replaces_a_running_exe() {
     let zip = package(&new_exe());
     let server = Server::start(Release::new(NEW, zip.clone()));
     let folder = app.source(&server).folder;
-    let staged_version = if exile_core::patch::PatchVersion::parse(NEW).is_ok() {
-        assert_eq!(
-            app.update(&server),
-            AppUpdateState::Ready {
-                version: NEW.into()
-            }
-        );
-        assert_eq!(
-            server.paths.lock().unwrap()[..],
-            [MANIFEST.to_owned(), format!("/download/v{NEW}/app.zip")]
-        );
-        NEW
-    } else {
-        // 프리릴리스(예: 1.0.0-rc.1)는 자동 업데이트 매니페스트에서 거절한다.
-        // 실행 중인 exe 교체와 새 바이너리 실행은 스테이징 경로로 계속 검증한다.
-        assert_eq!(
-            app.update(&server),
-            AppUpdateState::CheckFailed("앱 릴리스 정보 형식이 올바르지 않습니다".into())
-        );
-        assert_eq!(server.paths.lock().unwrap()[..], [MANIFEST]);
-        let update = folder.begin().unwrap();
-        fs::write(update.zip(), &zip).unwrap();
-        update.unpack().unwrap();
-        update.finish("99.0.0").unwrap();
-        "99.0.0"
-    };
+    let staged_version = stage_for_running_swap(&app, &server, &folder, &zip);
 
     let swap = folder.apply_staged("0.0.1").unwrap().unwrap();
     assert!(running.try_wait().unwrap().is_none());

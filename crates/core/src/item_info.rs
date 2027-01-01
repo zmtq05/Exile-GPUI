@@ -280,7 +280,6 @@ fn damage_ranges(value: &str) -> impl Iterator<Item = DamageRange> + '_ {
 
 /// PoE1 3.25부터 퀄리티는 물리 피해와 로컬 방어 수치에 곱연산이다.
 /// 하베스트 인챈트는 퀄리티로 방어력 대신 번개 저항 등을 올린다.
-/// 속성 칸 밖에도 퀄리티 문구가 있으면 Q20을 계산하지 않는다.
 fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f64> {
     match pack.meta.game {
         Game::Poe1 => {}
@@ -290,7 +289,8 @@ fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f64> {
         .lines()
         .filter(|line| line.contains("퀄리티") || line.to_ascii_lowercase().contains("quality"))
         .count();
-    if mentions != usize::from(quality.is_some()) {
+    let has_quality_outside_header = mentions != usize::from(quality.is_some());
+    if has_quality_outside_header {
         return None;
     }
     let quality = quality.unwrap_or(0);
