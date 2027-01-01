@@ -171,8 +171,7 @@ impl ResumePoint {
     fn capture(path: &Path) -> io::Result<Self> {
         let (mut file, id, metadata) = open_log(path)?;
         let len = metadata.len();
-        let mut checkpoint = vec![0; len.min(CHECKPOINT_LEN as u64) as usize];
-        read_checkpoint(&mut file, len, &mut checkpoint)?;
+        let checkpoint = capture_checkpoint(&mut file, len)?;
         Ok(Self {
             file,
             id,
@@ -187,6 +186,12 @@ fn open_log(path: &Path) -> io::Result<(File, FileIdentity, Metadata)> {
     let id = identity(&file)?;
     let metadata = file.metadata()?;
     Ok((file, id, metadata))
+}
+
+fn capture_checkpoint(file: &mut File, len: u64) -> io::Result<Vec<u8>> {
+    let mut checkpoint = vec![0; len.min(CHECKPOINT_LEN as u64) as usize];
+    read_checkpoint(file, len, &mut checkpoint)?;
+    Ok(checkpoint)
 }
 
 // 같은 파일을 비우고 다시 쓴 뒤 끝부분이 같아도 첫 줄이 다르면 처음부터 읽는다.
@@ -214,60 +219,69 @@ fn extend_checkpoint(checkpoint: &mut Vec<u8>, bytes: &[u8]) {
     checkpoint.extend_from_slice(suffix);
 }
 
-fn seek_tail(
-    file: &mut File,
-    id: FileIdentity,
-    len: u64,
-    tail: &mut TailState,
-    checkpoint: &mut Vec<u8>,
-    partial_generation: &mut Option<u64>,
-) -> io::Result<()> {
-    let mut offset = tail.next_offset(id, len);
-    if offset == 0 {
-        checkpoint.clear();
-        *partial_generation = None;
-    } else if !checkpoint.is_empty() {
-        let mut bytes = [0; CHECKPOINT_LEN];
-        let bytes = &mut bytes[..checkpoint.len()];
-        let matches = match read_checkpoint(file, offset, bytes) {
-            Ok(()) => &*bytes == checkpoint.as_slice(),
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => false,
-            Err(error) => return Err(error),
-        };
-        if matches {
-            return Ok(());
-        }
-        *tail = TailState::at_end(id, 0);
-        checkpoint.clear();
-        *partial_generation = None;
-        offset = 0;
-    }
-    file.seek(SeekFrom::Start(offset))?;
-    Ok(())
+struct LogTail {
+    state: TailState,
+    checkpoint: Vec<u8>,
+    partial_generation: Option<u64>,
 }
 
-fn read_chunk(
-    tail: &mut TailState,
-    mut bytes: &[u8],
-    partial_generation: &mut Option<u64>,
-    generation: u64,
-) -> TailChunk {
-    if bytes.is_empty() {
-        return TailChunk::default();
-    }
-    if partial_generation.is_some_and(|previous| previous != generation) {
-        let Some(newline) = bytes.iter().position(|&byte| byte == b'\n') else {
-            tail.on_bytes(bytes);
-            return TailChunk::default();
-        };
-        tail.on_bytes(&bytes[..=newline]);
-        bytes = &bytes[newline + 1..];
-    }
-    *partial_generation = bytes
+fn unfinished_line_generation(bytes: &[u8], generation: u64) -> Option<u64> {
+    bytes
         .last()
         .is_some_and(|&byte| byte != b'\n')
-        .then_some(generation);
-    tail.on_bytes(bytes)
+        .then_some(generation)
+}
+
+impl LogTail {
+    fn new(state: TailState, checkpoint: Vec<u8>, generation: u64) -> Self {
+        Self {
+            state,
+            partial_generation: unfinished_line_generation(&checkpoint, generation),
+            checkpoint,
+        }
+    }
+
+    fn seek(&mut self, file: &mut File, id: FileIdentity, len: u64) -> io::Result<()> {
+        let mut offset = self.state.next_offset(id, len);
+        if offset != 0 && !self.checkpoint.is_empty() {
+            let mut bytes = [0; CHECKPOINT_LEN];
+            let bytes = &mut bytes[..self.checkpoint.len()];
+            match read_checkpoint(file, offset, bytes) {
+                Ok(()) if *bytes == *self.checkpoint => return Ok(()),
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {}
+                Err(error) => return Err(error),
+            }
+            self.state = TailState::at_end(id, 0);
+            offset = 0;
+        }
+        if offset == 0 {
+            self.checkpoint.clear();
+            self.partial_generation = None;
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        Ok(())
+    }
+
+    fn read_chunk(&mut self, mut bytes: &[u8], generation: u64) -> TailChunk {
+        if bytes.is_empty() {
+            return TailChunk::default();
+        }
+        extend_checkpoint(&mut self.checkpoint, bytes);
+        if self
+            .partial_generation
+            .is_some_and(|previous| previous != generation)
+        {
+            let Some(newline) = bytes.iter().position(|&byte| byte == b'\n') else {
+                self.state.on_bytes(bytes);
+                return TailChunk::default();
+            };
+            self.state.on_bytes(&bytes[..=newline]);
+            bytes = &bytes[newline + 1..];
+        }
+        self.partial_generation = unfinished_line_generation(bytes, generation);
+        self.state.on_bytes(bytes)
+    }
 }
 
 fn report_status(tx: &Sender<LogMessage>, status: &mut LogStatus, next: LogStatus) -> bool {
@@ -444,7 +458,7 @@ fn run(
     let stopped = || tx.is_closed();
     let mut status = LogStatus::Healthy;
     let mut observed_since = attached;
-    let (mut active, mut observed, mut tail, mut checkpoint, mut partial_generation) = loop {
+    let (mut active, mut observed, mut tail) = loop {
         if stopped() {
             return;
         }
@@ -477,8 +491,7 @@ fn run(
                 },
                 observe,
             )?;
-            let mut checkpoint = vec![0; len.min(CHECKPOINT_LEN as u64) as usize];
-            read_checkpoint(&mut file, len, &mut checkpoint)?;
+            let checkpoint = capture_checkpoint(&mut file, len)?;
             Ok((file, id, len, tail, patch, area, checkpoint))
         });
         match startup {
@@ -496,17 +509,8 @@ fn run(
                 {
                     return;
                 }
-                let partial_generation = checkpoint
-                    .last()
-                    .is_some_and(|&byte| byte != b'\n')
-                    .then_some(generation);
-                break (
-                    Some(file),
-                    Some((id, len)),
-                    Some(tail),
-                    checkpoint,
-                    partial_generation,
-                );
+                let tail = LogTail::new(tail, checkpoint, generation);
+                break (Some(file), Some((id, len)), Some(tail));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if tx.send_blocking(LogMessage::StartPatch(None)).is_err()
@@ -514,7 +518,7 @@ fn run(
                 {
                     return;
                 }
-                break (None, None, None, Vec::new(), None);
+                break (None, None, None);
             }
             Err(error) => {
                 if !report_error(&tx, &mut status, path, error) {
@@ -544,19 +548,16 @@ fn run(
                 Ok(point) => {
                     active = Some(point.file);
                     observed = Some((point.id, point.len));
-                    tail = Some(TailState::at_end(point.id, point.len));
-                    checkpoint = point.checkpoint;
-                    partial_generation = checkpoint
-                        .last()
-                        .is_some_and(|&b| b != b'\n')
-                        .then_some(generation.wrapping_sub(1));
+                    tail = Some(LogTail::new(
+                        TailState::at_end(point.id, point.len),
+                        point.checkpoint,
+                        generation.wrapping_sub(1),
+                    ));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     active = None;
                     observed = None;
                     tail = None;
-                    checkpoint.clear();
-                    partial_generation = None;
                 }
                 Err(error) => {
                     retry_resume = true;
@@ -590,22 +591,14 @@ fn run(
         {
             let mut drain = || -> io::Result<bool> {
                 let old_len = outgoing.metadata()?.len();
-                seek_tail(
-                    &mut outgoing,
-                    old_id,
-                    old_len,
-                    tail,
-                    &mut checkpoint,
-                    &mut partial_generation,
-                )?;
+                tail.seek(&mut outgoing, old_id, old_len)?;
                 while !stopped() {
                     let count = outgoing.read(&mut buffer)?;
                     if count == 0 {
                         return Ok(true);
                     }
-                    extend_checkpoint(&mut checkpoint, &buffer[..count]);
                     if !dispatch_chunk(
-                        read_chunk(tail, &buffer[..count], &mut partial_generation, generation),
+                        tail.read_chunk(&buffer[..count], generation),
                         &tx,
                         pause_generation,
                         generation,
@@ -635,17 +628,12 @@ fn run(
             }
         }
         let len = metadata.len();
-        let tail = tail.get_or_insert_with(|| TailState::at_end(id, 0));
+        let tail = tail
+            .get_or_insert_with(|| LogTail::new(TailState::at_end(id, 0), Vec::new(), generation));
         let file = active.get_or_insert(file);
-        let read = seek_tail(
-            file,
-            id,
-            len,
-            tail,
-            &mut checkpoint,
-            &mut partial_generation,
-        )
-        .and_then(|()| file.read(&mut buffer));
+        let read = tail
+            .seek(file, id, len)
+            .and_then(|()| file.read(&mut buffer));
         let count = match read {
             Ok(count) => count,
             Err(error) => {
@@ -656,8 +644,7 @@ fn run(
                 continue;
             }
         };
-        extend_checkpoint(&mut checkpoint, &buffer[..count]);
-        let chunk = read_chunk(tail, &buffer[..count], &mut partial_generation, generation);
+        let chunk = tail.read_chunk(&buffer[..count], generation);
         let recovered = matches!(status, LogStatus::Unreadable { .. });
         if recovered {
             observed_since = Instant::now();
@@ -858,8 +845,7 @@ mod tests {
             CHECKPOINT_LEN + 1,
             bytes.len(),
         ] {
-            let mut expected = vec![0; count.min(CHECKPOINT_LEN)];
-            read_checkpoint(&mut file, count as u64, &mut expected).unwrap();
+            let expected = capture_checkpoint(&mut file, count as u64).unwrap();
             assert_eq!(file.stream_position().unwrap(), count as u64);
             for split in 0..=count {
                 let mut checkpoint = Vec::new();
@@ -868,6 +854,27 @@ mod tests {
                 assert_eq!(checkpoint, expected, "count={count}, split={split}");
             }
         }
+    }
+
+    #[test]
+    fn checkpoint_keeps_bytes_of_an_unfinished_line_across_resume() {
+        let state = TailState::at_end(
+            FileIdentity {
+                volume: 1,
+                index: 1,
+            },
+            0,
+        );
+        let mut tail = LogTail::new(state, Vec::new(), 1);
+        for (generation, bytes) in [(1, &b"paused"[..]), (2, b" continued"), (2, b"")] {
+            let chunk = tail.read_chunk(bytes, generation);
+            assert!(chunk.lines.is_empty());
+            assert_eq!(tail.partial_generation, Some(1));
+        }
+        let chunk = tail.read_chunk(b"\nnext\n", 2);
+        assert_eq!(chunk.lines, ["next"]);
+        assert_eq!(tail.partial_generation, None);
+        assert_eq!(tail.checkpoint, b"paused continued\nnext\n");
     }
 
     #[test]
@@ -880,24 +887,17 @@ mod tests {
             let before = format!("{prefix}\nold\n{suffix}\n");
             let len = before.len() as u64;
             io::Write::write_all(&mut file, before.as_bytes()).unwrap();
-            let mut tail = TailState::at_end(id, len);
             let mut checkpoint = Vec::new();
             extend_checkpoint(&mut checkpoint, before.as_bytes());
+            let mut tail = LogTail::new(TailState::at_end(id, len), checkpoint, 1);
             file.rewind().unwrap();
             let after = format!("{prefix}\nnew\n{suffix}\nafter\n");
             io::Write::write_all(&mut file, after.as_bytes()).unwrap();
-            let mut partial = Some(1);
-            seek_tail(
-                &mut file,
-                id,
-                after.len() as u64,
-                &mut tail,
-                &mut checkpoint,
-                &mut partial,
-            )
-            .unwrap();
+            tail.partial_generation = Some(1);
+            tail.seek(&mut file, id, after.len() as u64).unwrap();
             assert_eq!(file.stream_position().unwrap(), 0);
-            assert_eq!(partial, None);
+            assert_eq!(tail.partial_generation, None);
+            assert!(tail.checkpoint.is_empty());
         }
     }
 
@@ -918,18 +918,18 @@ mod tests {
             let pause_generation = Arc::clone(&pause_generation);
             thread::spawn(move || {
                 let waker = Waker::from(Arc::new(ReaderWake(thread::current())));
-                let mut tail = TailState::at_end(
+                let state = TailState::at_end(
                     FileIdentity {
                         volume: 1,
                         index: 1,
                     },
                     0,
                 );
-                let mut partial = None;
+                let mut tail = LogTail::new(state, Vec::new(), 0);
                 for area in ["before-pause", "after-resume"] {
                     let generation = pause_generation.load(Ordering::Relaxed);
                     let line = format!("[test] Generating level 2 area \"{area}\" with seed 1\n");
-                    let chunk = read_chunk(&mut tail, line.as_bytes(), &mut partial, generation);
+                    let chunk = tail.read_chunk(line.as_bytes(), generation);
                     assert_eq!(chunk.lines.len(), 1);
                     assert!(parse_line(&chunk.lines[0]).is_some());
                     if area == "before-pause" {
