@@ -42,6 +42,7 @@ pub(super) enum RevealTarget {
     Field(SettingKey),
     Live(FinderLive),
     StashTabs,
+    MapNoteInput,
 }
 
 pub(super) fn shown_in_game(game: Game, key: SettingKey) -> bool {

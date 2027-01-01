@@ -4446,6 +4446,45 @@ fn game_switch_waits_for_a_run_note_paste_but_not_saved_text() {
 }
 
 #[test]
+fn opening_map_notes_scrolls_to_the_input_below_a_full_list() {
+    use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote, MapTrackerSnapshot};
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "map-note-reveal");
+    app.update(|cx| {
+        cx.set_global(crate::ui::map_tracker::MapDisplay {
+            enabled: true,
+            notes_writable: true,
+            snapshot: MapTrackerSnapshot {
+                notes: (1..MAX_MAP_NOTES)
+                    .map(|index| MapNote::parse(&format!("메모{index}")).unwrap())
+                    .collect(),
+                ..Default::default()
+            }
+            .into(),
+        })
+    });
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.simulate_resize(size(px(780.), px(620.)));
+    handle
+        .update(cx, |view, window, cx| view.show_map_notes(window, cx))
+        .unwrap();
+    cx.run_until_parked_with_frame();
+    cx.run_frame();
+    let input = cx.debug_bounds("settings-map-note-input").unwrap();
+    let page = handle
+        .read_with(cx, |view, _| view.content_scroll.bounds())
+        .unwrap();
+    assert!(page.top() <= input.top() && input.bottom() <= page.bottom());
+    cx.simulate_input("보스");
+    handle
+        .read_with(cx, |view, cx| {
+            let [add, _] = view.map_notes.read(cx).inputs();
+            assert_eq!(add.read(cx).text(), "보스");
+        })
+        .unwrap();
+}
+
+#[test]
 fn unfinished_note_and_timer_fields_block_external_restart() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "draft-restart");

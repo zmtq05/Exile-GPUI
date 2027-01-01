@@ -11,10 +11,9 @@ use super::{
     super::{SettingsSection, SettingsWindow, context_menu::MenuTarget, undo::TextList},
     move_item,
     reorder::{self, DraggedRow},
-    rows::{bind_edit_button, edit_button, field_issue},
+    rows::{add_entry_button, bind_edit_button, field_issue},
     state::{ChatGroupInputs, ListDraft},
 };
-use crate::copy::action;
 use crate::session::NoticeLevel;
 use crate::ui::{
     icon_set::IconSet,
@@ -317,8 +316,7 @@ impl SettingsWindow {
                             ),
                     )
                     .children(command_message)
-                    .child(edit_button(
-                        action::ADD,
+                    .child(add_entry_button(
                         if can_add_cmd {
                             format!("settings-chat-group-{group_index}-cmd-add")
                         } else {

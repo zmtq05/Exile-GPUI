@@ -1,7 +1,7 @@
 use super::{
     super::{page_hold::PageHold, undo::TextList},
     RUNE_FONT, SettingsSection, SettingsWindow,
-    rows::{bind_edit_button, edit_button},
+    rows::{add_entry_button, bind_edit_button, edit_button},
     state::ListDraft,
 };
 use crate::{
@@ -311,46 +311,41 @@ impl SettingsWindow {
         let key = RuneNinjaAutocorrect;
         let draft = self.edit_input(key).unwrap().read(cx);
         let valid = AutocorrectRule::parse(draft.text()).is_some();
-        let mut rules = vec![
-            self.field_row_with_message(
-                key,
-                None,
-                row()
-                    .child(field(key, Some("원문1,원문2=>치환문")))
-                    .child(edit_button(
-                        action::ADD,
-                        "rune-add".into(),
-                        ready && valid,
-                        theme,
-                        scale,
-                        cx,
-                        |this, cx| this.add_list_draft(ListDraft::RuneRules, cx),
-                    ))
-                    .child(self.page_hold_button(
-                        PageHold::RuneRules,
-                        action::RESTORE_DEFAULTS,
-                        "rune-defaults",
-                        ready && r.autocorrect != default_autocorrect_entries(),
-                        scale,
-                        cx,
-                    )),
-                (enabled && !draft.is_composing() && !valid && !draft.text().is_empty()).then(
-                    || {
-                        widgets::settings_field_message(
-                            "rune-autocorrect-error",
-                            crate::session::NoticeLevel::Error,
-                            "원문=>치환문 형식으로 입력하세요.",
-                            theme,
-                            scale,
-                        )
-                    },
-                ),
-                scale,
-                cx,
-            ),
-        ];
+        let add = self.field_row_with_message(
+            key,
+            None,
+            row()
+                .child(field(key, Some("원문1,원문2=>치환문")))
+                .child(add_entry_button(
+                    "rune-add".into(),
+                    ready && valid,
+                    theme,
+                    scale,
+                    cx,
+                    |this, cx| this.add_list_draft(ListDraft::RuneRules, cx),
+                ))
+                .child(self.page_hold_button(
+                    PageHold::RuneRules,
+                    action::RESTORE_DEFAULTS,
+                    "rune-defaults",
+                    ready && r.autocorrect != default_autocorrect_entries(),
+                    scale,
+                    cx,
+                )),
+            (enabled && !draft.is_composing() && !valid && !draft.text().is_empty()).then(|| {
+                widgets::settings_field_message(
+                    "rune-autocorrect-error",
+                    crate::session::NoticeLevel::Error,
+                    "원문=>치환문 형식으로 입력하세요.",
+                    theme,
+                    scale,
+                )
+            }),
+            scale,
+            cx,
+        );
         let list = TextList::RuneRules;
-        let mut entries: Vec<Div> = r
+        let mut rules: Vec<Div> = r
             .autocorrect
             .iter()
             .enumerate()
@@ -370,9 +365,9 @@ impl SettingsWindow {
             .collect();
         if let Some((index, undo)) = self.undo_text_row(list, scale, cx) {
             let undo = widgets::settings_card_row(theme, scale).child(undo);
-            entries.insert(index.min(entries.len()), undo);
+            rules.insert(index.min(rules.len()), undo);
         }
-        rules.extend(entries);
+        rules.push(add);
         self.feature_page(
             SettingsSection::RuneNinja,
             [

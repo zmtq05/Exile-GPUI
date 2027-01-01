@@ -3061,10 +3061,30 @@ fn add_actions_show_the_enter_key_inside_the_button() {
     for (section, button) in [
         (SettingsSection::Alarm, "qol-add-timer"),
         (SettingsSection::MapTracker, "settings-map-note-add"),
+        (
+            SettingsSection::Advanced,
+            "settings-game_exe_names-add-disabled",
+        ),
     ] {
         let (mut o, _dir) = open_tall(section);
-        let button = o.cx.debug_bounds(button).unwrap();
-        let cap = o.cx.debug_bounds("keycap:Enter:Enter").unwrap();
-        assert!(button.contains(&cap.center()));
+        assert_enter_cap(&mut o, button);
     }
+    let (mut o, _dir, _) = open_rune_settings();
+    assert_enter_cap(&mut o, "rune-add");
+}
+
+fn assert_enter_cap(o: &mut Opened, button: &'static str) {
+    let bounds = o.cx.debug_bounds(button).expect(button);
+    let cap = o.cx.debug_bounds("keycap:Enter:Enter").expect(button);
+    assert!(bounds.contains(&cap.center()), "{button}");
+}
+
+#[test]
+fn list_editors_add_below_their_rows() {
+    let (mut o, _dir, _) = open_rune_settings();
+    let last = exile_core::rune_ninja::default_autocorrect_entries().len() - 1;
+    let last: &'static str = format!("rune-delete-{last}").leak();
+    let row = o.cx.debug_bounds(last).unwrap();
+    let add = o.cx.debug_bounds("rune-add").unwrap();
+    assert!(row.bottom() <= add.top());
 }
