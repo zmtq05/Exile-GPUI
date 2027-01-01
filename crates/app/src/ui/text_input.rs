@@ -416,11 +416,14 @@ impl TextInput {
 
     fn caret_row_or_field(&self) -> Bounds<Pixels> {
         let field = self.last_bounds.unwrap_or_default();
-        let wraps_in_page = self.wrap.is_some() && self.multiline.is_none();
-        let Some(rows) = self.last_layout.as_ref().filter(|_| wraps_in_page) else {
+        let (Some(wrap), Some(rows)) = (&self.wrap, &self.last_layout) else {
             return field;
         };
-        let top = field.top() + rows.position(self.cursor_offset()).y;
+        let mut top = field.top() + rows.position(self.cursor_offset()).y;
+        if self.multiline.is_some() {
+            let view = wrap.page.scroll.bounds();
+            top = top.min(view.bottom() - rows.line_height()).max(view.top());
+        }
         Bounds::new(
             point(field.left(), top),
             size(field.size.width, rows.line_height()),

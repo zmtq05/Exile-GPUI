@@ -4910,6 +4910,26 @@ fn tab_to_a_long_note_shows_the_line_with_the_caret() {
     );
     let shown = body.read_with(cx, |body, _| body.selection().end);
     assert!(end - shown <= 8, "{shown} {end}");
+
+    cx.update(|_, cx| cx.global_mut::<Theme>().font_size = 48);
+    cx.simulate_resize(size(px(1152.), px(768.)));
+    cx.simulate_keystrokes("ctrl-home");
+    cx.run_until_parked_with_frame();
+    cx.simulate_keystrokes("tab shift-tab");
+    cx.run_until_parked_with_frame();
+    let page = handle
+        .read_with(cx, |view, _| view.content_scroll.bounds())
+        .unwrap();
+    body.update_in(cx, |body, window, cx| {
+        assert!(gpui::Focusable::focus_handle(body, cx).is_focused(window));
+        let crate::ui::widgets::FocusedStop::At(caret) = body.tab_stop() else {
+            panic!("메모 본문이 꺼져 있습니다");
+        };
+        assert!(
+            caret.top() >= page.top() && caret.bottom() <= page.bottom(),
+            "{caret:?} {page:?}"
+        );
+    });
 }
 
 #[test]
