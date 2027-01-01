@@ -541,7 +541,11 @@ impl Render for AnointsView {
         let empty = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
             Some(self.recipe_status.label())
         } else {
-            rows.is_empty().then(|| "조건에 맞는 조합 없음".to_owned())
+            rows.is_empty().then(|| {
+                widgets::empty_label!("조건에 맞는 조합 없음")
+                    .text()
+                    .to_owned()
+            })
         };
         let count = empty.is_none().then(|| format!("조합 {}개", rows.len()));
         let results = div()
