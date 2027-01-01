@@ -711,20 +711,7 @@ fn edit_settings_text(
     // 처음 색을 편집할 때 테마로 옮긴 다른 색이 옛 기본값으로 돌아가지 않게 한다.
     let mut theme_edits = Vec::new();
     if let Some(old) = original {
-        use super::SettingKey::*;
-        for keys in [
-            &[
-                RuneNinjaColorHigh,
-                RuneNinjaColorStack,
-                RuneNinjaColorUnknown,
-            ][..],
-            &[
-                StashNinjaTextColor,
-                StashNinjaBackgroundColor,
-                StashNinjaBookmarkTextColor,
-                StashNinjaBookmarkBackgroundColor,
-            ],
-        ] {
+        for keys in super::SettingKey::THEME_COLOR_GROUPS {
             let section = keys[0].section();
             let field = |key: &str| document.get(section)?.get(key)?.as_value();
             let edited = |key: &str| edits.iter().any(|e| e.section == section && e.key == key);

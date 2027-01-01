@@ -45,7 +45,61 @@ pub(super) fn ocr_language<'de, D: Deserializer<'de>>(d: D) -> Result<String, D:
         .ok_or_else(|| de::Error::custom("OCR 언어는 auto, ko, en 중 하나여야 합니다"))
 }
 
+const NUMBER_RANGES: &[(SettingKey, RangeInclusive<u32>)] = {
+    use SettingKey::*;
+    &[
+        (MapInfoMinQuantity, MAP_ROLL_THRESHOLD_RANGE),
+        (MapInfoMinRarity, MAP_ROLL_THRESHOLD_RANGE),
+        (MapInfoMinPackSize, MAP_ROLL_THRESHOLD_RANGE),
+        (LongPressMs, LONG_PRESS_MS_RANGE),
+        (OmniLongPressMs, LONG_PRESS_MS_RANGE),
+        (GuideHintHoldMs, LONG_PRESS_MS_RANGE),
+        (CopyWaitMs, COPY_WAIT_MS_RANGE),
+        (PasteDelayMs, PASTE_DELAY_MS_RANGE),
+        (WheelThrottleMs, WHEEL_THROTTLE_MS_RANGE),
+        (LookaheadSteps, LOOKAHEAD_STEPS_RANGE),
+        (Tolerance, TOLERANCE_RANGE),
+        (MapEventNoticeSecs, MAP_EVENT_NOTICE_SECS_RANGE),
+        (VendorAlertMaxLevel, VENDOR_ALERT_MAX_LEVEL_RANGE),
+    ]
+};
+
 impl SettingKey {
+    pub fn theme_color_error(self, text: &str) -> Option<&'static str> {
+        (Self::THEME_COLOR_GROUPS
+            .iter()
+            .any(|keys| keys.contains(&self))
+            && !valid_theme_color(text))
+        .then_some("색은 6자리 16진수여야 합니다")
+    }
+
+    pub fn stepper_range(self) -> Option<&'static RangeInclusive<u32>> {
+        if self == Self::RuneNinjaFontSize {
+            return Some(&RUNE_NINJA_FONT_SIZE_RANGE);
+        }
+        if self == Self::StashNinjaFontSize {
+            return Some(&STASH_NINJA_FONT_SIZE_RANGE);
+        }
+        NUMBER_RANGES
+            .iter()
+            .find_map(|(key, range)| (*key == self).then_some(range))
+    }
+
+    pub fn number_text_error(self, value: u32) -> Option<String> {
+        use SettingKey::*;
+        if matches!(
+            self,
+            LookaheadSteps
+                | MapEventNoticeSecs
+                | MapInfoMinQuantity
+                | MapInfoMinRarity
+                | MapInfoMinPackSize
+        ) {
+            return range_error(value, self.stepper_range()?);
+        }
+        self.price_font_size_error(value)
+    }
+
     pub fn price_font_size_error(self, value: u32) -> Option<String> {
         if self == Self::RuneNinjaFontSize && !RUNE_NINJA_FONT_SIZE_RANGE.contains(&value) {
             Some(range_message(&RUNE_NINJA_FONT_SIZE_RANGE))
@@ -77,9 +131,14 @@ pub(super) fn rune_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u3
 pub(super) fn stash_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     price_font_size(d, SettingKey::StashNinjaFontSize)
 }
+
+fn valid_theme_color(text: &str) -> bool {
+    text.is_empty() || crate::rune_ninja::parse_hex_rgb(text).is_some()
+}
+
 pub(super) fn theme_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
-    if s.is_empty() || crate::rune_ninja::parse_hex_rgb(&s).is_some() {
+    if valid_theme_color(&s) {
         Ok(s)
     } else {
         Err(de::Error::custom(
@@ -102,13 +161,16 @@ fn range_message(range: &RangeInclusive<u32>) -> String {
     format!("{}~{} 사이여야 합니다", range.start(), range.end())
 }
 
+fn range_error(value: u32, range: &RangeInclusive<u32>) -> Option<String> {
+    (!range.contains(&value)).then(|| range_message(range))
+}
+
 fn in_range<'de, D: Deserializer<'de>>(d: D, range: RangeInclusive<u32>) -> Result<u32, D::Error> {
     let value = u32::deserialize(d)?;
-    if range.contains(&value) {
-        Ok(value)
-    } else {
-        Err(de::Error::custom(range_message(&range)))
+    if let Some(message) = range_error(value, &range) {
+        return Err(de::Error::custom(message));
     }
+    Ok(value)
 }
 
 pub(crate) fn map_roll_threshold<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -468,25 +530,11 @@ fn validate_for_game(
             });
         }
     }
-    for (key, range) in [
-        (MapInfoMinQuantity, MAP_ROLL_THRESHOLD_RANGE),
-        (MapInfoMinRarity, MAP_ROLL_THRESHOLD_RANGE),
-        (MapInfoMinPackSize, MAP_ROLL_THRESHOLD_RANGE),
-        (LongPressMs, LONG_PRESS_MS_RANGE),
-        (OmniLongPressMs, LONG_PRESS_MS_RANGE),
-        (GuideHintHoldMs, LONG_PRESS_MS_RANGE),
-        (CopyWaitMs, COPY_WAIT_MS_RANGE),
-        (PasteDelayMs, PASTE_DELAY_MS_RANGE),
-        (WheelThrottleMs, WHEEL_THROTTLE_MS_RANGE),
-        (LookaheadSteps, LOOKAHEAD_STEPS_RANGE),
-        (Tolerance, TOLERANCE_RANGE),
-        (MapEventNoticeSecs, MAP_EVENT_NOTICE_SECS_RANGE),
-        (VendorAlertMaxLevel, VENDOR_ALERT_MAX_LEVEL_RANGE),
-    ] {
-        if !range.contains(&key.number(pending)) {
+    for (key, range) in NUMBER_RANGES {
+        if let Some(message) = range_error(key.number(pending), range) {
             errors.push(FieldError {
-                key: Some(key),
-                message: range_message(&range),
+                key: Some(*key),
+                message,
                 warning: false,
             });
         }

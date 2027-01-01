@@ -33,6 +33,27 @@ impl HotkeyTarget {
 }
 
 impl SettingKey {
+    pub const RUNE_NINJA_COLORS: [Self; 3] = [
+        Self::RuneNinjaColorHigh,
+        Self::RuneNinjaColorStack,
+        Self::RuneNinjaColorUnknown,
+    ];
+    pub const STASH_BOOKMARK_COLORS: [Self; 2] = [
+        Self::StashNinjaBookmarkTextColor,
+        Self::StashNinjaBookmarkBackgroundColor,
+    ];
+    pub const STASH_NINJA_COLORS: [Self; 4] = {
+        let [text, background] = Self::STASH_BOOKMARK_COLORS;
+        [
+            Self::StashNinjaTextColor,
+            Self::StashNinjaBackgroundColor,
+            text,
+            background,
+        ]
+    };
+    pub const THEME_COLOR_GROUPS: [&'static [Self]; 2] =
+        [&Self::RUNE_NINJA_COLORS, &Self::STASH_NINJA_COLORS];
+
     pub fn text(self, settings: &Settings) -> &str {
         let SettingValue::Text(text) = self.value(settings) else {
             unreachable!("문자열 설정이 아닙니다")

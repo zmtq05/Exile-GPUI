@@ -189,6 +189,33 @@ fn entry_issues_match_parser_errors() {
 }
 
 #[test]
+fn mixed_string_errors_keep_parser_priority_and_all_editor_rows() {
+    let draft = SearchStrings {
+        lists: vec![list(
+            "vendor",
+            vec![strings(&["앞\0", "", " ", "뒤\0", "", "값", "값"])],
+        )],
+    };
+    let issues = draft.issues(None);
+    let error = entry("strings = [\n  \"앞\\u0000\",\n  '',\n]").unwrap_err();
+    assert_eq!((error.line, error.column), (6, 11));
+    assert_eq!(issues[0].message, error.message);
+    assert!(issues[1].message.contains("NUL"));
+    assert_eq!(
+        issues
+            .iter()
+            .map(|issue| (issue.warning, issue.values.as_slice()))
+            .collect::<Vec<_>>(),
+        [
+            (false, &[1, 4][..]),
+            (false, &[0, 3]),
+            (true, &[2]),
+            (true, &[6])
+        ]
+    );
+}
+
+#[test]
 fn long_strings_and_template_bounds_only_warn() {
     let entries = [
         strings(&[&"한".repeat(250)]),

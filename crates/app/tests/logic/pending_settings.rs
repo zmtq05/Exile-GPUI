@@ -41,6 +41,46 @@ fn model() -> PendingSettings {
 }
 
 #[test]
+fn theme_colors_accept_the_same_text_in_files_and_edits() {
+    use SettingKey::*;
+    for key in [
+        RuneNinjaColorHigh,
+        RuneNinjaColorStack,
+        RuneNinjaColorUnknown,
+        StashNinjaTextColor,
+        StashNinjaBackgroundColor,
+        StashNinjaBookmarkTextColor,
+        StashNinjaBookmarkBackgroundColor,
+    ] {
+        let mut model = model();
+        for (value, valid) in [
+            ("aB1234", true),
+            ("123", false),
+            ("#abcdef", true),
+            (" ", false),
+            ("", true),
+        ] {
+            let text = format!("[{}]\n{} = '{value}'", key.section(), key.name());
+            assert_eq!(
+                Settings::parse("settings.toml".as_ref(), &text).is_ok(),
+                valid
+            );
+            let previous = key.text(model.pending()).to_owned();
+            model.set(key, PendingValue::Text(value.into()));
+            assert_eq!(model.has_errors(), !valid, "{key:?} = {value:?}");
+            assert_eq!(
+                key.text(model.pending()),
+                if valid { value } else { &previous }
+            );
+            assert_eq!(
+                key.text(&model.committable()),
+                if valid { value } else { "" }
+            );
+        }
+    }
+}
+
+#[test]
 fn price_font_sizes_use_the_same_bounds_for_files_numbers_and_text() {
     use SettingKey::{RuneNinjaFontSize, StashNinjaFontSize};
 
@@ -67,6 +107,56 @@ fn price_font_sizes_use_the_same_bounds_for_files_numbers_and_text() {
             assert_eq!(key.number(model.pending()), if valid { value } else { 24 });
         }
     }
+}
+
+#[test]
+fn invalid_number_text_keeps_the_last_valid_preview_and_blocks_only_its_field() {
+    use SettingKey::*;
+    for (key, min, max) in [
+        (LookaheadSteps, 0, 20),
+        (MapEventNoticeSecs, 3, 10),
+        (MapInfoMinQuantity, 0, 999),
+        (MapInfoMinRarity, 0, 999),
+        (MapInfoMinPackSize, 0, 999),
+    ] {
+        assert_eq!(key.stepper_range(), Some(&(min..=max)));
+        let mut pending = model();
+        pending.set(Panel, PendingValue::Bool(true));
+        let file = |value| {
+            let text = format!("[{}]\n{} = {value}", key.section(), key.name());
+            Settings::parse("settings.toml".as_ref(), &text)
+        };
+        for valid in [min, max] {
+            assert_eq!(key.number(&file(valid).unwrap()), valid);
+            pending.set_number_text(key, &format!(" {valid} "));
+            assert!(!pending.has_errors());
+            assert_eq!(key.number(&pending.committable()), valid);
+            for invalid in [min.checked_sub(1), Some(max + 1)].into_iter().flatten() {
+                pending.set_number_text(key, &invalid.to_string());
+                assert_eq!(key.number(pending.pending()), valid);
+                let next = pending.committable();
+                assert_eq!(key.number(&next), key.number(pending.base()));
+                assert!(Panel.flag(&next));
+                let message = format!("{min}~{max} 사이여야 합니다");
+                assert_eq!(file(invalid).unwrap_err().message, message);
+                assert_eq!(pending.errors()[0].message, message);
+                let mut direct = model();
+                direct.set(key, PendingValue::Number(invalid));
+                assert_eq!(direct.errors(), pending.errors());
+            }
+        }
+    }
+}
+
+#[test]
+fn timing_text_keeps_an_out_of_range_number_in_the_draft() {
+    let mut model = model();
+    let key = SettingKey::CopyWaitMs;
+    model.set_number_text(key, "2001");
+    assert!(model.has_errors());
+    assert!(!model.has_invalid_text());
+    assert_eq!(key.number(model.pending()), 2001);
+    assert_eq!(model.committable(), *model.base());
 }
 
 #[test]
@@ -110,6 +200,25 @@ fn hideout_alerts_default_to_tier_one_when_reenabled_after_clearing_all_tiers() 
     model.set(SettingKey::MapEventHideout, PendingValue::Bool(true));
     let events = &model.pending().map_events;
     assert!(events.hideout);
+    assert_eq!(
+        [1, 2, 3].map(|tier| events.tier(tier)),
+        [true, false, false]
+    );
+}
+
+#[test]
+fn turning_on_all_events_restores_only_tier_one_if_no_tier_is_selected() {
+    let mut model = model();
+    for key in [
+        SettingKey::MapEventHideoutT1,
+        SettingKey::MapEventHideoutT2,
+        SettingKey::MapEventHideoutT3,
+    ] {
+        model.set(key, PendingValue::Bool(false));
+    }
+    model.set(SettingKey::MapEventsEnabled, PendingValue::Bool(true));
+    let events = &model.pending().map_events;
+    assert!(events.hideout && events.infamous && events.graftblood);
     assert_eq!(
         [1, 2, 3].map(|tier| events.tier(tier)),
         [true, false, false]
@@ -357,6 +466,22 @@ fn rebase_clears_warning_only_for_changed_paths() {
     model.rebase(std::sync::Arc::new(base));
     assert_eq!(model.errors().len(), 1);
     assert_eq!(model.errors()[0].key, Some(SettingKey::GameDir));
+}
+
+#[test]
+fn revert_keeps_warnings_only_for_unchanged_paths() {
+    let mut base = Settings::default();
+    base.paths.guide_dir = "guide".into();
+    base.paths.datapack_dir = "pack".into();
+    let mut model = PendingSettings::new_with(base, resolve);
+    model.path_checked(SettingKey::GuideDir, "guide", false);
+    model.set(SettingKey::DatapackDir, PendingValue::Text("other".into()));
+    model.path_checked(SettingKey::DatapackDir, "other", false);
+    model.set_number_text(SettingKey::CopyWaitMs, "");
+    model.revert();
+    assert_eq!(model.errors().len(), 1);
+    assert!(model.errors()[0].warning);
+    assert_eq!(model.errors()[0].key, Some(SettingKey::GuideDir));
 }
 
 #[test]
