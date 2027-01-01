@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "fbc32264fe01fdfa293b873809bec790",
-  "pr_number": 482,
-  "head_sha": "ad661e13ec19f245cdfe5de44a1ab5506e69e0c6",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ad661e1`\n\n이전 지적은 모두 해결됐습니다. 새 지적은 없습니다.",
-  "comments": []
+  "request_id": "2c26913dedb7636f93def0a3b4f4befd",
+  "pr_number": 484,
+  "head_sha": "ef338b842b91175db3d5740e4387e617b2a2acaf",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ef338b8`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_window/mod.rs",
+      "line": 608,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 잘못된 색상 코드가 잘려 유효한 다른 색상으로 저장됩니다**\n\n사용자가 `#1122334`처럼 잘못된 색상 코드를 붙여넣으면 입력 칸이 7자까지만 받아 `#112233`으로 자릅니다. 이후 색상 검증은 잘린 값만 확인하므로 원래 입력을 거절하지 않고 사용자가 입력하지 않은 색상을 저장합니다."
+    }
+  ]
 }
