@@ -375,7 +375,7 @@ impl SettingsEdits {
             .expect("설정 입력 칸이 없습니다")
     }
 
-    pub(super) fn set(&mut self, key: SettingKey, value: PendingValue) {
+    pub(in crate::ui::settings_window) fn set(&mut self, key: SettingKey, value: PendingValue) {
         self.pending.set(key, value);
         self.typing = false;
     }
