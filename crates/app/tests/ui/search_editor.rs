@@ -1690,6 +1690,16 @@ fn tab_scrolls_both_the_list_and_the_page_around_it_at_the_largest_font() {
         field.top() >= page.top() && field.bottom() <= page.bottom(),
         "{field:?} {page:?}"
     );
+
+    editor.replace("search-value", &"가".repeat(3000));
+    editor.keys("home");
+    editor.tab_from_name_to_value(px(-10_000.));
+    let field = editor.bounds("search-string-input-0");
+    assert!(field.size.height > page.size.height);
+    assert!(
+        field.top() >= page.top() - px(8.) && field.top() < page.bottom() - px(48.),
+        "{field:?} {page:?}"
+    );
 }
 
 #[test]

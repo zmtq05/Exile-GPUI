@@ -410,8 +410,21 @@ impl TextInput {
         if self.in_disabled {
             widgets::FocusedStop::Disabled
         } else {
-            widgets::FocusedStop::At(self.last_bounds.unwrap_or_default())
+            widgets::FocusedStop::At(self.caret_row_or_field())
         }
+    }
+
+    fn caret_row_or_field(&self) -> Bounds<Pixels> {
+        let field = self.last_bounds.unwrap_or_default();
+        let wraps_in_page = self.wrap.is_some() && self.multiline.is_none();
+        let Some(rows) = self.last_layout.as_ref().filter(|_| wraps_in_page) else {
+            return field;
+        };
+        let top = field.top() + rows.position(self.cursor_offset()).y;
+        Bounds::new(
+            point(field.left(), top),
+            size(field.size.width, rows.line_height()),
+        )
     }
 
     /// 지금 글에 붙는 말. 조합이 끝나지 않은 글은 틀렸다고 하지 않는다.
@@ -617,13 +630,6 @@ impl TextInput {
             && let Some(wrap) = &mut self.wrap
         {
             wrap.follow_caret = false;
-        }
-    }
-
-    pub(super) fn reveal_caret(&mut self, cx: &mut Context<Self>) {
-        if let Some(wrap) = &mut self.wrap {
-            wrap.follow_caret = true;
-            cx.notify();
         }
     }
 
