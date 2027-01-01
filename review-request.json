@@ -1,12 +1,10 @@
 {
-  "version": 2,
+  "version": 1,
   "mode": "publish",
-  "request_id": "ac66d2f582638b549abad5dc377999f9",
+  "request_id": "f95ce136c4df8cb06b1d855e56985236",
   "pr_number": 485,
-  "head_sha": "61e0c130adb67b080f3970397768759461070680",
-  "base_ref": "claude/settings-boxes-restore-colors",
-  "base_sha": "e46db880572b7d021d2adef25dd57a164db68b7b",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `61e0c13`\n\n수정이 필요한 P2 지적이 1건 있습니다.",
+  "head_sha": "52fe82d57fab30501cb1f28e8f45cb7caf400dbd",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `52fe82d`\n\n수정이 필요한 P2 지적이 1건 있습니다.",
   "comments": [
     {
       "path": "crates/app/src/ui/guide_panel.rs",
