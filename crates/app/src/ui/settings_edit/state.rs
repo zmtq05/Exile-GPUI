@@ -103,9 +103,10 @@ fn command_note(text: &str) -> Option<FieldNote> {
 
 impl EditInput {
     fn new(key: SettingKey, text: String, numeric: bool, cx: &mut Context<SettingsWindow>) -> Self {
-        let note: fn(&str) -> Option<FieldNote> = match key {
-            RuneNinjaAutocorrect => rune_rule_note,
-            _ => |_| None,
+        let note: fn(&str) -> Option<FieldNote> = if key == RuneNinjaAutocorrect {
+            rune_rule_note
+        } else {
+            |_| None
         };
         let entity = cx.new(|cx| {
             TextInput::new(text, cx)
