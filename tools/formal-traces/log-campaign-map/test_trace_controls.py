@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -9,9 +10,51 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SKILL = "log-campaign-map"
 TRACE = Path("tools/formal-traces") / SKILL
+sys.path.insert(0, str(ROOT / TRACE.parent))
+from trace_config import active_rules, missing_trace_properties
 
 
 class TraceControlTest(unittest.TestCase):
+    def test_trace_checks_must_be_active_properties(self):
+        config = "PROPERTIES\nModelStepAllowed ObservationIsChecked\nPROPERTY ReplayCompletes"
+        self.assertFalse(missing_trace_properties(config))
+        inactive = r"""
+            \* PROPERTY ModelStepAllowed
+            INVARIANT ObservationIsChecked
+            (* PROPERTY ReplayCompletes *)
+        """
+        self.assertEqual(missing_trace_properties(inactive),
+                         {"ModelStepAllowed", "ObservationIsChecked", "ReplayCompletes"})
+
+    def test_nested_comment_does_not_enable_a_property(self):
+        config = """
+            PROPERTY ModelStepAllowed ObservationIsChecked
+            (* disabled (* explanation *)
+            PROPERTY ReplayCompletes
+            *)
+        """
+        self.assertEqual(missing_trace_properties(config), {"ReplayCompletes"})
+
+    def test_keywords_separate_sections_even_on_one_line(self):
+        config = ("INIT TraceInit NEXT TraceNext PROPERTY ModelStepAllowed ObservationIsChecked "
+                  "INVARIANTS OK ReplayCompletes CHECK_DEADLOCK TRUE")
+        self.assertEqual(list(active_rules(config)), [
+            ("PROPERTY", "ModelStepAllowed"), ("PROPERTY", "ObservationIsChecked"),
+            ("INVARIANT", "OK"), ("INVARIANT", "ReplayCompletes"),
+        ])
+
+    def test_strings_and_comments_leave_rule_boundaries_intact(self):
+        config = r'''
+            CONSTANT Label = "quoted \" PROPERTY ReplayCompletes (*"
+            PROPERTIES ModelStepAllowed(* note *)ObservationIsChecked \* PROPERTY ReplayCompletes
+            INVARIANTS
+                OK
+        '''
+        self.assertEqual(list(active_rules(config)), [
+            ("PROPERTY", "ModelStepAllowed"), ("PROPERTY", "ObservationIsChecked"),
+            ("INVARIANT", "OK"),
+        ])
+
     def test_reject_one_accepting_branch(self):
         # Run the unmodified CLI below the Cargo workspace so both runs
         # export the real core observations. Only the copied spec changes.
@@ -22,8 +65,11 @@ class TraceControlTest(unittest.TestCase):
             root = Path(tmp)
             for path in (
                 ".github/scripts/formal_coverage.toml",
-                "tools/check-formal-models.sh",
+                "tools/tlc/prepare.sh",
+                "tools/tlc/tla2tools.pin",
+                "tools/tlc/tlc.args",
                 "tools/formal-traces/run.sh",
+                "tools/formal-traces/trace_config.py",
                 Path(".agents/skills") / SKILL / "spec/LogCampaignMap.tla",
                 TRACE / "LogCampaignMapTrace.cfg",
                 TRACE / "mutations.toml",

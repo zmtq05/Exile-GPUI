@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -14,16 +15,25 @@ from unittest.mock import patch
 import zipfile
 
 import windows_tests
+from ci_fixtures import copy_datapack_rules, init_repo
 from ci_policy import check_results, classify, select
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 MAIN_PUSH_EXPR = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
 
-def copy_datapack_rules(work):
-    scripts = work / ".github/scripts"
-    scripts.mkdir(parents=True)
-    shutil.copyfile(Path(__file__).with_name("datapack.jq"), scripts / "datapack.jq")
+def pr_jobs(windows):
+    return {
+        "scripts": {"result": "success"},
+        "changes": {"result": "success", "outputs": {
+            "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
+        "docs": {"result": "success"},
+        "formal": {"result": "success"},
+        "windows": {"result": windows},
+        "ubuntu": {"result": "success"},
+        "extract": {"result": "skipped"},
+        "windows-release": {"result": "skipped"},
+    }
 
 
 def ci_jobs():
@@ -188,10 +198,21 @@ class CiPolicyTest(unittest.TestCase):
         self.assertIn("        if: needs.changes.outputs.publish == 'true'", scripts)
         self.assertRegex(jobs["ci-ok"], r"(?m)^    needs: \[.*\bscripts\b")
         self.assertIn("    Invoke-Check { python -m unittest discover -s .github/scripts }", fast.splitlines())
-        for suite in ("essences", "map-mods", "extract", "datapack"):
-            command = f"-m unittest discover -s tools/{suite}"
-            self.assertIn(f"      - run: python3 {command}", scripts)
-            self.assertIn(f"    Invoke-Check {{ python {command} }}", fast.splitlines())
+        self.assertIn("      - run: python3 tools/test-pipelines.py", scripts)
+        self.assertIn("    Invoke-Check { python tools/test-pipelines.py }", fast.splitlines())
+        runner = str(WORKFLOWS.parents[1] / "tools/test-pipelines.py")
+        with patch("builtins.print"), patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            runpy.run_path(runner, run_name="__main__")
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            [sys.executable, "-m", "unittest", "discover", "-s", f"tools/{suite}"]
+            for suite in ("essences", "map-mods", "extract", "datapack")
+        ])
+        with patch("builtins.print"), patch("subprocess.run") as run, self.assertRaises(SystemExit) as exit:
+            run.return_value.returncode = 2
+            runpy.run_path(runner, run_name="__main__")
+        self.assertEqual(exit.exception.code, 2)
+        run.assert_called_once()
 
     def test_core_checks_run_in_required_ubuntu_and_full_local_checks(self):
         ubuntu = ci_jobs()["ubuntu"].splitlines()
@@ -211,6 +232,7 @@ class CiPolicyTest(unittest.TestCase):
             b".github/scripts/formal_coverage.toml",
             b"tools/check-formal-models.sh",
             b"tools/formal-traces/run.sh",
+            b"tools/formal-traces/trace_config.py",
             b"tools/formal-traces/log-campaign-map/MapLogTrace.tla",
             b"tools/formal-traces/log-campaign-map/test_replay_map_log.py",
             b"crates/core/tests/formal_traces.rs",
@@ -337,6 +359,8 @@ class CiPolicyTest(unittest.TestCase):
             ([".github/scripts/ci_policy.py"], {"python"}),
             (["tools/release/package.ps1"], {"python"}),
             (["tools/demo.ps1"], {"docs", "demo"}),
+            (["tools/dummy-game.ps1"], {"docs", "demo"}),
+            (["tools/dummy-game-path.ps1"], {"docs", "demo"}),
             (["tools/wine-tests.py", "tools/wine/gaps.toml"], set()),
             (["tools/release/publish-datapack.ps1"], {"publish"}),
             (["tools/release/datapack-patch.ps1"], {"publish"}),
@@ -371,11 +395,13 @@ class CiPolicyTest(unittest.TestCase):
             (b"tools/release/app-version.ps1", "test_ci_policy"),
             (b"tools/release/package.ps1", "test_ci_policy"),
             (b"tools/verify-pr.ps1", "test_ci_policy"),
+            (b"tools/test-pipelines.py", "test_ci_policy"),
             (b"crates/platform/src/clipboard/mod.rs", "test_ci_policy"),
             (b"crates/platform/src/unsupported.rs", "test_ci_policy"),
             (b".githooks/pre-commit", "test_check_privacy"),
             (b".github/scripts/ci_policy.py", "test_ci_policy"),
             (b".github/scripts/formal_coverage.py", "test_ci_policy test_formal_coverage"),
+            (b".github/scripts/git_changes.py", "test_ci_policy test_formal_coverage"),
             (b".github/scripts/formal_coverage.toml", "test_ci_policy test_formal_coverage"),
             (b".github/scripts/test_formal_coverage.py", "test_formal_coverage"),
             (b".github/workflows/datapack.yml", "test_ci_policy test_datapack_download"),
@@ -470,11 +496,22 @@ class CiPolicyTest(unittest.TestCase):
                          {"log-campaign-map", "slot-persistence", "overlay-pipeline",
                           "verify-settings-persistence"})
         for path in (b"tools/check-formal-models.sh", b".github/scripts/formal_coverage.py",
-                     b".github/scripts/formal_coverage.toml", b".agents/skills/unregistered/spec/New.tla"):
+                     b".github/scripts/formal_coverage.toml", b".github/scripts/git_changes.py",
+                     b".agents/skills/unregistered/spec/New.tla"):
             with self.subTest(path=path):
                 scope = classify([path])
                 self.assertTrue(scope["formal"])
                 self.assertEqual(scope["models"], "")
+                self.assertTrue(scope["rust"])
+
+    def test_shared_tlc_inputs_run_all_models_and_replay(self):
+        for path in (b"tools/tlc/prepare.sh", b"tools/tlc/tla2tools.pin", b"tools/tlc/tlc.args"):
+            with self.subTest(path=path):
+                scope = classify([path, b".agents/skills/overlay-pipeline/spec/OverlayPipeline.cfg"])
+                self.assertTrue(scope["formal"])
+                self.assertEqual(scope["models"], "")
+                self.assertTrue(scope["rust"])
+                self.assertFalse(scope["app"])
 
     def test_changed_files(self):
         for paths, expected in [
@@ -514,14 +551,7 @@ class CiPolicyTest(unittest.TestCase):
         script = Path(__file__).resolve().with_name("ci_policy.py")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            def git(*args):
-                return subprocess.check_output(
-                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
-                     "-c", "commit.gpgsign=false", *args],
-                    cwd=root, text=True,
-                ).strip()
-
-            git("init", "-q")
+            git = init_repo(root)
             (root / "app.rs").write_text("fixture")
             git("add", "app.rs")
             git("commit", "-qm", "base")
@@ -545,18 +575,15 @@ class CiPolicyTest(unittest.TestCase):
         for event in ("push", "pull_request"):
             self.assertEqual(select(event, None), full)
 
+    def test_empty_diff_and_failed_diff_have_different_scopes(self):
+        with patch("git_changes.subprocess.run") as git:
+            git.return_value = subprocess.CompletedProcess([], 0, b"")
+            self.assertEqual(select("pull_request", "base"), classify([]))
+            git.return_value = subprocess.CompletedProcess([], 1, b"")
+            self.assertEqual(select("pull_request", "base"), classify(None))
+
     def test_gate_enforces_selected_jobs(self):
-        needs = {
-            "scripts": {"result": "success"},
-            "changes": {"result": "success", "outputs": {
-                "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
-            "docs": {"result": "success"},
-            "formal": {"result": "success"},
-            "windows": {"result": "success"},
-            "ubuntu": {"result": "success"},
-            "extract": {"result": "skipped"},
-            "windows-release": {"result": "skipped"},
-        }
+        needs = pr_jobs(windows="success")
         self.assertEqual(check_results(needs, "false"), [])
         for job in ("changes", "scripts", "docs", "formal", "windows", "ubuntu"):
             self.assertTrue(check_results({k: v for k, v in needs.items() if k != job}, "false"))
@@ -584,17 +611,7 @@ class CiPolicyTest(unittest.TestCase):
         self.assertTrue(check_results(needs, "false"))
 
     def test_evidence_names_both_revisions_even_when_a_required_job_is_skipped(self):
-        needs = {
-            "scripts": {"result": "success"},
-            "changes": {"result": "success", "outputs": {
-                "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
-            "docs": {"result": "success"},
-            "formal": {"result": "success"},
-            "windows": {"result": "skipped"},
-            "windows-release": {"result": "skipped"},
-            "ubuntu": {"result": "success"},
-            "extract": {"result": "skipped"},
-        }
+        needs = pr_jobs(windows="skipped")
         script = Path(__file__).resolve().with_name("ci_policy.py")
         with tempfile.TemporaryDirectory() as temp:
             summary = Path(temp) / "summary.md"

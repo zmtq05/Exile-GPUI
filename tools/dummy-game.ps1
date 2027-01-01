@@ -10,20 +10,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RootDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RootDir)
-$folder = if ($Game -eq 'poe2') { 'Path of Exile 2' } else { 'Path of Exile' }
-$dir = Join-Path $RootDir $folder
-$exe = Join-Path $dir 'PathOfExile_x64_KG.exe'
+. "$PSScriptRoot/dummy-game-path.ps1"
+$exe = Get-DummyGamePath -Game $Game -RootDir $RootDir -NoLaunch:$NoLaunch
+if (-not $exe) { return }
+$dir = Split-Path -Parent $exe
 $log = Join-Path $dir 'logs\KakaoClient.txt'
-
-if (-not $NoLaunch) {
-    $prefix = $RootDir.TrimEnd('\') + '\'
-    foreach ($p in Get-Process -Name PathOfExile_KG,PathOfExile_x64_KG -ErrorAction SilentlyContinue) {
-        if (-not $p.Path -or -not $p.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-            Write-Warning "실제 게임이 실행 중이거나 경로를 확인할 수 없습니다 (PID $($p.Id)). 더미 실행을 중단합니다."
-            return
-        }
-    }
-}
 
 # 사용자 지정 경로가 실제 설치 폴더와 겹쳐도 기존 게임을 덮어쓰거나 실행하지 않는다.
 $existing = Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue

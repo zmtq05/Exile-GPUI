@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tomllib
 
+from git_changes import git_changes
+
 
 with Path(__file__).with_suffix(".toml").open("rb") as source:
     sections = tomllib.load(source)
@@ -101,18 +103,12 @@ def find_drift(
 
 
 def changed_files_from_git(repo_root: Path, base: str) -> list[str] | None:
-    diff = subprocess.run(
-        ["git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--"],
-        cwd=repo_root,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if diff.returncode != 0:
+    changes = git_changes(base, cwd=repo_root, stderr=subprocess.PIPE)
+    if changes is None:
         return None
-    fields = iter(diff.stdout.split(b"\0")[:-1])
     return [
         path.decode("utf-8", errors="replace")
-        for status, path in zip(fields, fields, strict=True)
+        for status, path in changes
         if status != b"D" or not path.startswith(b".agents/skills/")
     ]
 

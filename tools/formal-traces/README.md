@@ -1,6 +1,6 @@
 # Rust 실행 결과를 TLC로 검증하기
 
-저장소 루트에서 Java 21, Python 3.11 이상, Cargo로 실행한다. `TLA2TOOLS`가 없으면 러너가 `tools/check-formal-models.sh`에 고정된 JAR을 내려받는다. 두 경로 모두 같은 SHA-256으로 확인한다. 아래 세 명령은 차례로 전체 재생, 변조 검사를 포함한 전체 재생, 로그 모델만의 변조 포함 재생이다.
+저장소 루트에서 Java 21, Python 3.11 이상, Cargo로 실행한다. `TLA2TOOLS`가 없으면 [지정한 주소](../tlc/tla2tools.pin)에서 JAR을 내려받는다. 두 경우 모두 임시 복사본의 SHA-256을 확인한다. 모델 검사와 재생은 [같은 Java·TLC 옵션](../tlc/tlc.args)을 쓴다. 아래 세 명령은 차례로 전체 재생, 변조 검사를 포함한 전체 재생, 로그 모델만의 변조 포함 재생이다.
 
 ```sh
 bash tools/formal-traces/run.sh
@@ -92,6 +92,8 @@ Rust가 시나리오별로 동작 이름 `op`, 입력 `arg`, 공개 API로 관�
 | [verify-omni-menu-paste](../../crates/core/tests/formal_traces/verify_omni_menu_paste.rs) | `item` | `covered_widget` | `search_reopened` | `deadline_retry` | `failed_watch` |
 
 ## 검사가 놓치는 입력을 찾는 방법
+
+Rust 재생을 시작하기 전에 각 모델의 설정에서 아래 세 속성을 모두 검사하는지 확인한다. 하나라도 빠지면 러너가 해당 모델과 빠진 속성 이름을 출력하고 멈춘다.
 
 - `ModelStepAllowed`가 각 후보 전이를 원본의 `Next`로 검사한다. 환경 전이도 대상이다. 허용되지 않은 분기가 하나라도 있으면 반례를 남긴다. 원본의 값이 그대로인 입력도 사건 번호가 바뀌므로 검사를 통과해야 한다.
 - 기본 실행에서도 `ObservationIsChecked`가 소비하는 사건과 순서를 다시 확인한다. 각 `after`의 가장 안쪽 값 하나만 바꾼 관측을 만든다. 불리언은 뒤집고 정수는 1만큼 바꾸며 문자열에는 접미사를 붙인다. 하나라도 같은 전이에서 받아들이면 실패한다. 다른 워커 결과가 허용하는 관측까지 거부하지 않도록 전이 전후 상태를 고정한다.

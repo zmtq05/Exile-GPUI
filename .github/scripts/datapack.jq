@@ -1,3 +1,6 @@
+def published_pack($game):
+  [.packs[] | select(.game == $game)] | max_by(.format_version);
+
 def league($game):
   split(".") | map(tonumber) | if $game == "poe2" then .[:3] else .[:2] end;
 
