@@ -818,17 +818,17 @@ mod tests {
         let mut templates = TemplateCache::default();
         let old_read = update(1, "옛 캐시");
         let new_calibration = update(2, "새 보정");
-        assert_eq!(
-            revision.apply(new_calibration, &mut templates).unwrap()[0].text,
-            "새 보정"
-        );
+        let (_, notices) = revision.apply(new_calibration, &mut templates).unwrap();
+        assert_eq!(notices[0].text, "새 보정");
         assert!(revision.apply(old_read, &mut templates).is_none());
         assert!(revision.apply(update(2, "중복"), &mut templates).is_none());
         assert!(templates.0.contains_key("새 보정"));
         assert!(!templates.0.contains_key("옛 캐시"));
         let mut silent = update(3, "알림 없음");
         silent.notices.clear();
-        assert!(revision.apply(silent, &mut templates).unwrap().is_empty());
+        let (previous, notices) = revision.apply(silent, &mut templates).unwrap();
+        assert!(previous.0.contains_key("새 보정"));
+        assert!(notices.is_empty());
         assert!(templates.0.contains_key("알림 없음"));
     }
 }

@@ -217,10 +217,14 @@ impl Coordinator {
         cx: &mut AsyncApp,
         update: omni::TemplateUpdate,
     ) -> bool {
-        let Some(notices) = self.templates.apply(update) else {
+        let cache = &mut self.templates.cache;
+        let Some((previous, notices)) = self.templates.revision.apply(update, cache) else {
             return false;
         };
-        if matches!(self.calibration.phase, CalibrationPhase::Testing(_)) {
+        if let CalibrationPhase::Testing(request) = &self.calibration.phase
+            && let Some(context) = &request.context
+            && !cache.same_detection(&previous, &request.target.id, context)
+        {
             self.calibration.phase.cancel_capture();
         }
         for notice in notices {
@@ -228,7 +232,7 @@ impl Coordinator {
         }
         if let Some((_, settings)) = self.settings_door.open.as_ref() {
             let _ = settings.handle().update(cx, |view, _, cx| {
-                view.clear_calibration_test(cx);
+                view.revalidate_calibration_test(&previous, cache, cx);
             });
         }
         true
@@ -675,13 +679,56 @@ mod tests {
     }
 
     #[cfg(windows)]
+    fn open_settings(
+        app: &mut gpui::TestAppContext,
+        c: &mut Coordinator,
+    ) -> gpui::Entity<crate::ui::settings_window::SettingsWindow> {
+        use crate::app::settings_door::OpenSettings;
+
+        let settings = OpenSettings::test_open(app, c.settings_store.clone(), c.model.clone());
+        let view = settings.handle().root(app).unwrap();
+        c.settings_door.open = Some((1, settings));
+        view
+    }
+
+    #[cfg(windows)]
+    fn take_test_result(
+        app: &mut gpui::TestAppContext,
+        view: &gpui::Entity<crate::ui::settings_window::SettingsWindow>,
+    ) -> bool {
+        use std::{cell::Cell, rc::Rc};
+
+        let notified = Rc::new(Cell::new(false));
+        let _observer = app.update(|cx| {
+            let flag = notified.clone();
+            cx.observe(view, move |_, _| flag.set(true))
+        });
+        view.update(app, |view, cx| view.clear_calibration_test(cx));
+        notified.get()
+    }
+
+    #[cfg(windows)]
     #[gpui::test]
     fn a_template_update_invalidates_only_tests_of_the_previous_image(
         app: &mut gpui::TestAppContext,
     ) {
+        use exile_core::{
+            detect::{CalibrationEntry, Image},
+            state::RectJson,
+        };
+
         let mut c = crate::app::coordinator::user_window_tests::coordinator(app);
+        let view = open_settings(app, &mut c);
         let mut cx = app.to_async();
+        let home = tempfile::tempdir().unwrap();
+        let store = omni::TemplateStore::new(home.path().into());
         let generation = c.foreground_epoch.current();
+        let context = CaptureContext {
+            method: CaptureMethod::GraphicsCapture,
+            client_size: (800, 600),
+            hdr: false,
+            scale: 1.,
+        };
         let request = |id| CalibrationCapture {
             id,
             generation,
@@ -689,59 +736,76 @@ mod tests {
                 id: "vendor".into(),
                 name: "상인".into(),
             },
-            context: Some(CaptureContext {
-                method: CaptureMethod::GraphicsCapture,
-                client_size: (800, 600),
-                hdr: false,
-                scale: 1.,
-            }),
+            context: Some(context.clone()),
         };
-        let stale = c.templates.store.reload_templates();
-        let current = c.templates.store.reload_templates();
-        c.calibration.phase = CalibrationPhase::Testing(request(1));
-        assert!(c.apply_templates(&mut cx, current));
-        let Some(CalibrationPhase::Testing(reply)) = c.calibration.phase.take_reply(1, generation)
-        else {
-            panic!()
+        let save = |id: &str, x, pixel| {
+            store
+                .save(
+                    CalibrationEntry {
+                        id: id.into(),
+                        rect: RectJson {
+                            x,
+                            y: 0,
+                            width: 1,
+                            height: 1,
+                        },
+                        context: context.clone(),
+                        saved_at: "2026-11-17T01:02:03Z".into(),
+                    },
+                    &Image::new(1, 1, vec![pixel, 0, 0, 255]).unwrap(),
+                )
+                .unwrap()
         };
-        assert!(reply.context.is_none());
-        assert!(c.calibration.phase.take_reply(1, generation).is_none());
+        let stale = store.reload_templates();
+        assert!(c.apply_templates(&mut cx, save("vendor", 0, 1)));
+        view.update(app, |view, cx| {
+            view.update_search_calibration(
+                &c.search,
+                &c.templates.cache,
+                true,
+                true,
+                Some(&context),
+                cx,
+            );
+        });
+        for (id, update, applied, valid) in [
+            (1, store.reload_templates(), true, true),
+            (2, stale, false, true),
+            (3, save("other", 0, 2), true, true),
+            (4, save("vendor", 0, 2), true, false),
+            (5, save("vendor", 1, 2), true, false),
+            (6, store.reload_templates(), true, true),
+        ] {
+            view.update(app, |view, cx| {
+                view.set_calibration_test("vendor".into(), CalibrationTestResult::Found, cx);
+            });
+            c.calibration.phase = CalibrationPhase::Testing(request(id));
+            assert_eq!(c.apply_templates(&mut cx, update), applied);
+            assert_eq!(take_test_result(app, &view), valid, "표시된 결과 {id}");
+            let Some(CalibrationPhase::Testing(reply)) =
+                c.calibration.phase.take_reply(id, generation)
+            else {
+                panic!()
+            };
+            assert_eq!(reply.context.is_some(), valid, "검사 {id}");
+            assert!(c.calibration.phase.take_reply(id, generation).is_none());
+        }
 
-        c.calibration.phase = CalibrationPhase::Testing(request(2));
-        assert!(!c.apply_templates(&mut cx, stale));
+        c.calibration.phase = CalibrationPhase::Capturing(request(7));
+        assert!(c.apply_templates(&mut cx, save("vendor", 1, 3)));
         assert!(matches!(
-            c.calibration.phase.take_reply(2, generation),
-            Some(CalibrationPhase::Testing(reply)) if reply.context.is_some()
-        ));
-
-        c.calibration.phase = CalibrationPhase::Capturing(request(3));
-        let next = c.templates.store.reload_templates();
-        assert!(c.apply_templates(&mut cx, next));
-        assert!(matches!(
-            c.calibration.phase.take_reply(3, generation),
+            c.calibration.phase.take_reply(7, generation),
             Some(CalibrationPhase::Capturing(_))
         ));
     }
 
     #[cfg(windows)]
     #[gpui::test]
-    async fn only_applied_templates_clear_the_previous_calibration_test(
+    async fn only_applied_templates_clear_a_test_without_a_matching_context(
         app: &mut gpui::TestAppContext,
     ) {
-        use crate::app::{
-            coordinator::user_window_tests::coordinator, settings_door::OpenSettings,
-        };
-        use std::{cell::Cell, rc::Rc};
-
-        let mut c = coordinator(app);
-        let settings = OpenSettings::test_open(app, c.settings_store.clone(), c.model.clone());
-        let view = settings.handle().root(app).unwrap();
-        c.settings_door.open = Some((1, settings));
-        let notified = Rc::new(Cell::new(false));
-        let _observer = app.update(|cx| {
-            let flag = notified.clone();
-            cx.observe(&view, move |_, _| flag.set(true))
-        });
+        let mut c = crate::app::coordinator::user_window_tests::coordinator(app);
+        let view = open_settings(app, &mut c);
         let saved = |result| MenuInput::CalibrationSaved {
             id: 7,
             name: "vendor".into(),
@@ -768,9 +832,7 @@ mod tests {
             c.drain_inputs(&mut app.to_async(), None, &mut refresh, &mut false)
                 .await;
             assert_eq!(refresh, was_pending || applied);
-            notified.set(false);
-            view.update(app, |view, cx| view.clear_calibration_test(cx));
-            assert_eq!(notified.get(), !applied);
+            assert_eq!(take_test_result(app, &view), !applied);
         }
     }
 

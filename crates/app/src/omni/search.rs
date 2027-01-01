@@ -99,6 +99,17 @@ impl TemplateCache {
             .find(|template| template.entry.is_valid(context))
     }
 
+    pub(crate) fn same_detection(
+        &self,
+        previous: &Self,
+        id: &str,
+        context: &CaptureContext,
+    ) -> bool {
+        self.get_for(id, context)
+            .zip(previous.get_for(id, context))
+            .is_some_and(|(new, old)| new.entry.rect == old.entry.rect && new.image == old.image)
+    }
+
     pub(super) fn has_entries(&self, id: &str) -> bool {
         self.0.get(id).is_some_and(|entries| !entries.is_empty())
     }
@@ -188,13 +199,13 @@ impl TemplateRevision {
         &mut self,
         update: TemplateUpdate,
         templates: &mut TemplateCache,
-    ) -> Option<Vec<UiNotice>> {
+    ) -> Option<(TemplateCache, Vec<UiNotice>)> {
         if update.revision <= self.0 {
             return None;
         }
         self.0 = update.revision;
-        *templates = update.templates;
-        Some(update.notices)
+        let previous = std::mem::replace(templates, update.templates);
+        Some((previous, update.notices))
     }
 }
 

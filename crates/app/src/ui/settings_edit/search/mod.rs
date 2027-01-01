@@ -1144,6 +1144,23 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    pub(crate) fn revalidate_calibration_test(
+        &mut self,
+        previous: &TemplateCache,
+        current: &TemplateCache,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((id, _)) = &self.search.calibration_test
+            && self
+                .search
+                .calibration_context
+                .as_ref()
+                .is_none_or(|context| !current.same_detection(previous, id, context))
+        {
+            self.clear_calibration_test(cx);
+        }
+    }
+
     pub fn clear_calibration_test(&mut self, cx: &mut Context<Self>) {
         if self.search.calibration_test.take().is_some() {
             cx.notify();

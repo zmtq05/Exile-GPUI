@@ -146,12 +146,6 @@ struct TemplateState {
     revision: TemplateRevision,
 }
 
-impl TemplateState {
-    fn apply(&mut self, update: omni::TemplateUpdate) -> Option<Vec<crate::session::UiNotice>> {
-        self.revision.apply(update, &mut self.cache)
-    }
-}
-
 struct NoticeChannel {
     tx: async_channel::Sender<PublishedNotice>,
     rx: async_channel::Receiver<PublishedNotice>,
