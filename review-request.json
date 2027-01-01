@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "ac639853b375f582ae4203796b4beaa9",
-  "pr_number": 479,
-  "head_sha": "e4b6b0dabc7831fb0cc25222817dc0f4db2e0199",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e4b6b0d`\n\n새 지적은 없습니다.",
+  "request_id": "fbbfc94569b27d0bccd5e393850fc001",
+  "pr_number": 475,
+  "head_sha": "00e0644e22ec961c0c5ca35ea718b75d5dba9a82",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `00e0644`\n\n이전 P3 지적 1건이 남아 있습니다. 목록 추가 취소 시 숫자 서식 복원 문제는 해결됐습니다. 다만 저장 오류 메시지가 편집 후 뒤늦게 나타나거나 커지면 이미 화면 하단에 있던 커서를 다시 노출하지 않아 가려질 수 있습니다. 새 지적은 없습니다.",
   "comments": []
 }
