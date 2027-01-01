@@ -506,15 +506,14 @@ impl Render for GemCutView {
             }))
             .when(set.groups.is_empty(), |body| {
                 if self.only_eligible && set.has_candidates_of_kind {
-                    body.child(widgets::empty_state("필터에 맞는 젬 없음", theme, scale))
-                        .child(
-                            div().flex().flex_shrink_0().justify_center().child(
-                                widgets::button(
-                                    "모두 보기",
-                                    widgets::ButtonKind::Normal,
-                                    theme,
-                                    scale,
-                                )
+                    body.child(widgets::empty_state(
+                        widgets::empty_label!("필터에 맞는 젬 없음"),
+                        theme,
+                        scale,
+                    ))
+                    .child(
+                        div().flex().flex_shrink_0().justify_center().child(
+                            widgets::button("모두 보기", widgets::ButtonKind::Normal, theme, scale)
                                 .debug_selector(|| "gem-cut-show-all".into())
                                 .pressable(
                                     "show-all",
@@ -523,16 +522,20 @@ impl Render for GemCutView {
                                         view.update_gems(None, cx);
                                     }),
                                 ),
-                            ),
-                        )
+                        ),
+                    )
                 } else {
-                    body.child(widgets::empty_state("이 종류의 젬 없음", theme, scale))
+                    body.child(widgets::empty_state(
+                        widgets::empty_label!("이 종류의 젬 없음"),
+                        theme,
+                        scale,
+                    ))
                 }
             })
         } else {
             body.child(widgets::empty_state_with_hint(
-                "PoB 스킬 세트 없음",
-                "설정 > 액트 가이드 > 슬롯에서 PoB를 가져오세요",
+                widgets::empty_label!("PoB 스킬 세트 없음"),
+                widgets::overlay_line!("설정 > 액트 가이드 > 슬롯에서 PoB를 가져오세요"),
                 theme,
                 scale,
             ))
@@ -555,11 +558,7 @@ impl Render for GemCutView {
             "gem-cut",
             widgets::OverlayScrollbar::Overlay,
         )
-        .padding(
-            theme::TITLE_INSET,
-            theme::PANEL_PADDING_Y,
-            theme::PANEL_PADDING_Y,
-        )
+        .align_to_title(0., theme::PANEL_PADDING_Y, theme::PANEL_PADDING_Y)
         .gap(6.);
         if has_top {
             scroll_body = scroll_body.top(

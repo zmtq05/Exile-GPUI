@@ -95,7 +95,7 @@ const STAT_ROW_HEIGHT: f32 = 24.;
 /// 네 자리 정수와 소수 한 자리, Q20 열과의 간격을 포함한 폭.
 const STAT_VALUE_WIDTH: f32 = 62.;
 /// 정보·옵션·설명·링크 줄의 좌우 안쪽 여백.
-const ROW_PADDING_X: f32 = theme::TITLE_INSET - theme::PADDING;
+const ROW_PADDING_X: f32 = 7.;
 /// 줄바꿈된 옵션 글의 줄 높이. 한 줄짜리 옵션은 위아래 여백을 더해 정보 칸 줄과 같은 높이다.
 const MOD_LINE_HEIGHT: f32 = 16.;
 const MOD_PAD_Y: f32 = (STAT_ROW_HEIGHT - MOD_LINE_HEIGHT) / 2.;
@@ -210,7 +210,7 @@ impl ItemMenuWindow {
         let scale = f32::from(theme.font_size) / theme::FONT_SIZE;
         // 창 테두리, 패널 안쪽 여백, 줄 좌우 여백을 뺀 글자 폭. 옵션 줄은 종류 칸과 간격도 뺀다.
         let note_width =
-            width as f32 - 2. * theme::BORDER_WIDTH - 2. * (theme::PADDING + ROW_PADDING_X) * scale;
+            width as f32 - 2. * theme::BORDER_WIDTH - 2. * widgets::TITLE_INSET * scale;
         let mod_width = note_width - (MOD_BADGE_WIDTH + MOD_GAP) * scale;
         let mut wrapper = cx
             .text_system()
@@ -568,8 +568,8 @@ impl Render for ItemMenuWindow {
                 "item-menu",
                 widgets::OverlayScrollbar::InGutter,
             )
-            .padding(
-                theme::PADDING,
+            .align_to_title(
+                ROW_PADDING_X,
                 theme::PANEL_PADDING_Y,
                 theme::PANEL_PADDING_Y,
             ),

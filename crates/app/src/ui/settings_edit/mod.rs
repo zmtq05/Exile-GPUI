@@ -1,12 +1,10 @@
 use exile_core::game::Game;
-use exile_core::settings::{Feature, SettingKey};
-use gpui::{
-    Context, Div, SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, size,
-};
+use exile_core::settings::{Feature, OverlayKind, SettingKey};
+use gpui::{App, Div, SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, size};
 
 use super::{SettingsSection, SettingsWindow};
 use crate::ui::theme::{self, Theme};
-use crate::ui::widgets;
+use crate::ui::widgets::{self, Hinted as _};
 
 use SettingKey::*;
 
@@ -174,16 +172,15 @@ enum SettingHint {
     Keys(&'static [&'static [crate::copy::hotkey::HintPart<'static>]]),
 }
 
-impl gpui::Render for SettingHint {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl widgets::HoverHint for SettingHint {
+    const OVERLAY: Option<OverlayKind> = None;
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
         const MAX_WIDTH: f32 = 280.;
         match self {
-            Self::Text(text) => widgets::text_tooltip(text, MAX_WIDTH, theme, window),
-            Self::Keys(rows) => widgets::panel(theme, scale)
-                .font(theme.font())
-                .text_size(theme.px(theme::TEXT_SUB, scale))
+            Self::Text(text) => widgets::text_hint(panel, text, MAX_WIDTH, theme, window),
+            Self::Keys(rows) => panel
                 .w(theme.px(MAX_WIDTH, scale))
                 .flex()
                 .flex_col()
@@ -351,7 +348,7 @@ fn hint_label(
                 .pb(theme::border_width(scale))
                 .child(content)
                 .child(dashed_underline(label, theme, scale))
-                .tooltip(move |_, cx| cx.new(|_| hint).into()),
+                .hover_hint(move |_| hint),
         )
     } else {
         row.child(content)
@@ -360,7 +357,7 @@ fn hint_label(
 
 /// 이름이 없는 줄에서는 그 줄의 단추가 설명을 보인다.
 pub(super) fn with_help(button: Stateful<Div>, help: &'static str) -> Stateful<Div> {
-    button.tooltip(move |_, cx| cx.new(|_| SettingHint::Text(help)).into())
+    button.hover_hint(move |_| SettingHint::Text(help))
 }
 
 pub(super) fn issue(theme: &Theme, message: SharedString, warning: bool) -> Div {

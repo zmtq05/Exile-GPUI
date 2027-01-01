@@ -444,11 +444,7 @@ impl Render for GemLinksView {
         };
         let mut scroll_body =
             widgets::OverlayScroll::new(body, &self.scroll, "gem-links", scrollbar)
-                .padding(
-                    theme::TITLE_INSET,
-                    theme::PANEL_PADDING_Y,
-                    theme::PANEL_PADDING_Y,
-                )
+                .align_to_title(0., theme::PANEL_PADDING_Y, theme::PANEL_PADDING_Y)
                 .gap(6.);
         if let Some(tabs) = (self.sets.len() >= 2).then(|| self.tabs(theme, scale, cx)) {
             scroll_body = scroll_body.top(div().child(tabs));

@@ -1,4 +1,4 @@
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{Hinted as _, Pressable as _};
 use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{
     rc::Rc,
@@ -14,8 +14,8 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, FontWeight, IntoElement, MouseButton, ObjectFit, Render, RenderImage, Rgba,
-    SharedString, Window, WindowId, div, img, prelude::*, px, relative,
+    App, AsyncApp, Context, Div, FontWeight, IntoElement, MouseButton, ObjectFit, Render,
+    RenderImage, Rgba, SharedString, Window, WindowId, div, img, prelude::*, px, relative,
 };
 
 use super::theme::{self, Theme};
@@ -154,16 +154,13 @@ impl Snapshot {
 
 struct PoelabHint(gpui::Entity<LabView>);
 
-impl Render for PoelabHint {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Lab);
+impl widgets::HoverHint for PoelabHint {
+    const OVERLAY: Option<OverlayKind> = Some(OverlayKind::Lab);
+
+    fn render_hint(&self, panel: Div, _: &Theme, _: &mut Window, cx: &mut App) -> Div {
         let label = self.0.read(cx).snapshot.poelab_label();
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
-        widgets::panel(theme, scale)
-            .font(theme.font())
+        panel
             .debug_selector(move || format!("lab-poelab-hint:{label}"))
-            .text_size(theme.px(theme::TEXT_SUB, scale))
             .whitespace_nowrap()
             .child(label)
     }
@@ -240,7 +237,10 @@ impl Render for LabView {
                         .line_height(theme.px(17., dpi))
                         .text_color(theme.colors.muted_text)
                         .child(crate::ui::keep_all::keep_all(
-                            "Poelab에서 배치 그림과 추적 자료를 복사하면 가져옵니다",
+                            widgets::overlay_line!(
+                                "Poelab에서 배치 그림과 추적 자료를 복사하면 가져옵니다"
+                            )
+                            .text(),
                         )),
                 )
                 .child(
@@ -268,7 +268,9 @@ impl Render for LabView {
                 );
         }
         if let Some(token) = self.snapshot.pending_token {
-            const WARNING: &str = "그림만 저장하면 기존 위치 추적 자료가 삭제됩니다";
+            const WARNING: &str =
+                widgets::OverlayLine::new("그림만 저장하면 기존 위치 추적 자료가 삭제됩니다")
+                    .text();
             let span = WARNING.chars().count() as f32 * theme::TEXT_SUB;
             let max_font = (self.physical_width as f32 * theme::FONT_SIZE / span) as u8;
             let theme = &Theme {
@@ -544,9 +546,9 @@ impl Render for LabView {
                     )
                     .role(gpui::Role::Button)
                     .aria_label(self.snapshot.poelab_label())
-                    .tooltip({
+                    .hover_hint({
                         let lab = cx.entity();
-                        move |_, cx| cx.new(|_| PoelabHint(lab.clone())).into()
+                        move |_| PoelabHint(lab.clone())
                     }),
             )
     }

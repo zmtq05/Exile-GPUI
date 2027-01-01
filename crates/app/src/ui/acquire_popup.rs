@@ -207,7 +207,11 @@ impl Render for AcquireView {
             .w_full()
             .flex_shrink_0()
             .when(total == 0, |body| {
-                body.child(widgets::empty_state("획득 목록 없음", theme, scale))
+                body.child(widgets::empty_state(
+                    widgets::empty_label!("획득 목록 없음"),
+                    theme,
+                    scale,
+                ))
             });
         for (i, label) in self.labels.iter().enumerate() {
             if i > 0 {
@@ -285,7 +289,7 @@ impl Render for AcquireView {
             "acquire",
             widgets::OverlayScrollbar::InGutter,
         )
-        .padding(theme::TITLE_INSET - ROW_INSET, 6., 8.)
+        .align_to_title(ROW_INSET, 6., 8.)
         .gap(6.);
         if let Some(summary) = self.attribute_summary.clone() {
             scroll_body = scroll_body.top(

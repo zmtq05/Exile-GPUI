@@ -17,8 +17,7 @@ pub fn menu_width(font_size: u8, client_width: u32) -> u32 {
 
 const ROW_HEIGHT: f32 = 34.;
 const CONTEXT_HEIGHT: f32 = 40.;
-const LIST_PADDING_X: f32 = 8.;
-const ROW_PADDING_X: f32 = theme::TITLE_INSET - LIST_PADDING_X;
+const ROW_PADDING_X: f32 = 6.;
 const CONTEXT_MARGIN_TOP: f32 = 12. - theme::PANEL_PADDING_Y;
 const CONTEXT_MARGIN_BOTTOM: f32 = 8. + theme::PANEL_PADDING_Y;
 const HINTS_HEIGHT: f32 = 34.;
@@ -432,7 +431,11 @@ impl Render for SearchMenu {
                 footer
                     .py_0()
                     .h(theme.px(height, scale))
-                    .px(theme.px(if narrow { 6. } else { theme::TITLE_INSET }, scale))
+                    .px(if narrow {
+                        theme.px(6., scale)
+                    } else {
+                        widgets::title_inset(0., theme, scale)
+                    })
                     .child(
                         widgets::input_hint(None, pairs, theme, scale)
                             .debug_selector(|| "search-menu-hint".into()),
@@ -454,8 +457,8 @@ impl Render for SearchMenu {
             widgets::OverlayScrollbar::InGutter,
         )
         .top(context_bar)
-        .padding(
-            LIST_PADDING_X,
+        .align_to_title(
+            ROW_PADDING_X,
             theme::PANEL_PADDING_Y,
             theme::PANEL_PADDING_Y,
         );

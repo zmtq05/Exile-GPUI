@@ -12,7 +12,7 @@ use super::{SearchSection, issue_level};
 use crate::copy::action;
 use crate::session::NoticeLevel;
 use crate::ui::theme;
-use crate::ui::widgets::{self, ButtonKind};
+use crate::ui::widgets::{self, ButtonKind, Hinted as _};
 
 type Areas<'a> = [(usize, &'a AreaEntry)];
 
@@ -313,9 +313,8 @@ impl SearchSection<'_, '_> {
             .id(id.clone())
             .debug_selector(move || id)
             .when(!known, |chip| {
-                chip.tooltip(|_, cx| {
-                    cx.new(|_| SettingHint::Text("데이터 팩에 없는 지역이라 조건이 맞지 않습니다."))
-                        .into()
+                chip.hover_hint(|_| {
+                    SettingHint::Text("데이터 팩에 없는 지역이라 조건이 맞지 않습니다.")
                 })
             })
     }

@@ -15,7 +15,8 @@ use super::{
     widgets::{self, ButtonKind},
 };
 
-const EMPTY_HINT: &str = "PoB 코드를 복사한 뒤 붙여넣으세요";
+const EMPTY_HINT: widgets::OverlayLine =
+    widgets::OverlayLine::new("PoB 코드를 복사한 뒤 붙여넣으세요");
 const ADD_BLANK: &str = "새 슬롯";
 const ADD_POB: &str = "PoB 붙여넣어 슬롯 추가";
 const ADDING: &str = "붙여넣는 중…";
@@ -23,8 +24,7 @@ const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
 
 const WIDTH: u32 = 300;
-const LIST_PADDING_X: f32 = 8.;
-const ROW_PADDING_X: f32 = theme::TITLE_INSET - LIST_PADDING_X;
+const ROW_PADDING_X: f32 = 6.;
 const LIST_PADDING_Y: f32 = 4.;
 const ROW_PADDING_Y: f32 = 5.;
 const ROW_GAP: f32 = 2.;
@@ -145,7 +145,7 @@ impl Render for GuideSelect {
             .gap(theme.px(ROW_GAP, scale))
             .when(rows.is_empty(), |list| {
                 list.child(widgets::empty_state_with_hint(
-                    "저장된 슬롯 없음",
+                    widgets::empty_label!("저장된 슬롯 없음"),
                     EMPTY_HINT,
                     theme,
                     scale,
@@ -168,7 +168,7 @@ impl Render for GuideSelect {
                 "guide-select",
                 widgets::OverlayScrollbar::InGutter,
             )
-            .padding(LIST_PADDING_X, LIST_PADDING_Y, LIST_PADDING_Y),
+            .align_to_title(ROW_PADDING_X, LIST_PADDING_Y, LIST_PADDING_Y),
         );
         let enabled = !importing && !full;
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
@@ -205,7 +205,7 @@ impl Render for GuideSelect {
         };
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
-                .px(theme.px(LIST_PADDING_X, scale))
+                .px(widgets::title_inset(ROW_PADDING_X, theme, scale))
                 .pb(theme.px(8., scale))
                 .flex_col()
                 .items_stretch()

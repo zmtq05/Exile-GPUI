@@ -1,14 +1,14 @@
 use crate::ui::settings_window::finder_routes::shown_in_game;
 use crate::ui::settings_window::{ButtonPress, page_hold::PageHold, undo::TextList};
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{Hinted as _, Pressable as _};
 use exile_core::game::Game;
 use exile_core::notepad::hex_label;
 use exile_core::rune_ninja::parse_hex_rgb;
 use exile_core::settings::{
-    Feature, FieldError, HotkeyTarget, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey,
-    SettingKey::*, VendorAlert as VendorAlertMode, binding_label,
+    Feature, FieldError, HotkeyTarget, OverlayKind, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP,
+    SettingKey, SettingKey::*, VendorAlert as VendorAlertMode, binding_label,
 };
-use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
+use gpui::{App, Context, Div, SharedString, Stateful, Window, div, prelude::*};
 
 use super::{
     super::{
@@ -43,12 +43,12 @@ pub(super) enum KeyBox {
 
 struct KeyTooltip(String);
 
-impl Render for KeyTooltip {
-    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
+impl widgets::HoverHint for KeyTooltip {
+    const OVERLAY: Option<OverlayKind> = None;
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
         let scale = window.scale_factor();
-        widgets::panel(theme, scale)
-            .font(theme.font())
+        panel
             .debug_selector(|| "settings-key-tooltip".into())
             .child(widgets::key_combo(&self.0, theme, scale))
     }
@@ -888,7 +888,7 @@ impl SettingsWindow {
             .child(face)
             .when_some(
                 label.filter(|key| recording.is_none() && key.contains('+')),
-                |value, key| value.tooltip(move |_, cx| cx.new(|_| KeyTooltip(key.clone())).into()),
+                |value, key| value.hover_hint(move |_| KeyTooltip(key.clone())),
             );
         let button = row
             .child(value)

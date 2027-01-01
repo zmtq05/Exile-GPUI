@@ -202,7 +202,7 @@ impl Render for PobNotesView {
                 feature::POB_NOTES,
                 widgets::CloseAction::new("pob-notes-toggle", cx.listener(toggle)),
             );
-            let padding = theme.px(theme::TITLE_INSET - LINE_INSET, scale);
+            let padding = widgets::title_inset(LINE_INSET, theme, scale);
             let list = div()
                 .id("pob-notes-body")
                 .size_full()

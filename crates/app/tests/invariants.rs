@@ -498,6 +498,8 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
+        // tooltip: `Hinted`
+        ("crates/app/src/ui/widgets/hover_hint.rs".to_string(), 1),
         // on_click: `Pressable`과 커서 없는 모달 배경 막
         ("crates/app/src/ui/widgets/interaction.rs".to_string(), 1),
         ("crates/app/src/ui/widgets/modal.rs".to_string(), 1),
@@ -506,7 +508,7 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     ];
     assert_eq!(
         found, expected,
-        "only overlay::open_hidden, the on_click owners above, widgets::{{scroll_area_bare, tab_strip, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden, the tooltip and on_click owners above, widgets::{{scroll_area_bare, tab_strip, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 
@@ -1278,6 +1280,32 @@ fn settings_rows_explain_themselves_in_tooltips() {
             "settings_window/sections.rs: 60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다.",
         ]
     );
+}
+
+fn unfinished_help(source: &str) -> Vec<String> {
+    static HELP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r#"(?:\b(?:Some|Text|with_help)\(\s*(?:\w+,\s*)?|const \w*HELP\w*: &str\s*=\s*)"#,
+            r#""([^"]*(?:니다|세요))""#
+        ))
+        .unwrap()
+    });
+    HELP.captures_iter(source)
+        .map(|found| found[1].to_owned())
+        .collect()
+}
+
+#[test]
+fn settings_help_ends_with_a_period() {
+    assert_eq!(
+        unfinished_help(
+            r#"Some("바뀝니다") SettingHint::Text("고르세요.") const A_HELP: &str = "켭니다"; with_help(row, "끕니다")"#
+        ),
+        ["바뀝니다", "켭니다", "끕니다"]
+    );
+    for (file, source) in settings_sources() {
+        assert_eq!(unfinished_help(&source), Vec::<String>::new(), "{file}");
+    }
 }
 
 static ERROR_OUTLINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {

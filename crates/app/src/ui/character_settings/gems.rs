@@ -60,7 +60,7 @@ pub(crate) fn list(
     let theme = cx.global::<Theme>();
     let list = div().flex().flex_col().text_color(theme.colors.muted_text);
     let Some(plan) = session.active_plan().filter(|plan| !plan.gems.is_empty()) else {
-        return widgets::empty_state("획득할 젬 없음", theme, scale)
+        return widgets::empty_state(widgets::empty_label!("획득할 젬 없음"), theme, scale)
             .py_0()
             .text_left()
             .text_color(theme.colors.muted_text);
@@ -71,7 +71,7 @@ pub(crate) fn list(
         .filter(|gem| !unacquired_only || !gem.acquired)
         .peekable();
     if visible.peek().is_none() {
-        return widgets::empty_state(status::NONE, theme, scale)
+        return widgets::empty_state(widgets::empty_label!(status::NONE), theme, scale)
             .py_0()
             .text_left()
             .debug_selector(|| "character-gems-unacquired-empty".into());

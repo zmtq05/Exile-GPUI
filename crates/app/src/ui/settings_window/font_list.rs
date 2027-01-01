@@ -128,7 +128,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let row_height = theme.px(30., scale);
         let list = if self.filtered_fonts.is_empty() {
-            widgets::empty_state(status::NO_RESULTS, theme, scale)
+            widgets::empty_state(widgets::empty_label!(status::NO_RESULTS), theme, scale)
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {

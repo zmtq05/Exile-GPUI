@@ -1,9 +1,9 @@
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{Hinted as _, Pressable as _};
 use std::time::Duration;
 
 use exile_core::game::Game;
 use exile_core::settings::OverlayKind;
-use gpui::{Context, EventEmitter, MouseButton, Task, Window, div, prelude::*};
+use gpui::{App, Context, Div, EventEmitter, MouseButton, Task, Window, div, prelude::*};
 
 use super::{
     settings_window::SettingsSection,
@@ -43,24 +43,20 @@ enum Submenu {
 
 struct SubmenuHint;
 
-impl Render for SubmenuHint {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl widgets::HoverHint for SubmenuHint {
+    const OVERLAY: Option<OverlayKind> = Some(OverlayKind::ItemMenu);
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
         let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
-        widgets::panel(theme, scale)
-            .font(theme.font())
-            .text_size(theme.px(theme::TEXT_SUB, scale))
-            .whitespace_nowrap()
-            .child(widgets::hint_pair(
-                &[
-                    widgets::HintInput::Hold(widgets::MousePart::Left),
-                    widgets::HintInput::Mouse(widgets::MousePart::Right),
-                ],
-                "하위 메뉴",
-                theme,
-                scale,
-            ))
+        panel.whitespace_nowrap().child(widgets::hint_pair(
+            &[
+                widgets::HintInput::Hold(widgets::MousePart::Left),
+                widgets::HintInput::Mouse(widgets::MousePart::Right),
+            ],
+            "하위 메뉴",
+            theme,
+            scale,
+        ))
     }
 }
 
@@ -386,7 +382,7 @@ impl Render for MenuWidget {
                             )
                             .when_some(parent_submenu, |button, submenu| {
                                 button
-                                    .tooltip(|_, cx| cx.new(|_| SubmenuHint).into())
+                                    .hover_hint(|_| SubmenuHint)
                                     .on_mouse_down(
                                         MouseButton::Right,
                                         cx.listener(move |this, _, _, cx| {

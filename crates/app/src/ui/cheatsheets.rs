@@ -1,4 +1,4 @@
-use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
+use crate::ui::widgets::{HintInput, Hinted as _, MousePart, Pressable as _};
 use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Surface, SurfaceKind, TextTarget};
 use std::{
     fs,
@@ -890,10 +890,11 @@ pub fn rank_color(rank: RewardRank, theme: &Theme) -> Rgba {
 
 struct SheetTooltip(SharedString);
 
-impl Render for SheetTooltip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
-        widgets::text_tooltip(&self.0, 320., theme, window).debug_selector({
+impl widgets::HoverHint for SheetTooltip {
+    const OVERLAY: Option<OverlayKind> = Some(OverlayKind::CheatSheet);
+
+    fn render_hint(&self, panel: Div, theme: &Theme, window: &mut Window, _: &mut App) -> Div {
+        widgets::text_hint(panel, &self.0, 320., theme, window).debug_selector({
             let full = self.0.clone();
             move || format!("cheatsheet-tooltip:{full}")
         })
@@ -1179,9 +1180,9 @@ impl Render for CheatSheetView {
                         }
                     }),
                 )
-                .tooltip({
+                .hover_hint({
                     let name = SharedString::from(sheet.name.clone());
-                    move |_, cx| cx.new(|_| SheetTooltip(name.clone())).into()
+                    move |_| SheetTooltip(name.clone())
                 })
             }));
         let open_tab = self
@@ -1306,7 +1307,7 @@ impl Render for CheatSheetView {
             .rounded(theme.radius(theme::Radius::Control, scale))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.fill_strong))
-            .tooltip(move |_, cx| cx.new(|_| SheetTooltip(summary.into())).into())
+            .hover_hint(move |_| SheetTooltip(summary.into()))
             .child(widgets::notice_icon(
                 NoticeLevel::Info,
                 theme.px(14., scale),
@@ -1463,13 +1464,26 @@ impl Render for CheatSheetView {
             .pr(theme::px(4., scale))
             .when(rows.is_empty(), |list| {
                 let (empty, hint) = if !self.search.is_blank() {
-                    (status::NO_RESULTS, "검색어나 필터를 바꾸세요")
+                    (
+                        widgets::empty_label!(status::NO_RESULTS),
+                        widgets::overlay_line!("검색어나 필터를 바꾸세요"),
+                    )
                 } else if self.high_only && trials {
-                    ("중요 항목 없음", "‘중요 항목만’을 끄세요")
+                    (
+                        widgets::empty_label!("중요 항목 없음"),
+                        widgets::overlay_line!("‘중요 항목만’을 끄세요"),
+                    )
                 } else if self.high_only {
-                    ("추천 항목 없음", "‘추천만’을 끄세요")
+                    (
+                        widgets::empty_label!("추천 항목 없음"),
+                        widgets::overlay_line!("‘추천만’을 끄세요"),
+                    )
                 } else {
-                    return list.child(widgets::empty_state("필터 결과 없음", theme, scale));
+                    return list.child(widgets::empty_state(
+                        widgets::empty_label!("필터 결과 없음"),
+                        theme,
+                        scale,
+                    ));
                 };
                 list.child(widgets::empty_state_with_hint(empty, hint, theme, scale))
             })
@@ -1493,7 +1507,7 @@ impl Render for CheatSheetView {
                 widgets::OverlayScrollbar::InGutter,
             )
             .top(top)
-            .padding(14., 10., 10.)
+            .align_to_title(0., 10., 10.)
             .gap(8.),
         );
         let has_muted = !betrayal

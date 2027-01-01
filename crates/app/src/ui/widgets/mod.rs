@@ -15,6 +15,8 @@
 //! - [`clipboard`]: 복사하고 결과를 보이는 상태(`CopyFeedback`)
 //! - [`rich_text`]: 한글 문장(`sentence`), 가이드 한 줄(`rich_line`), 줄바꿈 지우기(`single_line`)
 //! - [`interaction`]: 누를 수 있는 것(`Pressable`)
+//! - [`hover_hint`]: 툴팁(`HoverHint`, `Hinted`)
+//! - [`overlay_text`]: 컴파일할 때 확인하는 빈 목록 이름과 안내(`empty_label!`, `overlay_line!`)
 //!
 //! 색, 글자 크기, 여백, 기호는 [`super::theme`]에, 공용 문구는 `crate::copy`에 있다.
 
@@ -23,6 +25,7 @@ mod controls;
 mod disabled;
 mod hold_confirm;
 mod hold_outline;
+mod hover_hint;
 mod icons;
 mod input;
 mod input_hint;
@@ -30,6 +33,7 @@ mod interaction;
 mod key_hold;
 mod modal;
 mod notice;
+mod overlay_text;
 mod panel;
 mod popup;
 mod rich_text;
@@ -46,12 +50,14 @@ pub use panel::*;
 
 pub(crate) use clipboard::*;
 pub(crate) use disabled::{Disable, dimmed};
+pub(crate) use hover_hint::*;
 pub(crate) use icons::*;
 pub(crate) use input::*;
 pub(crate) use input_hint::*;
 pub(crate) use key_hold::KeyHolds;
 pub(crate) use modal::*;
 pub(crate) use notice::*;
+pub(crate) use overlay_text::*;
 pub(crate) use popup::*;
 pub(crate) use rich_text::*;
 pub(crate) use scroll::*;

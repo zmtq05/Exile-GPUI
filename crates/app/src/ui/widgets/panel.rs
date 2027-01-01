@@ -9,6 +9,7 @@ use super::{
     disabled::Disable,
     interaction::Pressable,
     notice::{notice_icon, notice_look},
+    overlay_text::{EmptyLabel, OverlayLine},
     scroll::{
         TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
         vertical_scrollbar_in_gutter,
@@ -29,20 +30,27 @@ fn tooltip_wrap_width(
     (text_width > width - theme.px(PADDING * 2., scale)).then_some(width)
 }
 
-pub(crate) fn text_tooltip(text: &str, max_width: f32, theme: &Theme, window: &Window) -> Div {
+pub(crate) fn text_hint(
+    panel: Div,
+    text: &str,
+    max_width: f32,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
     let scale = window.scale_factor();
     let text = keep_all(text);
-    let font_size = theme.px(TEXT_SUB, scale);
     let mut style = window.text_style();
     style.font_family = theme.font_family.clone();
     let text_width = window
         .text_system()
-        .shape_line(text.clone(), font_size, &[style.to_run(text.len())], None)
+        .shape_line(
+            text.clone(),
+            theme.px(TEXT_SUB, scale),
+            &[style.to_run(text.len())],
+            None,
+        )
         .width;
-    let panel = panel(theme, scale)
-        .font(theme.font())
-        .text_size(font_size)
-        .child(text);
+    let panel = panel.child(text);
     match tooltip_wrap_width(text_width, max_width, theme, scale) {
         Some(width) => panel.w(width),
         None => panel.whitespace_nowrap(),
@@ -68,6 +76,12 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .text_size(theme.px(FONT_SIZE, scale))
         .line_height(theme.px(LINE_HEIGHT, scale))
         .text_color(theme.colors.text)
+}
+
+pub(crate) const TITLE_INSET: f32 = 14.;
+
+pub(crate) fn title_inset(row_inset: f32, theme: &Theme, scale: f32) -> Pixels {
+    theme.px(TITLE_INSET - row_inset, scale)
 }
 
 fn header_bar(
@@ -109,7 +123,11 @@ fn header_bar(
         })
 }
 
-pub(crate) fn empty_state(text: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+pub(crate) fn empty_state(label: EmptyLabel, theme: &Theme, scale: f32) -> Div {
+    empty_status(label.text(), theme, scale)
+}
+
+pub(crate) fn empty_status(text: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     let text = text.into();
     div()
         .flex_shrink_0()
@@ -121,12 +139,12 @@ pub(crate) fn empty_state(text: impl Into<SharedString>, theme: &Theme, scale: f
 }
 
 pub(crate) fn empty_state_with_hint(
-    text: &'static str,
-    hint: &'static str,
+    label: EmptyLabel,
+    hint: OverlayLine,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    empty_state(text, theme, scale)
+    empty_state(label, theme, scale)
         .flex()
         .flex_col()
         .items_center()
@@ -136,8 +154,8 @@ pub(crate) fn empty_state_with_hint(
                 .pt(theme.px(4., scale))
                 .text_size(theme.px(TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text)
-                .debug_selector(move || hint.into())
-                .child(keep_all(hint)),
+                .debug_selector(move || hint.text().into())
+                .child(keep_all(hint.text())),
         )
 }
 
@@ -417,8 +435,12 @@ impl OverlayScroll {
         self
     }
 
-    pub(crate) fn padding(mut self, px_x: f32, py_top: f32, py_bottom: f32) -> Self {
-        self.padding = [px_x, px_x, py_top, py_bottom];
+    pub(crate) fn align_to_title(self, row_inset: f32, top: f32, bottom: f32) -> Self {
+        self.frame_padding(TITLE_INSET - row_inset, top, bottom)
+    }
+
+    pub(crate) fn frame_padding(mut self, x: f32, top: f32, bottom: f32) -> Self {
+        self.padding = [x, x, top, bottom];
         self
     }
 

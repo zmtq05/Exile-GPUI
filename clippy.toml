@@ -13,6 +13,7 @@ disallowed-methods = [
     { path = "gpui::StatefulInteractiveElement::overflow_x_scroll", reason = "세로 휠도 가로로 움직입니다. widgets/scroll.rs에 공용 함수를 먼저 만듭니다." },
     { path = "gpui::list", reason = "겹친 영역이 함께 움직이지 않도록 widgets/scroll.rs에 공용 함수를 먼저 만듭니다." },
     { path = "gpui::StatefulInteractiveElement::on_click", reason = "누를 수 있는 것은 widgets::Pressable::pressable을 씁니다." },
+    { path = "gpui::StatefulInteractiveElement::tooltip", reason = "툴팁은 글꼴, 크기, 색을 정해 둔 widgets::Hinted::hover_hint를 씁니다." },
     { path = "gpui::uniform_list", reason = "겹친 영역이 함께 움직이지 않도록 widgets::uniform_scroll_area를 씁니다." },
     { path = "gpui::ListState::reset", reason = "ListState는 reset 대신 splice·remeasure_items를 사용합니다." },
     { path = "gpui::Styled::border_1", reason = "물리 1px 테두리는 theme::border_width(scale)를 씁니다." },

@@ -123,7 +123,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
         .children(columns);
     if table.rows.is_empty() {
         div().flex().flex_col().child(grid).child(
-            widgets::empty_state("기록 없음", theme, scale)
+            widgets::empty_state(widgets::empty_label!("기록 없음"), theme, scale)
                 .py_0()
                 .text_left()
                 .text_size(theme.px(theme::TEXT_SUB, scale)),
