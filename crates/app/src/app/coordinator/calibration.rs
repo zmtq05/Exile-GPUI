@@ -1,10 +1,13 @@
 use std::time::Instant;
 
-use exile_core::{detect::CaptureContext, geometry::PhysicalRect};
-use exile_platform::Hwnd;
+use exile_core::{
+    detect::CaptureContext,
+    geometry::{PhysicalRect, PhysicalSize},
+};
+use exile_platform::{Hwnd, window};
 use gpui::{AsyncApp, Entity, Task};
 
-use super::super::windows::CalibrationCapture;
+use super::super::windows::{Attached, CalibrationCapture};
 use crate::{omni::CalibrationTarget, ui::calibrate::CalibrateView};
 
 pub(super) struct Calibration {
@@ -19,6 +22,10 @@ pub(super) struct Calibration {
 impl Calibration {
     pub(super) fn is_active(&self) -> bool {
         !matches!(self.phase, CalibrationPhase::Idle)
+    }
+
+    pub(super) fn can_start(&self) -> bool {
+        !self.is_active() && self.save.is_none() && self.settings_handoff.is_none()
     }
 
     pub(super) fn cancel(&mut self, cx: &mut AsyncApp) {
@@ -156,11 +163,27 @@ impl SettingsCalibrationStage {
 }
 
 pub(super) struct SettingsCaptureContext {
-    pub attachment_id: u64,
-    pub client_size: (u32, u32),
-    pub scale: f32,
-    pub monitor: Option<(usize, PhysicalRect)>,
-    pub context: Option<CaptureContext>,
+    pub(super) key: SettingsCaptureKey,
+    pub(super) context: Option<CaptureContext>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct SettingsCaptureKey {
+    attachment_id: u64,
+    client_size: PhysicalSize,
+    scale: f32,
+    monitor: Option<(usize, PhysicalRect)>,
+}
+
+impl SettingsCaptureKey {
+    pub(super) fn read(current: &Attached) -> Self {
+        Self {
+            attachment_id: current.attachment_id,
+            client_size: current.rect.size(),
+            scale: current.scale,
+            monitor: window::monitor_layout(current.game.hwnd).ok(),
+        }
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -174,6 +197,23 @@ mod tests {
 
     use crate::omni::{self, MenuState};
     use exile_core::detect::CaptureMethod;
+
+    #[cfg(windows)]
+    #[test]
+    fn settings_capture_key_ignores_position_but_tracks_resize_scale_and_reattachment() {
+        let mut game = super::super::user_window_tests::attached();
+        let key = SettingsCaptureKey::read(&game);
+        game.rect.x += 50;
+        assert_eq!(SettingsCaptureKey::read(&game), key);
+        game.rect.width += 1;
+        assert_ne!(SettingsCaptureKey::read(&game), key);
+        game.rect.width -= 1;
+        game.scale = 1.5;
+        assert_ne!(SettingsCaptureKey::read(&game), key);
+        game.scale = key.scale;
+        game.attachment_id += 1;
+        assert_ne!(SettingsCaptureKey::read(&game), key);
+    }
 
     fn capture_request(id: u64, target: &str) -> CalibrationCapture {
         CalibrationCapture {
@@ -349,8 +389,10 @@ mod tests {
             save: None,
         };
         assert!(!calibration.ready_to_restore_settings());
+        assert!(!calibration.can_start());
         calibration.phase.cancel_capture();
         assert!(calibration.ready_to_restore_settings());
+        assert!(!calibration.can_start());
         let mut inactive = Vec::new();
         for _ in 0..2 {
             let activate = calibration.take_settings_for_activation(&door, false, |window| {
@@ -360,6 +402,10 @@ mod tests {
         }
         assert_eq!(inactive, ["original"]);
         assert!(!calibration.ready_to_restore_settings());
+        assert!(calibration.can_start());
+        calibration.save = Some(Task::ready(()));
+        assert!(!calibration.can_start());
+        calibration.save = None;
 
         calibration.settings_handoff = Some(SettingsCalibration {
             window_id: 4,

@@ -141,13 +141,7 @@ impl Coordinator {
             popup.set_presets(cx, chips, revision, report);
         }
         if let Some(popup) = self.overlays.cheatsheet.as_mut() {
-            let (chips, revision, ranks) = self.presets.model.read_with(cx, |model, _| {
-                (
-                    model.betrayal_chips(),
-                    model.betrayal_revision(),
-                    model.active_betrayal_ranks().cloned(),
-                )
-            });
+            let (chips, revision, ranks) = self.presets.betrayal(cx);
             popup.set_betrayal_presets(cx, chips, revision, ranks);
         }
     }
@@ -244,13 +238,7 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
-        let (chips, revision, ranks) = self.presets.model.read_with(cx, |model, _| {
-            (
-                model.betrayal_chips(),
-                model.betrayal_revision(),
-                model.active_betrayal_ranks().cloned(),
-            )
-        });
+        let (chips, revision, ranks) = self.presets.betrayal(cx);
         let sheet_dir = self.dirs.game_home.join("cheatsheets");
         match CheatSheetWindow::open(
             cx,
@@ -404,16 +392,17 @@ impl Coordinator {
         }
     }
 
-    fn save_window_rect(&mut self, cx: &AsyncApp, key: &str, rect: Option<PhysicalRect>) -> bool {
+    pub(super) fn save_window_rect(
+        &mut self,
+        cx: &AsyncApp,
+        key: &str,
+        rect: Option<PhysicalRect>,
+    ) -> bool {
         if !self.app_state.set_window_rect(key, rect) {
             return false;
         }
         let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-        self.saves.placement_save = self.app_state.save_placement(
-            active_slot,
-            &self.app_file,
-            self.saves.queue.borrow().as_ref(),
-        );
+        self.save_placement(active_slot);
         true
     }
 
@@ -1049,53 +1038,32 @@ impl Coordinator {
         {
             self.overlays.close_essence_table(cx);
         }
+        let menu_target = |generation| {
+            self.attached.as_ref().filter(|game| {
+                foreground && self.foreground_epoch.accepts(generation) && game.in_foreground()
+            })
+        };
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(popup) = &mut self.overlays.item_menu {
-            let placement = self
-                .attached
-                .as_ref()
-                .filter(|a| {
-                    foreground
-                        && self.foreground_epoch.accepts(popup.generation)
-                        && a.in_foreground()
-                })
+            let placement = menu_target(popup.generation)
                 .map_or(ItemMenuPlacement::Close, |a| popup.place(cx, a));
             match placement {
                 ItemMenuPlacement::Shown => raise_notices = true,
                 ItemMenuPlacement::Waiting => item_menu_waiting = true,
                 ItemMenuPlacement::Unchanged => {}
-                ItemMenuPlacement::Close => self
-                    .overlays
-                    .item_menu
-                    .take()
-                    .expect("열린 아이템 링크")
-                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
+                ItemMenuPlacement::Close => self.overlays.close_item_menu(cx, hook),
             }
         }
         if let Some(popup) = &mut self.overlays.menu_widget {
-            let placement = self
-                .attached
-                .as_ref()
-                .filter(|current| {
-                    foreground
-                        && self.foreground_epoch.accepts(popup.generation)
-                        && current.in_foreground()
-                })
+            let placement = menu_target(popup.generation)
                 .map_or(ItemMenuPlacement::Close, |current| popup.place(cx, current));
             match placement {
                 ItemMenuPlacement::Shown => raise_notices = true,
-                ItemMenuPlacement::Close => self
-                    .overlays
-                    .menu_widget
-                    .take()
-                    .expect("열린 퀵메뉴")
-                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
+                ItemMenuPlacement::Close => self.overlays.close_menu_widget(cx, hook),
                 ItemMenuPlacement::Waiting | ItemMenuPlacement::Unchanged => {}
             }
         }
         if self.overlays.tree.active() {
-            let font_size = self
-                .settings_store
-                .read_with(cx, |s, _| s.live().ui.font_size);
             if let Some(shown) = self
                 .attached
                 .as_ref()
@@ -1104,13 +1072,7 @@ impl Coordinator {
                         && (!self.overlays.tree.displayed()
                             || a.hook.as_ref().is_some_and(|h| h.mode() == Mode::Tree))
                 })
-                .and_then(|a| {
-                    a.tree_target(
-                        &self.app_state.saved.value,
-                        font_size,
-                        self.foreground_epoch.current(),
-                    )
-                })
+                .and_then(|a| self.tree_target(cx, a, self.foreground_epoch.current()))
                 .and_then(|target| {
                     self.overlays
                         .tree
@@ -1121,9 +1083,7 @@ impl Coordinator {
             {
                 raise_notices |= shown;
             } else {
-                self.overlays
-                    .tree
-                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                self.overlays.tree.close(cx, hook);
             }
         }
         Placed {

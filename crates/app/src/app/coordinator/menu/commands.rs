@@ -276,9 +276,7 @@ impl Coordinator {
         let hook = current.hook.as_deref();
         if action.phase == ActionPhase::Short {
             if let Some(command) = group.short_command(self.settings.game) {
-                if let Some(popup) = self.overlays.item_menu.take() {
-                    popup.close(cx, hook);
-                }
+                self.overlays.close_item_menu(cx, hook);
                 self.worker.submit_chat(command.to_owned());
             }
             return;
@@ -293,12 +291,8 @@ impl Coordinator {
         let title = group.title().to_owned();
         self.menu_state.close_search();
         self.overlays.close_map_info(cx);
-        if let Some(popup) = self.overlays.item_menu.take() {
-            popup.close(cx, hook);
-        }
-        if let Some(popup) = self.overlays.menu_widget.take() {
-            popup.close(cx, hook);
-        }
+        self.overlays.close_item_menu(cx, hook);
+        self.overlays.close_menu_widget(cx, hook);
         if let Some(popup) = self.overlays.gem_cut.take() {
             popup.close(cx, hook);
         }

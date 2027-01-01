@@ -30,8 +30,9 @@ use std::{
 
 use anyhow::Result;
 use exile_core::{
-    cheatsheets::SheetTab,
+    cheatsheets::{RewardRanks, SheetTab},
     geometry::PhysicalRect,
+    map_info::MapReport,
     map_tracker::{MapHistoryStats, MapRunRecord, MapTracker, parse_map_history_csv},
     search_strings::SearchStrings,
     settings::{LiveGuideSettings, OverlayKind, Settings},
@@ -66,6 +67,7 @@ use crate::{
     omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
     overlay::{WindowTheme, adopt_overlay, open_hidden_overlay, open_hidden_overlay_with},
     paste::{PasteOutcome, PasteWorker, Win32Backend},
+    presets::{PresetChip, PresetModel},
     restart,
     save_queue::{SaveDone, SaveQueue, SaveTracker},
     tray::Tray,
@@ -144,12 +146,6 @@ struct TemplateState {
     revision: TemplateRevision,
 }
 
-impl TemplateState {
-    fn apply(&mut self, update: omni::TemplateUpdate) -> Vec<crate::session::UiNotice> {
-        self.revision.apply(update, &mut self.cache)
-    }
-}
-
 struct NoticeChannel {
     tx: async_channel::Sender<PublishedNotice>,
     rx: async_channel::Receiver<PublishedNotice>,
@@ -157,20 +153,22 @@ struct NoticeChannel {
 }
 
 struct PresetState {
-    model: Entity<crate::presets::PresetModel>,
+    model: Entity<PresetModel>,
     changed: Rc<Cell<bool>>,
 }
 
 impl PresetState {
-    fn map_info(
-        &self,
-        cx: &gpui::AsyncApp,
-        raw: &exile_core::map_info::MapReport,
-    ) -> (
-        Vec<crate::presets::PresetChip>,
-        u64,
-        exile_core::map_info::MapReport,
-    ) {
+    fn betrayal(&self, cx: &AsyncApp) -> (Vec<PresetChip>, u64, Option<RewardRanks>) {
+        self.model.read_with(cx, |model, _| {
+            (
+                model.betrayal_chips(),
+                model.betrayal_revision(),
+                model.active_betrayal_ranks().cloned(),
+            )
+        })
+    }
+
+    fn map_info(&self, cx: &AsyncApp, raw: &MapReport) -> (Vec<PresetChip>, u64, MapReport) {
         self.model.read_with(cx, |model, _| {
             (
                 model.map_mod_chips(),
@@ -256,6 +254,14 @@ struct Coordinator {
 }
 
 impl Coordinator {
+    fn save_placement(&mut self, active_slot: u8) {
+        self.saves.placement_save = self.app_state.save_placement(
+            active_slot,
+            &self.app_file,
+            self.saves.queue.borrow().as_ref(),
+        );
+    }
+
     fn foreground_game(&self, cx: &AsyncApp) -> Option<&Attached> {
         self.attached.as_ref().filter(|current| {
             self.model

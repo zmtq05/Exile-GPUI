@@ -215,6 +215,18 @@ impl TransientOverlays {
         }
     }
 
+    pub(super) fn close_item_menu(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        if let Some(popup) = self.item_menu.take() {
+            popup.close(cx, hook);
+        }
+    }
+
+    pub(super) fn close_menu_widget(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        if let Some(popup) = self.menu_widget.take() {
+            popup.close(cx, hook);
+        }
+    }
+
     pub(super) fn track_omni(&mut self, input: OmniInput, cx: &mut AsyncApp) {
         // 에센스 표는 Omni를 누르는 동안만 보인다. 새로 누르거나 떼면 닫는다.
         match input.phase {
@@ -289,30 +301,18 @@ impl TransientOverlays {
             popup.close(cx);
         }
         self.close_essence_table(cx);
-        let Self {
-            tree,
-            gem_cut,
-            gem_links,
-            item_menu,
-            menu_widget,
-            ..
-        } = self;
         self.guide_hint.close(cx);
         self.hold_view = None;
-        tree.close(cx, hook);
+        self.tree.close(cx, hook);
         reset_wheel(hook);
-        if let Some(popup) = gem_links.take() {
+        if let Some(popup) = self.gem_links.take() {
             popup.close(cx);
         }
-        if let Some(popup) = gem_cut.take() {
+        if let Some(popup) = self.gem_cut.take() {
             popup.close(cx, hook);
         }
-        if let Some(popup) = item_menu.take() {
-            popup.close(cx, hook);
-        }
-        if let Some(popup) = menu_widget.take() {
-            popup.close(cx, hook);
-        }
+        self.close_item_menu(cx, hook);
+        self.close_menu_widget(cx, hook);
     }
 }
 

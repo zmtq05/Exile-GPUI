@@ -9,7 +9,7 @@ use gpui::AsyncApp;
 
 use super::super::calibration::{
     CalibrationPhase, SettingsCalibration, SettingsCalibrationStage, SettingsCaptureContext,
-    SettingsHandoff,
+    SettingsCaptureKey, SettingsHandoff,
 };
 use super::Coordinator;
 use crate::{
@@ -66,24 +66,6 @@ fn test_capture_matches(captured: &CaptureContext, current: Option<&CaptureConte
     Some(captured) == current
 }
 
-fn calibration_target_valid(
-    search: &exile_core::search_strings::SearchStrings,
-    game: exile_core::game::Game,
-    id: &str,
-) -> bool {
-    (matches!(
-        id,
-        exile_core::search_strings::PASSIVE_TREE_ID | exile_core::search_strings::BETRAYAL_ID
-    ) && game == exile_core::game::Game::Poe1)
-        || (game == exile_core::game::Game::Poe2
-            && matches!(
-                id,
-                exile_core::rune_ninja::RUNESHAPING_ID
-                    | exile_core::rune_ninja::RUNESHAPING_CONTROLLER_ID
-            ))
-        || search.detect_lists().any(|list| list.id == id)
-}
-
 impl SettingsHandoff {
     fn check_slots(self, slots: &SlotOverlay) -> Result<(), crate::session::UiNotice> {
         if self == Self::Calibrate && slots.is_open() {
@@ -97,6 +79,19 @@ impl SettingsHandoff {
 }
 
 impl Coordinator {
+    fn calibration_target_name(&self, id: &str) -> Option<&str> {
+        omni::CalibrationTarget::for_game(&self.search, self.app_state.game)
+            .find_map(|(candidate, name)| (candidate == id).then_some(name))
+    }
+
+    pub(super) fn calibration_target(&self, id: &str) -> Option<omni::CalibrationTarget> {
+        let name = self.calibration_target_name(id)?;
+        Some(omni::CalibrationTarget {
+            id: id.into(),
+            name: name.into(),
+        })
+    }
+
     fn calibration_game(&self) -> Result<&Attached, &'static str> {
         let current = self
             .attached
@@ -217,12 +212,30 @@ impl Coordinator {
         self.restore_calibration_settings();
     }
 
-    pub(super) fn clear_settings_calibration_test(&mut self, cx: &mut AsyncApp) {
+    pub(in super::super) fn apply_templates(
+        &mut self,
+        cx: &mut AsyncApp,
+        update: omni::TemplateUpdate,
+    ) -> bool {
+        let cache = &mut self.templates.cache;
+        let Some((previous, notices)) = self.templates.revision.apply(update, cache) else {
+            return false;
+        };
+        if let CalibrationPhase::Testing(request) = &self.calibration.phase
+            && let Some(context) = &request.context
+            && !cache.same_detection(&previous, &request.target.id, context)
+        {
+            self.calibration.phase.cancel_capture();
+        }
+        for notice in notices {
+            self.windows.notices.push(notice);
+        }
         if let Some((_, settings)) = self.settings_door.open.as_ref() {
             let _ = settings.handle().update(cx, |view, _, cx| {
-                view.clear_calibration_test(cx);
+                view.revalidate_calibration_test(&previous, cache, cx);
             });
         }
+        true
     }
 
     fn abort_calibration(&mut self, cx: &mut AsyncApp, reason: &str) {
@@ -247,7 +260,7 @@ impl Coordinator {
     }
 
     pub(super) fn revalidate_search_calibration(&mut self, cx: &mut AsyncApp) {
-        let valid = |id: &str| calibration_target_valid(&self.search, self.app_state.game, id);
+        let valid = |id: &str| self.calibration_target_name(id).is_some();
         let waiting = self.calibration.settings_handoff.as_ref().is_some_and(|handoff| {
             matches!(&handoff.stage, SettingsCalibrationStage::Foreground { target, .. } if !valid(&target.id))
         });
@@ -276,10 +289,7 @@ impl Coordinator {
         list_id: &str,
         handoff: SettingsHandoff,
     ) {
-        if self.calibration.is_active()
-            || self.calibration.save.is_some()
-            || self.calibration.settings_handoff.is_some()
-        {
+        if !self.calibration.can_start() {
             return;
         }
         if !self
@@ -290,10 +300,7 @@ impl Coordinator {
         {
             return;
         }
-        let Some(target) = omni::calibration_targets(&self.search, self.app_state.game)
-            .into_iter()
-            .find(|target| target.id == list_id)
-        else {
+        let Some(target) = self.calibration_target(list_id) else {
             self.windows.notices.push(calibration_notice(
                 "목록을 저장한 뒤 보정하세요",
                 NoticeLevel::Error,
@@ -406,23 +413,15 @@ impl Coordinator {
                 return;
             }
             if let Some(current) = &self.attached {
-                let monitor = window::monitor_layout(current.game.hwnd).ok();
+                let key = SettingsCaptureKey::read(current);
                 if self
                     .calibration
                     .settings_context
                     .as_ref()
-                    .is_none_or(|cached| {
-                        cached.attachment_id != current.attachment_id
-                            || cached.client_size != (current.rect.width, current.rect.height)
-                            || cached.scale != current.scale
-                            || cached.monitor != monitor
-                    })
+                    .is_none_or(|cached| cached.key != key)
                 {
                     self.calibration.settings_context = Some(SettingsCaptureContext {
-                        attachment_id: current.attachment_id,
-                        client_size: (current.rect.width, current.rect.height),
-                        scale: current.scale,
-                        monitor,
+                        key,
                         context: attached_context(current).ok(),
                     });
                 }
@@ -465,7 +464,7 @@ impl Coordinator {
             view.state
                 .as_ref()
                 .and_then(|state| state.target.as_deref())
-                .is_some_and(|id| calibration_target_valid(&self.search, self.app_state.game, id))
+                .is_some_and(|id| self.calibration_target_name(id).is_some())
         });
         if !valid_target {
             self.abort_calibration(cx, "보정할 목록이 삭제되었거나 꺼졌습니다");
@@ -608,10 +607,7 @@ impl Coordinator {
             }
         });
         self.calibration.settings_context = Some(SettingsCaptureContext {
-            attachment_id: current.attachment_id,
-            client_size: (current.rect.width, current.rect.height),
-            scale: current.scale,
-            monitor: window::monitor_layout(current.game.hwnd).ok(),
+            key: SettingsCaptureKey::read(current),
             context: Some(captured.clone()),
         });
         self.calibration.phase = CalibrationPhase::Editing {
@@ -650,6 +646,195 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn calibration_lookup_respects_the_running_game_and_enabled_lists(
+        app: &mut gpui::TestAppContext,
+    ) {
+        use exile_core::{
+            game::Game,
+            search_strings::{PASSIVE_TREE_ID, RUNESHAPING_ID, SearchStrings},
+        };
+
+        let mut c = crate::app::coordinator::user_window_tests::coordinator(app);
+        c.search = SearchStrings::parse(
+            std::path::Path::new("search_strings.toml"),
+            "[[list]]\nid='vendor'\nname='Vendor'\n[[list]]\nid='maps'\nname='Maps'\nenabled=false",
+        )
+        .unwrap();
+        for game in Game::ALL {
+            c.app_state.game = game;
+            assert_eq!(c.calibration_target("vendor").unwrap().name, "Vendor");
+            assert!(c.calibration_target("maps").is_none());
+            assert_eq!(
+                c.calibration_target(PASSIVE_TREE_ID).is_some(),
+                game == Game::Poe1
+            );
+            assert_eq!(
+                c.calibration_target(RUNESHAPING_ID).is_some(),
+                game == Game::Poe2
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    fn open_settings(
+        app: &mut gpui::TestAppContext,
+        c: &mut Coordinator,
+    ) -> gpui::Entity<crate::ui::settings_window::SettingsWindow> {
+        use crate::app::settings_door::OpenSettings;
+
+        let settings = OpenSettings::test_open(app, c.settings_store.clone(), c.model.clone());
+        let view = settings.handle().root(app).unwrap();
+        c.settings_door.open = Some((1, settings));
+        view
+    }
+
+    #[cfg(windows)]
+    fn take_test_result(
+        app: &mut gpui::TestAppContext,
+        view: &gpui::Entity<crate::ui::settings_window::SettingsWindow>,
+    ) -> bool {
+        use std::{cell::Cell, rc::Rc};
+
+        let notified = Rc::new(Cell::new(false));
+        let _observer = app.update(|cx| {
+            let flag = notified.clone();
+            cx.observe(view, move |_, _| flag.set(true))
+        });
+        view.update(app, |view, cx| view.clear_calibration_test(cx));
+        notified.get()
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn a_template_update_invalidates_only_tests_of_the_previous_image(
+        app: &mut gpui::TestAppContext,
+    ) {
+        use exile_core::{
+            detect::{CalibrationEntry, Image},
+            state::RectJson,
+        };
+
+        let mut c = crate::app::coordinator::user_window_tests::coordinator(app);
+        let view = open_settings(app, &mut c);
+        let mut cx = app.to_async();
+        let home = tempfile::tempdir().unwrap();
+        let store = omni::TemplateStore::new(home.path().into());
+        let generation = c.foreground_epoch.current();
+        let context = CaptureContext {
+            method: CaptureMethod::GraphicsCapture,
+            client_size: (800, 600),
+            hdr: false,
+            scale: 1.,
+        };
+        let request = |id| CalibrationCapture {
+            id,
+            generation,
+            target: omni::CalibrationTarget {
+                id: "vendor".into(),
+                name: "상인".into(),
+            },
+            context: Some(context.clone()),
+        };
+        let save = |id: &str, x, pixel| {
+            store
+                .save(
+                    CalibrationEntry {
+                        id: id.into(),
+                        rect: RectJson {
+                            x,
+                            y: 0,
+                            width: 1,
+                            height: 1,
+                        },
+                        context: context.clone(),
+                        saved_at: "2026-11-17T01:02:03Z".into(),
+                    },
+                    &Image::new(1, 1, vec![pixel, 0, 0, 255]).unwrap(),
+                )
+                .unwrap()
+        };
+        let stale = store.reload_templates();
+        assert!(c.apply_templates(&mut cx, save("vendor", 0, 1)));
+        view.update(app, |view, cx| {
+            view.update_search_calibration(
+                &c.search,
+                &c.templates.cache,
+                true,
+                true,
+                Some(&context),
+                cx,
+            );
+        });
+        for (id, update, applied, valid) in [
+            (1, store.reload_templates(), true, true),
+            (2, stale, false, true),
+            (3, save("other", 0, 2), true, true),
+            (4, save("vendor", 0, 2), true, false),
+            (5, save("vendor", 1, 2), true, false),
+            (6, store.reload_templates(), true, true),
+        ] {
+            view.update(app, |view, cx| {
+                view.set_calibration_test("vendor".into(), CalibrationTestResult::Found, cx);
+            });
+            c.calibration.phase = CalibrationPhase::Testing(request(id));
+            assert_eq!(c.apply_templates(&mut cx, update), applied);
+            assert_eq!(take_test_result(app, &view), valid, "표시된 결과 {id}");
+            let Some(CalibrationPhase::Testing(reply)) =
+                c.calibration.phase.take_reply(id, generation)
+            else {
+                panic!()
+            };
+            assert_eq!(reply.context.is_some(), valid, "검사 {id}");
+            assert!(c.calibration.phase.take_reply(id, generation).is_none());
+        }
+
+        c.calibration.phase = CalibrationPhase::Capturing(request(7));
+        assert!(c.apply_templates(&mut cx, save("vendor", 1, 3)));
+        assert!(matches!(
+            c.calibration.phase.take_reply(7, generation),
+            Some(CalibrationPhase::Capturing(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    async fn only_applied_templates_clear_a_test_without_a_matching_context(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let mut c = crate::app::coordinator::user_window_tests::coordinator(app);
+        let view = open_settings(app, &mut c);
+        let saved = |result| MenuInput::CalibrationSaved {
+            id: 7,
+            name: "vendor".into(),
+            result,
+        };
+        let old_read = c.templates.store.reload_templates();
+        let old_save = c.templates.store.reload_templates();
+        for (input, applied, mut refresh) in [
+            (saved(Err("failed".into())), false, false),
+            (
+                MenuInput::TemplatesReloaded(c.templates.store.reload_templates()),
+                true,
+                false,
+            ),
+            (MenuInput::TemplatesReloaded(old_read), false, false),
+            (saved(Ok(c.templates.store.reload_templates())), true, false),
+            (saved(Ok(old_save)), false, true),
+        ] {
+            view.update(app, |view, cx| {
+                view.set_calibration_test("vendor".into(), CalibrationTestResult::Found, cx);
+            });
+            c.menu_tx.try_send(input).unwrap();
+            let was_pending = refresh;
+            c.drain_inputs(&mut app.to_async(), None, &mut refresh, &mut false)
+                .await;
+            assert_eq!(refresh, was_pending || applied);
+            assert_eq!(take_test_result(app, &view), !applied);
+        }
+    }
 
     #[test]
     fn a_found_calibration_target_is_a_success() {
