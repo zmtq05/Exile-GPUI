@@ -101,6 +101,14 @@ impl Kind {
         })
     }
 
+    fn shows_own_defences(self) -> bool {
+        match self {
+            Self::Single(slot) => !matches!(slot, GearSlot::Belt | GearSlot::Amulet),
+            Self::OffHand => true,
+            Self::Ring | Self::OneHand | Self::TwoHand | Self::Bow | Self::Quiver => false,
+        }
+    }
+
     fn fills_both_hands(self) -> bool {
         matches!(self, Self::TwoHand | Self::Bow)
     }
@@ -266,15 +274,20 @@ impl Totals {
         self.0[stat as usize] += value;
     }
 
-    fn of(clip: &str, pack: &DataPack) -> Self {
+    fn of(kind: Kind, clip: &str, pack: &DataPack) -> Self {
         let mut totals = Self::default();
         if let Some(stats) = item_info::parse(clip, pack) {
             totals.add_properties(&stats);
         }
         for line in clip.lines() {
-            if let Some((stats, value)) = whole_line_stats(&item_info::plain_mod_line(line.trim()))
-            {
-                for stat in stats {
+            let line = item_info::plain_mod_line(line.trim());
+            let Some((stats, value)) = whole_line_stats(&line) else {
+                continue;
+            };
+            for stat in stats {
+                let in_properties = kind.shows_own_defences()
+                    && matches!(stat, Stat::Armour | Stat::Evasion | Stat::EnergyShield);
+                if !in_properties {
                     totals.add(stat, value);
                 }
             }
@@ -347,6 +360,9 @@ fn flat_stats(name: &str) -> Option<Vec<Stat>> {
     match name {
         "생명력 최대치" | "최대 생명력" => Some(vec![Stat::Life]),
         "모든 능력치" => Some(ATTRIBUTES.into()),
+        "방어도" => Some(vec![Stat::Armour]),
+        "회피" => Some(vec![Stat::Evasion]),
+        "에너지 보호막 최대치" => Some(vec![Stat::EnergyShield]),
         _ => each_name(name, |name| match name {
             "힘" => Some(Stat::Strength),
             "민첩" => Some(Stat::Dexterity),
@@ -374,11 +390,12 @@ struct Worn {
 fn read_worn(slot: GearSlot, gear: &SavedGear, pack: &DataPack) -> Option<Worn> {
     let text = gear.get(&slot)?;
     let item = item_text::parse(text, pack).ok()?;
+    let kind = Kind::of(&item.class)?;
     Some(Worn {
         slot,
-        kind: Kind::of(&item.class)?,
+        kind,
         name: item.name,
-        totals: Totals::of(text, pack),
+        totals: Totals::of(kind, text, pack),
     })
 }
 
@@ -530,7 +547,7 @@ pub fn view(item: &ItemText, clip: &str, pack: &DataPack, gear: &SavedGear) -> O
     let slots = kind.slots();
     let sided = slots.len() > 1;
     Some(GearView::Other {
-        comparison: compare(kind, &Totals::of(&text, pack), gear, pack),
+        comparison: compare(kind, &Totals::of(kind, &text, pack), gear, pack),
         saves: slots
             .into_iter()
             .map(|slot| GearEdit {

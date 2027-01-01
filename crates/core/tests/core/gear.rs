@@ -141,6 +141,31 @@ fn conditional_maximum_and_minion_mods_are_not_gear_stats() {
 }
 
 #[test]
+fn flat_defences_count_on_jewellery_but_not_twice_on_armour() {
+    let pack = pack(Game::Poe1);
+    let mods = "방어도 +90\n회피 +80(80-100)\n에너지 보호막 최대치 +45(41-45)";
+    for (class, properties, shown) in [
+        (
+            "허리띠",
+            "퀄리티: +0%",
+            &[("방어도", "+90"), ("회피", "+80"), ("에너지 보호막", "+45")][..],
+        ),
+        (
+            "투구",
+            "방어도: 200\n에너지 보호막: 60",
+            &[("방어도", "+200"), ("에너지 보호막", "+60")],
+        ),
+    ] {
+        let mut gear = SavedGear::new();
+        let plain = rare(class, "빈 장비", "퀄리티: +0%", "마나 최대치 +40");
+        press(&plain, 0, &pack, &mut gear);
+        let comparison = comparison(&rare(class, "새 장비", properties, mods), &pack, &gear);
+        let expected: Vec<_> = shown.iter().map(|&(stat, v)| (stat, vec![v])).collect();
+        assert_eq!(rows(&comparison.unwrap()), expected, "{class}");
+    }
+}
+
+#[test]
 fn rings_compare_with_both_hands_in_two_columns() {
     let pack = pack(Game::Poe2);
     let mut gear = SavedGear::new();
