@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5ea4e89f3b030fc5e77ceb9bd8d1ae5e",
+  "request_id": "9d4d6e47c8255433911caefd1a44dab9",
   "pr_number": 482,
-  "head_sha": "a43ed45e5fb5523cd5d72ec82404c3eb5cfead89",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a43ed45`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
+  "head_sha": "4c4101c4f5dde4d79c33c7d0909ceae0217ecb4b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4c4101c`\n\n새 P2 지적이 1건 있습니다. 이전 메모 커서 문제는 일반 크기에서 해결됐지만 큰 글자 크기로 메모 입력 칸 자체가 바깥쪽 화면보다 커지면, 본문 첫 줄에 커서를 둔 뒤 Tab으로 재진입할 때 커서가 여전히 바깥쪽에서 가려질 수 있습니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/text_input.rs",
-      "line": 419,
+      "path": "crates/app/src/ui/settings_window/apply_lifetime_tests.rs",
+      "line": 4891,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> Tab으로 메모 본문에 이동해도 커서가 보이지 않습니다**\n\n12줄을 넘는 저장된 메모를 열면 본문의 커서는 마지막 줄에 있지만 본문 자체의 스크롤은 맨 위에 있습니다. 제목에서 Tab으로 본문에 이동할 때 여러 줄 입력은 칸 전체의 위치만 반환하고 기존 커서 노출 처리도 없어졌으므로, 현재 커서가 화면 밖에 있는 상태에서 키 입력을 받습니다."
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> 신규 시험의 사용 중단된 이벤트 타입이 필수 Clippy 검사에서 오류가 됩니다**\n\n고정된 GPUI 버전에서 `ScrollWheelEvent`는 `#[deprecated]`로 표시된 타입입니다. 필수 Windows Clippy 검사는 `--all-targets -- -D warnings`로 시험 코드에도 경고를 오류로 처리하므로 이 타입을 사용하는 신규 시험이 검사 통과를 막습니다."
     }
   ]
 }
