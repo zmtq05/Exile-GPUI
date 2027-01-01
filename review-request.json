@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "97e71f4d6c743dd8b33fdd4ad1b00bfd",
+  "request_id": "5ea4e89f3b030fc5e77ceb9bd8d1ae5e",
   "pr_number": 482,
-  "head_sha": "256a697728f2cd52b1aecd5b1c345eae8cbb780c",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `256a697`\n\n이전 P3 지적 1건이 부분적으로 해결됐습니다. 큰 글자 크기에서도 짧은 칸은 정상적으로 노출됩니다. 다만 내부·외부 스크롤 영역보다 긴 정규식의 시작에 커서를 둔 뒤 Tab으로 다시 해당 칸에 진입하면, 내부 스크롤만 커서 위치에 재조정되어 바깥쪽 화면에서 커서가 가려질 수 있습니다. 새 지적은 없습니다.",
-  "comments": []
+  "head_sha": "a43ed45e5fb5523cd5d72ec82404c3eb5cfead89",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a43ed45`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/text_input.rs",
+      "line": 419,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> Tab으로 메모 본문에 이동해도 커서가 보이지 않습니다**\n\n12줄을 넘는 저장된 메모를 열면 본문의 커서는 마지막 줄에 있지만 본문 자체의 스크롤은 맨 위에 있습니다. 제목에서 Tab으로 본문에 이동할 때 여러 줄 입력은 칸 전체의 위치만 반환하고 기존 커서 노출 처리도 없어졌으므로, 현재 커서가 화면 밖에 있는 상태에서 키 입력을 받습니다."
+    }
+  ]
 }
