@@ -1,16 +1,28 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "808ae56c279f68d1187922af10f06329",
-  "pr_number": 471,
-  "head_sha": "0e167ce946bc7a78733a6af5db0bf564d119cda6",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0e167ce`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
+  "request_id": "35e96189f1f86d3baf4f8ec3c81815cc",
+  "pr_number": 472,
+  "head_sha": "b480f67252ca0fa2f1e42997780071077517703c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b480f67`\n\n수정이 필요한 지적이 3건 있습니다. P2 1건, P3 2건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/app/coordinator/menu/calibration.rs",
-      "line": 224,
+      "path": "crates/core/src/map_info.rs",
+      "line": 1799,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 변경 없는 템플릿 재조회로 정상 보정 검사가 취소됩니다**\n\n검색 설정을 저장한 직후 보정 검사를 시작하면, 파일 감시기가 뒤늦게 동일한 내용을 다시 읽어도 새 템플릿 버전이 부여됩니다. 실제 이미지나 좌표가 바뀌지 않았는데도 진행 중인 검사가 취소되며 검사 결과와 취소 안내가 모두 표시되지 않습니다."
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> 알 수 없는 고정 속성이 있는 지도에 위험 없음이 표시됩니다**\n\n지도에 위험 규칙으로 인식하지 못한 실제 고정 속성이 있어도 `ModKind::Implicit` 전체를 미확인 속성에서 제외합니다. 기억 문구뿐 아니라 다른 고정 속성 효과도 빠지므로 일치한 위험 규칙이 없는 경우 화면에 `위험 모드 없음`이 표시되어 위험 여부가 확인되지 않은 지도를 안전하다고 오인할 수 있습니다."
+    },
+    {
+      "path": "crates/app/tests/logic/app_update.rs",
+      "line": 280,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> RC에서는 정상 앱 업데이트 성공 경로를 검증하지 않습니다**\n\n프리릴리스 매니페스트가 거절되면 시험이 ZIP을 직접 기록하고 압축을 푼 뒤 실제 실행 파일 버전과 다른 `99.0.0`으로 스테이징을 완료합니다. 실행 파일 교체는 검사하지만 정상 매니페스트를 통한 다운로드, 무결성·버전 검증 및 스테이징을 건너뛰므로 해당 경로가 고장 나도 RC의 이 통합 시험은 통과할 수 있습니다."
+    },
+    {
+      "path": "crates/app/Cargo.toml",
+      "line": 3,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 첫 RC의 다운로드 및 업데이트 안내가 배포 정책과 맞지 않습니다**\n\n첫 앱 릴리스인 RC는 프리릴리스로 게시되고 Latest 표시가 꺼지는데 README의 다운로드 링크는 `/releases/latest`를 가리킵니다. 정식 앱 릴리스가 없는 동안 이 링크로 RC를 받지 못하며, RC 설치본은 기존 자동 업데이트 정책에서 제외되어 이후 정식 버전으로도 자동 전환되지 않습니다. README의 설치·자동 업데이트 안내에는 이 제한이 없습니다."
     }
   ]
 }
