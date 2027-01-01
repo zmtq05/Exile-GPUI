@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "f82d05e923d0815fe9960836d193e6ba",
+  "request_id": "3611922c6f36260954d642560d72ffc7",
   "pr_number": 482,
-  "head_sha": "465aab8d349d68f1359983fbce9a47402ee6e843",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `465aab8`\n\n이전 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
+  "head_sha": "a1179ff797dce4cd21fbd2eedad41fb86e1a0978",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a1179ff`\n\n이전 자동 게임 전환 지적은 해결됐습니다. 새 P3 지적이 1건 있습니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/settings_window/mod.rs",
-      "line": 1048,
+      "path": "crates/app/src/ui/settings_window/frame.rs",
+      "line": 343,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 자동 게임 전환 시 편집 중인 숫자가 저장되기 전에 앱이 재시작될 수 있습니다**\n\n설정창에서 숫자를 편집하는 동안 다른 게임 창이 감지되면 자동 게임 전환이 요청될 수 있습니다. 이 재시작 경로는 `has_input_in_progress`의 숫자 입력값 검사를 사용하지 않아 이전 저장 상태가 깨끗하면 재시작을 허용합니다. 종료가 먼저 시작되면 뒤늦은 포커스 해제에 따른 저장도 거절되므로 편집 중인 값이 사라질 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 큰 글자 크기에서 Tab 포커스가 실제 화면 밖에 남습니다**\n\n글자 크기가 48이고 작업 영역이 1152×768인 경우처럼 정규식 내부 목록 높이가 바깥쪽 스크롤 영역보다 커지면, Tab의 커서 노출 처리는 내부 스크롤 영역만 기준으로 계산합니다. 포커스된 입력 칸이 내부 목록에는 들어 있지만 바깥쪽 화면에서 잘린 경우 스크롤하지 않아 입력 칸과 커서를 볼 수 없습니다."
     }
   ]
 }
