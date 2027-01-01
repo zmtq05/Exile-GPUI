@@ -4888,7 +4888,7 @@ fn tab_to_a_long_note_shows_the_line_with_the_caret() {
         .unwrap();
     let end = body.read_with(cx, |body, _| body.selection().end);
     let field = cx.debug_bounds("qol-body").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: field.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(5000.))),
         ..Default::default()
