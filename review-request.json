@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "128f17eb163c3b8133d6dc73401b220f",
-  "pr_number": 473,
-  "head_sha": "288cc95c27d0469cf2963625178596aa0de3c3da",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `288cc95`\n\n새 지적은 없습니다.",
-  "comments": []
+  "request_id": "55c8265bdde28529b62b5a95828c253b",
+  "pr_number": 474,
+  "head_sha": "eda49445ae9519168b8afd3368f11dda7ad9e9f8",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `eda4944`\n\n수정이 필요한 P3 지적이 1건 있습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_window/map_notes.rs",
+      "line": 362,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 맵 추적기에서 메모 편집을 열면 추가 입력 칸이 보이지 않습니다**\n\n맵 추적기에서 메모 편집을 열면 설정 화면의 스크롤을 맨 위로 초기화하고 추가 입력 칸에 포커스만 지정합니다. 추가 칸이 목록 아래로 이동했으므로 메모가 많거나 창이 작으면 화면 밖의 입력 칸이 키 입력을 받아 사용자가 입력 중인 내용을 볼 수 없습니다."
+    }
+  ]
 }
