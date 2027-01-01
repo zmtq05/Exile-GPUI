@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d3ad43e3a189b30ca44c030977f5ae7b",
-  "pr_number": 488,
-  "head_sha": "e7666272cd26011dc1e5d742e436fecb8f9189ae",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e766627`\n\n이전 방어 수치 비교 누락은 해결됐습니다. 기존 P2 1건과 P3 1건은 남아 있습니다. 새 지적은 없습니다.",
+  "request_id": "a0511b163d9156653f51cfc18199c127",
+  "pr_number": 489,
+  "head_sha": "1de2eb358e69bc3b62151827743589722c1a338c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `1de2eb3`\n\n새 지적은 없습니다.",
   "comments": []
 }
