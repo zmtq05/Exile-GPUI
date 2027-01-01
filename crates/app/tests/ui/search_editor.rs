@@ -3256,6 +3256,8 @@ fn switching_the_kind_back_restores_the_numbers() {
     editor.click("search-kind-strings");
     assert_eq!(editor.text("search-string-input-0"), "tier:2");
     editor.click("search-add-list");
+    editor.click("search-new-id");
+    editor.keys("enter");
     editor.click("search-add-list-cancel");
     editor.click("search-kind-number");
     assert_eq!(editor.text("search-n-max"), "10");

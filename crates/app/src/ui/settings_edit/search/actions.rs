@@ -93,20 +93,6 @@ impl SettingsWindow {
         {
             edit = Edit::Entry(RowAction::Move(from, to));
         }
-        // 앞의 값은 자리로 찾으므로 줄의 자리를 바꿀 수 있는 편집 뒤에는 쓰지 않는다.
-        if matches!(
-            edit,
-            Edit::List(RowAction::Move(..) | RowAction::Delete(_))
-                | Edit::Entry(RowAction::Move(..) | RowAction::Delete(_))
-                | Edit::MoveEntry(..)
-                | Edit::DeleteList(_)
-                | Edit::DeleteEntry(..)
-                | Edit::DuplicateEntry(..)
-                | Edit::AddList
-                | Edit::Revert
-        ) {
-            ready.swapped = None;
-        }
         let mut editor = DraftEditor {
             ready,
             inputs: &mut self.search.inputs,
@@ -165,6 +151,20 @@ impl SettingsWindow {
         let Some(rebind) = rebind else {
             return;
         };
+        // 앞의 값은 자리로 찾으므로 줄의 자리를 바꿀 수 있는 편집 뒤에는 쓰지 않는다.
+        if matches!(
+            edit,
+            Edit::List(RowAction::Move(..) | RowAction::Delete(_))
+                | Edit::Entry(RowAction::Move(..) | RowAction::Delete(_))
+                | Edit::MoveEntry(..)
+                | Edit::DeleteList(_)
+                | Edit::DeleteEntry(..)
+                | Edit::DuplicateEntry(..)
+                | Edit::AddList
+                | Edit::Revert
+        ) {
+            editor.ready.swapped = None;
+        }
         editor.ready.copy_feedback.clear();
         if !matches!(edit, Edit::AddList) || rebind {
             editor.ready.clamp_selection();
