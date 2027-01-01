@@ -451,7 +451,7 @@ impl Unit {
 
     /// 화폐 그림의 데이터 팩 안 경로.
     pub fn icon_path(self) -> Option<String> {
-        self.icon_kind().map(|kind| format!("icons/{kind}.png"))
+        self.icon_kind().map(crate::datapack::icon_path)
     }
 }
 

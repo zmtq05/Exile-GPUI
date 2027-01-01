@@ -53,7 +53,7 @@ pub mod xp;
 
 pub use settings::*;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn sha256_hex(digest: impl Into<[u8; 32]>) -> String {
     use std::fmt::Write as _;
@@ -110,6 +110,26 @@ pub struct Diagnostic {
     pub kind: DiagnosticKind,
     pub message: String,
     pub suggestions: Vec<String>,
+}
+
+impl Diagnostic {
+    fn from_toml(file: &Path, text: &str, error: toml::de::Error) -> Self {
+        let offset = error.span().map_or(0, |span| span.start);
+        Self::parse_at(file, text, offset, error.message())
+    }
+
+    fn parse_at(file: &Path, text: &str, offset: usize, message: &str) -> Self {
+        let (line, column) = line_col(text, offset);
+        Self {
+            file: file.to_path_buf(),
+            line,
+            column,
+            severity: DiagnosticKind::Parse.severity(),
+            kind: DiagnosticKind::Parse,
+            message: message.to_owned(),
+            suggestions: Vec::new(),
+        }
+    }
 }
 
 /// 1부터 세는 (줄, 열). 열은 그 줄 시작부터의 `char` 수 + 1.

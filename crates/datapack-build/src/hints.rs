@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, ensure};
 use exile_core::game::Game;
 use exile_core::guide::schema::hint_pack_path;
+use exile_core::paths::is_dos_device;
 use sha2::{Digest, Sha256};
 
 use crate::staging;
@@ -62,16 +63,10 @@ fn safe_image_name(name: &str) -> bool {
         return false;
     };
     let first = stem.split('.').next().unwrap_or_default();
-    let device = first.trim_end().to_ascii_uppercase();
-    let numbered_device = device
-        .strip_prefix("COM")
-        .or_else(|| device.strip_prefix("LPT"))
-        .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']) || matches!(n, "¹" | "²" | "³"));
     name == name.trim_start()
         && !name.contains("..")
         && hint_pack_path(stem).is_some()
-        && !matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        && !numbered_device
+        && !is_dos_device(first.trim_end())
 }
 
 fn parse_manifest(contents: &str) -> anyhow::Result<Vec<Entry<'_>>> {
@@ -128,14 +123,7 @@ fn download(agent: &ureq::Agent, url: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(2 * digest.len());
-    for byte in digest {
-        write!(hex, "{byte:02x}").expect("writing to String");
-    }
-    hex
+    exile_core::sha256_hex(Sha256::digest(bytes))
 }
 
 fn read_picture(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {

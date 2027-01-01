@@ -981,14 +981,13 @@ impl CharacterSettings {
                         .child(
                             widgets::joined_group(widgets::Surface::Settings, theme, scale)
                                 .children(
-                                    [
-                                        (Bandit::None, "모두 처치"),
-                                        (Bandit::Alira, "알리라"),
-                                        (Bandit::Kraityn, "크레이틴"),
-                                        (Bandit::Oak, "오크"),
-                                    ]
-                                    .into_iter()
-                                    .map(|(bandit, label)| {
+                                    Bandit::ALL.into_iter().map(|bandit| {
+                                        let label = match bandit {
+                                            Bandit::None => "모두 처치",
+                                            Bandit::Alira => "알리라",
+                                            Bandit::Kraityn => "크레이틴",
+                                            Bandit::Oak => "오크",
+                                        };
                                         let selected = bandit == draft.bandit;
                                         stage(
                                             label,

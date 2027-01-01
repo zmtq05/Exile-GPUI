@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::Context;
 use exile_core::anoints::RECIPES_FILE;
 use exile_core::datapack::{
-    AreaEntry, Choice, GemEntry, Gems, NameEntry, Names, Offer, QuestEntry, QuestRewards,
+    AreaEntry, Choice, GemEntry, Gems, Names, Offer, QuestRewards, table_files,
 };
 use exile_core::ids::{AreaId, ClassId, GemId, ItemClassId, MonsterId, NpcId, OfferId, QuestId};
 use exile_core::item_text::CUT_GEM_CLASSES;
@@ -17,9 +17,9 @@ use crate::staging;
 use super::items::build_items;
 use super::raw::{Tables, validate_quest_rows};
 use super::{
-    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings,
-    add_item_class_names, areas_by_act, build_passives, check_extract_meta, check_korean,
-    common_rows, duplicate_gem_names, write_json,
+    Ctx, TablesReport, act, add_class_names, add_client_strings, add_item_class_names,
+    add_quest_names, areas_by_act, build_passives, check_extract_meta, check_korean, common_rows,
+    duplicate_gem_names, write_json,
 };
 
 const CONFIRM_AREA_KO: &str = "라이온아이 초소";
@@ -131,42 +131,25 @@ pub fn run(
     }
     for &i in &boss_indexes {
         let (e, k) = (&t.monster_varieties.en[i], &t.monster_varieties.ko[i]);
-        let ko = ctx.ko("MonsterVarieties", &e.Id, &k.Name, &e.Name);
-        let entry = NameEntry {
-            en: e.Name.clone(),
-            ko,
-        };
-        ctx.insert(
+        ctx.insert_name(
             "MonsterVarieties",
             &mut names.monsters,
             MonsterId::from(e.Id.as_str()),
-            entry,
+            &e.Name,
+            &k.Name,
         );
     }
 
-    for (e, k) in t.quest.rows().filter(|(e, _)| (1..=10).contains(&e.Act)) {
-        let ko = ctx.ko("Quest", &e.Id, &k.Name, &e.Name);
-        let act = act("Quest", &e.Id, e.Act, &mut ctx);
-        let entry = QuestEntry {
-            en: e.Name.clone(),
-            ko,
-            act,
-        };
-        ctx.insert(
-            "Quest",
-            &mut names.quests,
-            QuestId::from(e.Id.as_str()),
-            entry,
-        );
-    }
+    add_quest_names(&t.quest, 10, &mut names, &mut ctx);
 
     for (e, k) in t.npcs.rows() {
-        let ko = ctx.ko("NPCs", &e.Id, &k.Name, &e.Name);
-        let entry = NameEntry {
-            en: e.Name.clone(),
-            ko,
-        };
-        ctx.insert("NPCs", &mut names.npcs, NpcId::from(e.Id.as_str()), entry);
+        ctx.insert_name(
+            "NPCs",
+            &mut names.npcs,
+            NpcId::from(e.Id.as_str()),
+            &e.Name,
+            &k.Name,
+        );
     }
 
     let leveling_gems: HashMap<GemId, LevelingGem> = serde_json::from_str(include_str!(
@@ -185,18 +168,14 @@ pub fn run(
         if base.Id.contains("Royale") {
             continue;
         }
-        let ko = ctx.ko(
-            "BaseItemTypes",
-            &base.Id,
-            &t.base_item_types.ko[base.index],
-            &base.Name,
-        );
         let id = GemId::from(base.Id.as_str());
-        let entry = NameEntry {
-            en: base.Name.clone(),
-            ko,
-        };
-        ctx.insert("BaseItemTypes", &mut names.gems, id.clone(), entry);
+        ctx.insert_name(
+            "BaseItemTypes",
+            &mut names.gems,
+            id.clone(),
+            &base.Name,
+            &t.base_item_types.ko[base.index],
+        );
         let gem = GemEntry {
             support: g.IsSupport,
             vaal: g.IsVaalVariant,
@@ -424,13 +403,13 @@ pub fn run(
         .map(|entry| &entry.gem)
         .collect();
     staging::publish_tables(out_dir, || {
-        write_json(&out_dir.join("game/names.json"), &names)?;
-        write_json(&out_dir.join("game/quest_rewards.json"), &rewards)?;
-        write_json(&out_dir.join("game/gems.json"), &gems)?;
-        write_json(&out_dir.join("game/items.json"), &items)?;
-        write_json(&out_dir.join("game/regex_ko.json"), &regex_ko)?;
+        write_json(&out_dir.join(table_files::NAMES), &names)?;
+        write_json(&out_dir.join(table_files::QUEST_REWARDS), &rewards)?;
+        write_json(&out_dir.join(table_files::GEMS), &gems)?;
+        write_json(&out_dir.join(table_files::ITEMS), &items)?;
+        write_json(&out_dir.join(table_files::REGEX_KO), &regex_ko)?;
         write_json(&out_dir.join(RECIPES_FILE), &anoints)?;
-        write_json(&out_dir.join(PASSIVE_NAMES_FILE), &passives)?;
+        write_json(&out_dir.join(table_files::PASSIVES), &passives)?;
         write_json(&out_dir.join("build-cache/area_bosses.json"), &area_bosses)
     })?;
 

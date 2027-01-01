@@ -296,8 +296,12 @@ pub fn fast_travel_icon_destinations(game: Game) -> impl Iterator<Item = &'stati
     )
 }
 
-/// 목적지(`kingsmarch`, `/kingsmarch` 모두 받는다) 아이콘의 데이터 팩 안 경로.
-pub fn fast_travel_icon_path(destination: &str) -> String {
+/// 목적지(`kingsmarch`, `/kingsmarch` 모두 받는다)의 아이콘 종류 이름.
+pub fn fast_travel_icon_kind(destination: &str) -> String {
     let destination = destination.strip_prefix('/').unwrap_or(destination);
-    format!("icons/travel_{destination}.png")
+    format!("travel_{destination}")
+}
+
+pub fn fast_travel_icon_path(destination: &str) -> String {
+    crate::datapack::icon_path(&fast_travel_icon_kind(destination))
 }

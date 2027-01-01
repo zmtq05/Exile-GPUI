@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use exile_core::datapack::{DataPack, TreeIndex};
+use exile_core::datapack::{DataPack, TreeIndex, icon_path};
 use exile_core::game::Game;
 use exile_core::guide::schema::hint_pack_path;
 use exile_core::guide::{self, Guide, read_guide_files};
@@ -179,7 +179,7 @@ fn rune_icons(pack_dir: &Path) -> anyhow::Result<()> {
     let runes: BTreeSet<_> = shapes.iter().flat_map(|shape| &shape.runes).collect();
     for rune in runes {
         let kind = rune_icon_kind(rune);
-        if !pack_dir.join(format!("icons/{kind}.png")).is_file() {
+        if !pack_dir.join(icon_path(&kind)).is_file() {
             println!(
                 "경고: 룬 {rune}의 그림이 없습니다. tools/extract/src/icons.ts에 {kind}를 추가하세요"
             );

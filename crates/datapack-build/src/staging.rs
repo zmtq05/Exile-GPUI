@@ -48,15 +48,6 @@ impl LockedCache {
         let (temporary, _) =
             generation_paths(cache.parent().unwrap(), "cache", "", &generation_id()?);
         fs::create_dir(&temporary)?;
-        let cleanup = |path: &Path| {
-            if let Err(error) = fs::remove_dir_all(path) {
-                eprintln!(
-                    "임시 {} 폴더 제거 실패: {}: {error}",
-                    self.label,
-                    path.display()
-                );
-            }
-        };
         let result = (|| {
             let report = fill(&temporary)?;
             if (self.exists)(&backup)? {
@@ -65,14 +56,11 @@ impl LockedCache {
                 })?;
             }
             let previous = cache.is_dir().then_some(backup.as_path());
-            replace_dir(&temporary, cache, previous, || Ok(()))?;
-            if let Some(path) = previous {
-                cleanup(path);
-            }
+            replace_dir_and_remove_backup(&temporary, cache, previous, self.label)?;
             Ok(report)
         })();
         if result.is_err() {
-            cleanup(&temporary);
+            remove_temporary(&temporary, self.label);
         }
         result
     }
@@ -83,6 +71,17 @@ impl LockedCache {
 }
 
 impl Lock {
+    pub(crate) fn for_tables(staging: &Path) -> anyhow::Result<Self> {
+        let lock = Self::acquire(staging)?;
+        let incomplete = staging.join(TABLES_INCOMPLETE);
+        anyhow::ensure!(
+            metadata_if_present(&incomplete)?.is_none(),
+            "staging 테이블 생성 미완료: {}. `datapack-build tables`를 다시 실행하세요",
+            incomplete.display()
+        );
+        Ok(lock)
+    }
+
     pub(crate) fn acquire(staging: &Path) -> anyhow::Result<Self> {
         let path = staging.join(".assets-pack.lock");
         metadata_if_present(&path)?;
@@ -146,7 +145,7 @@ pub(crate) fn check_file(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn mark_incomplete(path: &Path) -> anyhow::Result<()> {
+fn mark_incomplete(path: &Path) -> anyhow::Result<()> {
     match fs::File::create_new(path) {
         Ok(_) => Ok(()),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => check_file(path),
@@ -158,21 +157,25 @@ pub(crate) fn publish_tables(
     staging: &Path,
     write: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    publish_files(staging, TABLES_INCOMPLETE, write)
+}
+
+pub(crate) fn publish_files(
+    staging: &Path,
+    marker: &str,
+    write: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     let _lock = Lock::acquire(staging)?;
-    let incomplete = staging.join(TABLES_INCOMPLETE);
+    let incomplete = staging.join(marker);
     mark_incomplete(&incomplete)?;
     write()?;
     fs::remove_file(&incomplete).with_context(|| format!("{} 제거 실패", incomplete.display()))
 }
 
-pub(crate) fn require_complete_tables(staging: &Path) -> anyhow::Result<()> {
-    let incomplete = staging.join(TABLES_INCOMPLETE);
-    anyhow::ensure!(
-        metadata_if_present(&incomplete)?.is_none(),
-        "staging 테이블 생성 미완료: {}. `datapack-build tables`를 다시 실행하세요",
-        incomplete.display()
-    );
-    Ok(())
+pub(crate) fn remove_temporary(path: &Path, label: &str) {
+    if let Err(error) = fs::remove_dir_all(path) {
+        eprintln!("임시 {label} 폴더 제거 실패: {}: {error}", path.display());
+    }
 }
 
 pub(crate) fn generation_id() -> anyhow::Result<String> {
@@ -190,6 +193,19 @@ pub(crate) fn generation_paths(
         parent.join(format!(".{name}-{id}{extension}")),
         parent.join(format!(".{name}-previous-{id}{extension}")),
     )
+}
+
+pub(crate) fn replace_dir_and_remove_backup(
+    temporary: &Path,
+    destination: &Path,
+    backup: Option<&Path>,
+    label: &str,
+) -> anyhow::Result<()> {
+    replace_dir(temporary, destination, backup, || Ok(()))?;
+    if let Some(path) = backup {
+        remove_temporary(path, label);
+    }
+    Ok(())
 }
 
 pub(crate) fn replace_dir(
@@ -305,11 +321,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let staging = root.path();
         assert!(publish_tables(staging, || anyhow::bail!("write failed")).is_err());
-        let error = require_complete_tables(staging).unwrap_err();
+        let error = Lock::for_tables(staging).err().unwrap();
         assert!(error.to_string().contains("tables"), "{error}");
 
         publish_tables(staging, || Ok(())).unwrap();
-        require_complete_tables(staging).unwrap();
+        let lock = Lock::for_tables(staging).unwrap();
+        assert!(publish_tables(staging, || Ok(())).is_err());
+        drop(lock);
+        publish_tables(staging, || Ok(())).unwrap();
     }
 
     #[test]

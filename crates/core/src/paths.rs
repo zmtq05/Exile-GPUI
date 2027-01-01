@@ -15,6 +15,17 @@ pub fn game_home(home: &Path, game: Game) -> PathBuf {
     home.join(game.token())
 }
 
+/// 확장자와 끝 공백을 뺀 이름이 DOS 예약 장치명인지 검사한다.
+pub fn is_dos_device(stem: &str) -> bool {
+    ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(name))
+        || stem.split_at_checked(3).is_some_and(|(prefix, suffix)| {
+            (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+                && (matches!(suffix.as_bytes(), [b'1'..=b'9']) || matches!(suffix, "¹" | "²" | "³"))
+        })
+}
+
 /// Windows의 정션도 디렉터리로 따라가지 않는다.
 pub fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]

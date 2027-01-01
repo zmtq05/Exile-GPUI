@@ -229,7 +229,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             let cfg = load_config()?;
             let build_dir = build_dir();
             let raw_dir = build_dir.join("raw").join(&cfg.patch);
-            let out_dir = build_dir.join("pack-staging").join(&cfg.patch);
+            let out_dir = cfg.staging_dir(&build_dir);
             let report = match cfg.game {
                 Game::Poe1 => {
                     let ex = exceptions::load(&cli.repo)?;

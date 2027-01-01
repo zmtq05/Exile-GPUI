@@ -139,7 +139,7 @@ impl RuneBook {
             Err(error) => return Err(error),
         };
         Self::new(&shapes, |rune| {
-            let path = pack_dir.join(format!("icons/{}.png", rune_icon_kind(rune)));
+            let path = pack_dir.join(crate::datapack::icon_path(&rune_icon_kind(rune)));
             let icon = match image::open(path) {
                 Ok(icon) => icon.into_rgba8(),
                 Err(image::ImageError::IoError(error))
