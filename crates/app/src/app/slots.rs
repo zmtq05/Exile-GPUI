@@ -84,7 +84,10 @@ impl PobCopies {
         sequence: impl FnOnce() -> u32,
         write: impl FnOnce(u32) -> ClipboardWriteOutcome,
     ) -> Option<bool> {
-        let mut last_write = self.last_write.lock().expect("PoB copy lock poisoned");
+        let mut last_write = self
+            .last_write
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.is_latest(ticket) {
             return None;
         }

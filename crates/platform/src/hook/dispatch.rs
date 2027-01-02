@@ -319,7 +319,10 @@ impl HookStats {
     }
 
     pub fn primary_buttons(&self) -> PrimaryButtons {
-        let buttons = self.primary.lock().expect("primary buttons");
+        let buttons = self
+            .primary
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.primary_lost.load(Ordering::Acquire) {
             return PrimaryButtons::default();
         }
@@ -604,11 +607,11 @@ impl EventRetry {
             if !matches!(kind, Completion::TreeHide | Completion::GemCutAlt) {
                 self.discard_completion(kind);
             }
-            *self
-                .completions
-                .iter_mut()
-                .find(|slot| slot.is_none())
-                .expect("대기 중인 유형별 최대 이벤트 수 이내") = Some(event);
+            if let Some(slot) = self.completions.iter_mut().find(|slot| slot.is_none()) {
+                *slot = Some(event);
+            } else {
+                stats.overflow.fetch_add(1, Ordering::Relaxed);
+            }
         }
         sent
     }

@@ -73,7 +73,10 @@ impl PendingSettings {
             }
         }
         let pending = Arc::make_mut(&mut self.draft.to);
-        key.assign(pending, value);
+        if !key.assign(pending, value) {
+            log::error!("설정 키 {key:?}에 맞지 않는 값입니다");
+            return;
+        }
         let events = &mut pending.map_events;
         // 고른 알림 없이 전체를 켜면 아무 일도 없으므로 모두 고른다.
         if key == SettingKey::MapEventsEnabled && events.enabled && !events.any() {
@@ -106,6 +109,7 @@ impl PendingSettings {
         match target {
             HotkeyTarget::Setting(key) => {
                 key.assign(&mut trial, PendingValue::Hotkey(Some(hotkey)))
+                    .then_some(())?;
             }
             HotkeyTarget::ChatGroup(index) => {
                 trial.chat_macros.groups.get_mut(index)?.key = Some(hotkey);
@@ -132,8 +136,10 @@ impl PendingSettings {
 
     pub fn edit_string_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
         let pending = Arc::make_mut(&mut self.draft.to);
-        edit(key.strings_mut(pending));
-        self.revalidate(Some(key));
+        if let Some(list) = key.strings_mut(pending) {
+            edit(list);
+            self.revalidate(Some(key));
+        }
     }
 
     pub fn edit_chat_groups(&mut self, edit: impl FnOnce(&mut Vec<ChatGroup>)) {

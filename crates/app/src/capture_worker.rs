@@ -127,7 +127,7 @@ impl CaptureSource for WgcSource {
         let result = self
             .capturer
             .as_mut()
-            .unwrap()
+            .ok_or("캡처를 초기화하지 못했습니다")?
             .capture_with_timing(self.hwnd, region, timing);
         if result.as_ref().is_err_and(|error| error.is_device_lost()) {
             self.capturer = None;
@@ -454,11 +454,12 @@ fn perform(
 
 fn save_failed_capture(dir: &Path, stamp: &str, id: &str, image: &Image) -> io::Result<()> {
     fs::create_dir_all(dir)?;
+    let bytes = crate::calibration_store::png_bytes(image)?;
     let mut path = dir.join(format!("{stamp}-{id}.png"));
     let mut suffix = 0;
     loop {
         match File::create_new(&path) {
-            Ok(mut file) => return file.write_all(&crate::calibration_store::png_bytes(image)),
+            Ok(mut file) => return file.write_all(&bytes),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 // 번호는 시각에 붙여 'vendor-1' 같은 다른 목록의 이름을 보존한다.
                 suffix += 1;

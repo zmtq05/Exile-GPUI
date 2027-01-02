@@ -777,14 +777,26 @@ impl Coordinator {
                 settings.map_tracker.enabled.then_some(&mut map_tracker),
             )
             .await;
-        let worker = Rc::try_unwrap(worker)
-            .ok()
-            .expect("훅 펌프 종료 후 붙여넣기 작업자");
-        let counts = cx
-            .background_executor()
-            .spawn(async move { worker.stop() })
-            .await;
-        safety.add(counts);
+        match Rc::try_unwrap(worker) {
+            Ok(worker) => safety.add(
+                cx.background_executor()
+                    .spawn(async move { worker.stop() })
+                    .await,
+            ),
+            Err(worker) => {
+                log::error!("붙여넣기 작업자 참조가 남아 종료를 요청했습니다");
+                if let Some(handle) = worker.request_stop()
+                    && cx
+                        .background_executor()
+                        .spawn(async move { handle.join() })
+                        .await
+                        .is_err()
+                {
+                    log::error!("붙여넣기 작업자 종료 실패");
+                }
+                safety.add(worker.take_counts());
+            }
+        }
         if let Some(save) = calibration.save {
             save.await;
         }

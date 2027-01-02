@@ -301,7 +301,7 @@ pub struct Session {
     ),
     guide: Guide,
     guide_state: GuideState,
-    display_cache: RefCell<Option<guide::CachedDisplay>>,
+    display_cache: RefCell<Option<std::sync::Arc<guide::CachedDisplay>>>,
     template_cache: RefCell<guide::ParsedTemplates>,
     pub(crate) bank: SlotBank,
     slot_order: Vec<u8>,
@@ -517,7 +517,9 @@ impl Session {
     pub(crate) fn protect_relocated(&mut self) -> Option<UiNotice> {
         let mut slots = Vec::new();
         for (index, &slot) in self.slot_order.iter().enumerate() {
-            let runtime = self.bank.slot_mut(slot).expect("occupied slot");
+            let Ok(runtime) = self.bank.slot_mut(slot) else {
+                continue;
+            };
             if runtime.dirty {
                 runtime.writable = false;
                 slots.push((index + 1).to_string());
@@ -548,8 +550,7 @@ impl Session {
         self.slot_order
             .iter()
             .position(|&id| id == slot)
-            .expect("occupied slot") as u8
-            + 1
+            .map_or(slot, |index| index as u8 + 1)
     }
 
     pub(crate) fn move_slot(&mut self, slot: u8, to: usize) {
@@ -803,11 +804,8 @@ impl Session {
     }
 
     fn advance_view(&mut self) {
-        self.view_generation = self
-            .view_generation
-            .checked_add(1)
-            .expect("view generation overflow");
-        self.guide_page_generation += 1;
+        self.view_generation = self.view_generation.wrapping_add(1);
+        self.guide_page_generation = self.guide_page_generation.wrapping_add(1);
         self.clear_pob_copy_notice();
     }
 
@@ -838,7 +836,7 @@ impl Session {
 
     fn activate(&mut self, slot: u8) {
         self.confirm_login();
-        self.bank.active = slot;
+        self.bank.activate(slot);
         self.drop_unseen_peek();
         self.clear_vendor_alert();
         self.refresh_guide_page_warning();

@@ -571,6 +571,7 @@ fn spaces(s: &str) -> String {
 }
 pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) -> ParsedReward {
     // 글자 인식이 수량 뒤의 `x`를 `)(`나 `>(`로 자주 읽는다.
+    #[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?x)^(?:
@@ -578,11 +579,13 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
                 |(?:[xX×]|[)>]\()(\s+.+|[가-힣].+)
             )$",
         )
-        .unwrap()
+        .expect("고정 정규식 리터럴")
     });
     // 한국어 이름은 한글이나 `)`로 끝난다. 그 뒤의 한두 글자는 줄의 오른쪽 테두리를 읽은 것이다.
-    static EDGE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"([가-힣)])\s*[^가-힣()\s]{1,2}$").unwrap());
+    #[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
+    static EDGE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"([가-힣)])\s*[^가-힣()\s]{1,2}$").expect("고정 정규식 리터럴")
+    });
     let mut corrected =
         spaces(raw.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\'' | ',')));
     corrected = EDGE.replace(&corrected, "$1").into_owned();
@@ -605,8 +608,7 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
         let name = c
             .get(2)
             .or_else(|| c.get(3))
-            .unwrap()
-            .as_str()
+            .map_or("", |m| m.as_str())
             .trim_start()
             .to_owned();
         let stack = c
@@ -858,6 +860,7 @@ pub struct PricedRow {
 pub const NO_PRICE: &str = "시세 없음";
 /// 거래소에 없는 보상. 젬은 이름 앞에 종류가 붙고, 고유 아이템은 부위만, 미가공 젬은 레벨 없이 나올 때가 있다.
 fn never_priced(name: &str) -> bool {
+    #[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^(?:(?:스킬(?: 레벨 [0-9]+)?|보조) ?:",
@@ -865,7 +868,7 @@ fn never_priced(name: &str) -> bool {
             r"|베리시움 더미|크릴슨의 만 열쇠|(?:메드베드|우트레드|보라나|올로스)의 은혜",
             r"|미가공 [^(]+ 젬)$)",
         ))
-        .unwrap()
+        .expect("고정 정규식 리터럴")
     });
     LABEL.is_match(name)
 }

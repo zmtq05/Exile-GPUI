@@ -141,10 +141,10 @@ impl<T> PresetBook<T> {
             .ok_or(PresetError::NotFound)
     }
     pub fn active(&self) -> &PresetEntry<T> {
-        &self.presets[self.index(&self.active).expect("활성 프리셋")]
+        &self.presets[self.index(&self.active).unwrap_or(0)]
     }
     pub fn active_mut(&mut self) -> &mut PresetEntry<T> {
-        let i = self.index(&self.active).expect("활성 프리셋");
+        let i = self.index(&self.active).unwrap_or(0);
         &mut self.presets[i]
     }
     pub fn presets(&self) -> &[PresetEntry<T>] {
@@ -166,10 +166,10 @@ impl<T> PresetBook<T> {
         if !self.can_add() {
             return Err(PresetError::Full);
         }
-        let id = (1..)
+        let id = (1..=self.presets.len() + 1)
             .map(|n| format!("p{n}"))
             .find(|id| self.index(id).is_err())
-            .unwrap();
+            .unwrap_or_else(|| format!("p{}", self.presets.len() + 1));
         self.presets.push(PresetEntry {
             id: id.clone(),
             name: name.into(),

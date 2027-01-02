@@ -128,7 +128,7 @@ fn header_tree(session: &Session, stage: Option<u32>, opacity: u8) -> TreeView {
         br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#,
     )
     .unwrap();
-    TreeView::new(session, pair, &tref, Arc::new(data), opacity, 100, 2160)
+    TreeView::new(session, pair, &tref, Arc::new(data), opacity, 100, 2160).unwrap()
 }
 
 fn open_header(
@@ -289,7 +289,7 @@ fn foreign_ascendancy_candidate_does_not_activate_hold() {
     let session = session_for("asc");
     let (pair, tref) = selected_tree(&session, None).unwrap();
     let data = TreeData::from_json(br#"{"nodes":{"1":{"group":1,"ascendancyName":"A"},"2":{"group":1,"ascendancyName":"A"}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#).unwrap();
-    let mut view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
+    let mut view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160).unwrap();
     assert!(!view.hold(TreeScreen::Ascendancy(1), ActionPhase::Press));
     assert!(view.held.is_empty());
 }
@@ -517,7 +517,7 @@ async fn open_tree_follows_level_up_before_the_next_key(app: &mut TestAppContext
     let start = position(&data.nodes[&54447], &data, orbits).unwrap().point;
     let mastery = position(&data.nodes[&40271], &data, orbits).unwrap().point;
     let height = target.client.height;
-    let view = TreeView::new(&session, pair, &tref, data.clone(), 100, 100, height);
+    let view = TreeView::new(&session, pair, &tref, data.clone(), 100, 100, height).unwrap();
     let window = TreeWindow::test_open(app, view, &target);
     let handle = window.window.handle();
     let scale = window.layout().scale;
@@ -731,7 +731,8 @@ fn reopening_after_level_up_keeps_the_class_start_at_the_middle_click() {
     let data = Arc::new(TreeData::load(&tref.path).unwrap());
     let orbits = session.pack().orbits.as_ref().unwrap();
     let class_start = position(&data.nodes[&54447], &data, orbits).unwrap().point;
-    let first = TreeView::new(&session, pair, &tref, data.clone(), 100, 100, client.height);
+    let first =
+        TreeView::new(&session, pair, &tref, data.clone(), 100, 100, client.height).unwrap();
     let old = TreeLayout::new(&first.stage.main, scale);
     let cursor = PhysicalPoint { x: 1234, y: 567 };
     let saved = rect_centering_start(client, old.bounds, old.anchor, scale, cursor).unwrap();
@@ -740,7 +741,7 @@ fn reopening_after_level_up_keeps_the_class_start_at_the_middle_click() {
     session.apply_log(&level_up(12), 0);
     let (pair, tref) = selected_tree(&session, None).unwrap();
     assert_eq!(pair.cur, 1);
-    let second = TreeView::new(&session, pair, &tref, data, 100, 100, client.height);
+    let second = TreeView::new(&session, pair, &tref, data, 100, 100, client.height).unwrap();
     for percent in [100, 150] {
         let scale = tree_physical_scale(client.height, percent);
         let next = TreeLayout::new(&second.stage.main, scale);
@@ -821,7 +822,7 @@ fn held_overview_shows_and_releasing_it_returns_to_the_stage() {
     let session = session_for("asc");
     let (pair, tref) = selected_tree(&session, None).unwrap();
     let data = TreeData::from_json(br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#).unwrap();
-    let mut view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
+    let mut view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160).unwrap();
     assert!(view.hold(TreeScreen::Overview, ActionPhase::Press));
     assert_eq!(view.screen(), TreeScreen::Overview);
     assert!(view.hold(TreeScreen::Overview, ActionPhase::Release));

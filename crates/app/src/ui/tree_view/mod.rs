@@ -325,7 +325,10 @@ impl TreeOverlay {
         if !Arc::ptr_eq(&load.identity, &loaded.identity) {
             return Ok(None);
         }
-        let request = self.pending.take().expect("기다리는 트리 요청").request;
+        let Some(pending) = self.pending.take() else {
+            return Ok(None);
+        };
+        let request = pending.request;
         let data = loaded.result.map_err(tree_notice)?;
         self.trees
             .insert(request.tref.path.clone(), Arc::clone(&data));
@@ -363,7 +366,8 @@ impl TreeOverlay {
                 .update(cx, |view, _, cx| {
                     model.update(cx, |m, cx| {
                         m.session.set_tree_stage(stage)?;
-                        view.set_stage(&m.session, pair, &tref, data);
+                        view.set_stage(&m.session, pair, &tref, data)
+                            .ok_or_else(|| tree_notice("트리 정보를 읽을 수 없습니다"))?;
                         cx.notify();
                         Ok(())
                     })?;
@@ -389,17 +393,19 @@ impl TreeOverlay {
             }
             Ok(window.place_final(cx, target, next_rect, target.tree_scale))
         } else {
-            let view = model.read_with(cx, |m, _| {
-                TreeView::new(
-                    &m.session,
-                    pair,
-                    &tref,
-                    data,
-                    target.opacity,
-                    target.tree_scale,
-                    target.client.height,
-                )
-            });
+            let view = model
+                .read_with(cx, |m, _| {
+                    TreeView::new(
+                        &m.session,
+                        pair,
+                        &tref,
+                        data,
+                        target.opacity,
+                        target.tree_scale,
+                        target.client.height,
+                    )
+                })
+                .ok_or_else(|| tree_notice("트리 정보를 읽을 수 없습니다"))?;
             let next = TreeLayout::new(&view.stage.main, phys_scale);
             let adjusted = next.reopen_adjustment(self.last_layout, target.saved);
             let target = TreeTarget {

@@ -412,7 +412,7 @@ fn outside_list_item_survives(key: SettingKey, first: &str, outside: &str, mine:
     let source = format!("[{}]\n{} = ['{first}']\n", key.section(), key.name());
     let base = Settings::parse(&path, &source).unwrap();
     let mut pending = base.clone();
-    key.strings_mut(&mut pending).push(mine.into());
+    key.strings_mut(&mut pending).unwrap().push(mine.into());
     let changed = source.replace("']\n", &format!("', '{outside}']\n"));
     fs::write(&path, &changed).unwrap();
     let result = save_settings(&path, &base, &pending, resolve);

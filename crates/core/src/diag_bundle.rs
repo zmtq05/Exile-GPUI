@@ -2,29 +2,35 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
+#[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
 static SECRET_REDACTIONS: LazyLock<[(Regex, &'static str); 4]> = LazyLock::new(|| {
     [
         (
-            Regex::new(r#"(?i)Authorization["']?[ \t]*[:=][^\r\n]*"#).unwrap(),
+            Regex::new(r#"(?i)Authorization["']?[ \t]*[:=][^\r\n]*"#)
+                .expect("고정 정규식 리터럴"),
             "Authorization: <REDACTED>",
         ),
         (
-            Regex::new(r#"(?i)POESESSID["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s;,"']+)"#).unwrap(),
+            Regex::new(r#"(?i)POESESSID["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s;,"']+)"#)
+                .expect("고정 정규식 리터럴"),
             "POESESSID=<REDACTED>",
         ),
         (
-            Regex::new(r#"(?i)\b(?:access_?token|api_?key|token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s&;,"']+)"#).unwrap(),
+            Regex::new(r#"(?i)\b(?:access_?token|api_?key|token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s&;,"']+)"#)
+                .expect("고정 정규식 리터럴"),
             "<REDACTED_TOKEN>",
         ),
         (
-            Regex::new(r#"(?i)pobb\.in/u/[^\s"']+"#).unwrap(),
+            Regex::new(r#"(?i)pobb\.in/u/[^\s"']+"#).expect("고정 정규식 리터럴"),
             "pobb.in/u/<USER>",
         ),
     ]
 });
 
-static WINDOWS_USER_DIR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\r\n"'<>|:,;)\]]+"#).unwrap());
+#[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
+static WINDOWS_USER_DIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\r\n"'<>|:,;)\]]+"#).expect("고정 정규식 리터럴")
+});
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RedactionContext {
@@ -92,11 +98,15 @@ pub fn redact_text(text: &str, ctx: &RedactionContext) -> String {
         };
         result = re
             .replace_all(&result, |caps: &Captures<'_>| {
-                let rest = &result[caps.get(0).unwrap().end()..];
+                let Some(matched) = caps.get(0) else {
+                    return String::new();
+                };
+                let rest = result.get(matched.end()..).unwrap_or("");
                 if rest.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.')) {
-                    caps[0].to_owned()
+                    matched.as_str().to_owned()
                 } else {
-                    format!("{}<USER>", &caps[1])
+                    let prefix = caps.get(1).map_or("", |m| m.as_str());
+                    format!("{prefix}<USER>")
                 }
             })
             .into_owned();
@@ -132,19 +142,18 @@ pub fn format_bundle(
         input.safety_json.as_deref().unwrap_or("(missing)"),
     );
     if let Some(prev) = &input.prev_log {
-        writeln!(
+        let _ = writeln!(
             report,
             "\n[exile-gpui.log.1 (tail)]\n{}",
             tail_lines(prev, max_log_lines)
-        )
-        .unwrap();
+        );
     }
     let current = input
         .current_log
         .as_deref()
         .map(|log| tail_lines(log, max_log_lines))
         .unwrap_or("(missing)");
-    writeln!(report, "\n[exile-gpui.log (tail)]\n{current}").unwrap();
+    let _ = writeln!(report, "\n[exile-gpui.log (tail)]\n{current}");
     redact_text(&report, ctx)
 }
 

@@ -1496,9 +1496,14 @@ fn compile(rules: &'static [MapModRule]) -> CompiledPatterns {
             pattern_to_rule.push(index);
         }
     }
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "내장 지도 모드 리터럴 목록")
+    )]
+    let matcher = AhoCorasick::new(patterns).expect("map mod literals fit in one matcher");
     CompiledPatterns {
         rules,
-        matcher: AhoCorasick::new(patterns).expect("map mod literals fit in one matcher"),
+        matcher,
         pattern_to_rule,
     }
 }

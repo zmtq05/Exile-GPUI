@@ -1,8 +1,8 @@
 use std::{
     borrow::Cow,
-    cell::Ref,
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
+    sync::Arc,
 };
 
 use exile_core::{
@@ -121,7 +121,7 @@ impl Session {
             plans.insert(slot, build);
         }
         for (slot, build) in plans {
-            let runtime = self.bank.slot_mut(slot).expect("validated slot");
+            let runtime = self.bank.slot_mut(slot)?;
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
             let needs_save = RuntimeSlot::relocate_progress(
                 &mut runtime.state.progress,
@@ -695,15 +695,14 @@ impl Session {
         self.cached_display().step.clone()
     }
 
-    fn cached_display(&self) -> Ref<'_, CachedDisplay> {
+    fn cached_display(&self) -> Arc<CachedDisplay> {
         let generation = self.guide_page_generation;
         let position = &self.bank.current().state.progress.display;
         let cached = self.display_cache.borrow();
-        if cached
+        if let Some(hit) = cached
             .as_ref()
-            .is_some_and(|cached| cached.generation == generation && cached.position == *position)
+            .filter(|cached| cached.generation == generation && cached.position == *position)
         {
-            let hit = Ref::map(cached, |cached| cached.as_ref().unwrap());
             #[cfg(test)]
             {
                 let (step, hint, target_area) = self.build_display();
@@ -711,20 +710,19 @@ impl Session {
                 assert_eq!(hit.hint, hint);
                 assert_eq!(hit.target_area, target_area);
             }
-            return hit;
+            return Arc::clone(hit);
         }
         drop(cached);
         let (step, hint, target_area) = self.build_display();
-        *self.display_cache.borrow_mut() = Some(CachedDisplay {
+        let display = Arc::new(CachedDisplay {
             generation,
             position: position.clone(),
             step,
             hint,
             target_area,
         });
-        Ref::map(self.display_cache.borrow(), |cached| {
-            cached.as_ref().unwrap()
-        })
+        *self.display_cache.borrow_mut() = Some(Arc::clone(&display));
+        display
     }
 
     fn build_display(&self) -> (DisplayedStep, Option<PathBuf>, Option<AreaId>) {
@@ -778,7 +776,8 @@ impl Session {
             let step = visible.step;
             let mut render = |text: &str| {
                 if !templates.contains_key(text) {
-                    let pieces = parse_template(text).expect("validated guide template");
+                    let pieces =
+                        parse_template(text).unwrap_or_else(|_| vec![Piece::Text(text.to_owned())]);
                     templates.insert(text.to_owned(), pieces);
                 }
                 render_spans(&templates[text], &step.refs, &self.pack)

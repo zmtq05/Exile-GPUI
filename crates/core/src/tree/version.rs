@@ -7,8 +7,10 @@ use regex::Regex;
 
 use crate::datapack::DataPack;
 
-static TREE_VERSION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+)_(\d+)(_ruthless)?(_alternate)?$").unwrap());
+#[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
+static TREE_VERSION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\d+)_(\d+)(_ruthless)?(_alternate)?$").expect("고정 정규식 리터럴")
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRef {

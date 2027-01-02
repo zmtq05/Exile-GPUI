@@ -82,7 +82,9 @@ pub(crate) fn tab_stop(button: Stateful<Div>, enabled: bool, cx: &App) -> Statef
         return button;
     };
     let color = cx.global::<Theme>().colors.focus_border;
-    let id = gpui::Element::id(&button).expect("설정 단추의 ID");
+    let Some(id) = gpui::Element::id(&button) else {
+        return button;
+    };
     let mut map = stops.stops.borrow_mut();
     let stop = map.entry(id).or_insert_with(|| TabStop {
         handle: cx.focus_handle().tab_stop(true),

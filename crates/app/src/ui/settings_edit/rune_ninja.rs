@@ -68,13 +68,17 @@ impl SettingsWindow {
         if self.is_applying(cx) || !self.feature_on(Feature::RuneNinja) {
             return;
         }
-        let Some(rule) = AutocorrectRule::parse(self.edit_input(key).unwrap().read(cx).text())
-        else {
+        let Some(input) = self.edit_input(key) else {
+            return;
+        };
+        let Some(rule) = AutocorrectRule::parse(input.read(cx).text()) else {
             return;
         };
         self.edits
             .edit_string_list(key, |list| list.push(rule.to_string()));
-        self.edits.field_mut(key).reset(String::new(), cx);
+        if let Some(field) = self.edits.field_mut(key) {
+            field.reset(String::new(), cx);
+        }
         cx.notify();
     }
 
@@ -277,8 +281,9 @@ impl SettingsWindow {
                 .map(|key| self.color_setting_row(key, ColorUse::Text, ready, scale, cx)),
         );
         let key = RuneNinjaAutocorrect;
-        let draft = self.edit_input(key).unwrap().read(cx);
-        let valid = AutocorrectRule::parse(draft.text()).is_some();
+        let valid = self
+            .edit_input(key)
+            .is_some_and(|input| AutocorrectRule::parse(input.read(cx).text()).is_some());
         let add = self.field_row(
             key,
             None,

@@ -327,10 +327,18 @@ pub struct Layout {
 }
 
 impl Layout {
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "컴파일 시점에 포함한 내장 배치 JSON")
+    )]
     pub fn poe2() -> Self {
         Self::parse(POE2_LAYOUT, Game::Poe2).expect("내장 PoE2 Stash-Ninja 배치 자료")
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "컴파일 시점에 포함한 내장 배치 JSON")
+    )]
     pub fn poe1() -> Self {
         Self::parse(POE1_LAYOUT, Game::Poe1).expect("내장 PoE1 Stash-Ninja 배치 자료")
     }

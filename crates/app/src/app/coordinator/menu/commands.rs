@@ -339,7 +339,13 @@ impl Coordinator {
 
     pub(super) fn handle_item_picked(&mut self, cx: &mut AsyncApp, index: usize) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        let mut popup = self.overlays.item_menu.take().expect("열린 아이템 링크");
+        let Some(mut popup) = self.overlays.item_menu.take() else {
+            return;
+        };
+        if index >= popup.choices.len() {
+            popup.close(cx, hook);
+            return;
+        }
         let choice = popup.choices.swap_remove(index);
         popup.close(cx, hook);
         let link = match choice {

@@ -18,11 +18,14 @@ impl OcrEngineCache {
         f: impl FnOnce(&OcrEngineHandle) -> Result<R, OcrError>,
     ) -> Result<R, OcrError> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().is_none_or(|(cached, _)| *cached != lang) {
-            *guard = None;
-            *guard = Some((lang, OcrEngineHandle::new(lang)?));
-        }
-        f(&guard.as_ref().unwrap().1)
+        let engine = match guard.as_ref() {
+            Some((cached, engine)) if *cached == lang => engine,
+            _ => {
+                *guard = None;
+                &guard.insert((lang, OcrEngineHandle::new(lang)?)).1
+            }
+        };
+        f(engine)
     }
 
     /// 잠겨 있거나 비어 있으면 None을 반환한다.

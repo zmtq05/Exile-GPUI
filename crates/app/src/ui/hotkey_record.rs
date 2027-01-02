@@ -150,9 +150,12 @@ pub fn record_key(
             .map(KeyName::Digit)
             .chain(SYMBOLS.iter().map(|&c| KeyName::Symbol(c)))
         {
+            let Some(name_for_key) = gpui_key_name(key) else {
+                continue;
+            };
             let expected = Keystroke {
                 modifiers,
-                key: gpui_key_name(key).expect("숫자와 기호는 GPUI 키 이름이 있다"),
+                key: name_for_key,
                 key_char: None,
             };
             if shifted(expected).key == name {

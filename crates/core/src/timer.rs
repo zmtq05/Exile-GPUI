@@ -228,14 +228,14 @@ impl CampaignTimer {
         let name = self.started_at.as_deref().filter(|_| self.completed)?;
         let mut header = String::from("시작 시각(UTC)");
         for &(_, label) in campaign(game).acts {
-            write!(header, ",{label}").unwrap();
+            let _ = write!(header, ",{label}");
         }
         header.push_str(",총 시간\n");
         let mut row = format!("\"{}\"", name.replace('"', "\"\""));
         for seconds in self.split_seconds() {
-            write!(row, ",{}", format_time(seconds)).unwrap();
+            let _ = write!(row, ",{}", format_time(seconds));
         }
-        writeln!(row, ",{}", format_time(self.total().as_secs())).unwrap();
+        let _ = writeln!(row, ",{}", format_time(self.total().as_secs()));
         Some(CampaignCsv { header, row })
     }
 }

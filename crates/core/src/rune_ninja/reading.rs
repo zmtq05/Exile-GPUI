@@ -225,7 +225,7 @@ impl Distances {
             (strokes.clone(), scores)
         };
         self.0.push(entry);
-        &self.0.last().unwrap().1
+        self.0.last().map_or(&[], |(_, scores)| scores.as_slice())
     }
 }
 

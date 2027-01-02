@@ -122,7 +122,11 @@ impl PasteState {
                 (a.original_act != act, &a.gem).cmp(&(b.original_act != act, &b.gem))
             });
         }
-        self.pending.back_mut().expect("generated request").purchase = Some(Rc::new(Purchase {
+        self.pending
+            .back_mut()
+            .filter(|p| p.id == request.id)
+            .ok_or_else(empty)?
+            .purchase = Some(Rc::new(Purchase {
             generation: request.id,
             slot_generation: session.view_generation(),
             area_generation: session.area_generation(),
@@ -254,9 +258,9 @@ impl PasteState {
     }
 
     pub(crate) fn set_mode_ticket(&mut self, request: &PasteRequest, ticket: u64) {
-        let pending = self.pending.back_mut().expect("보낼 붙여넣기");
-        assert_eq!(pending.id, request.id);
-        pending.mode_ticket = Some(ticket);
+        if let Some(pending) = self.pending.back_mut().filter(|p| p.id == request.id) {
+            pending.mode_ticket = Some(ticket);
+        }
     }
 
     pub(crate) fn wheel_ticket(&self, outcome: &PasteOutcome) -> Option<u64> {

@@ -7,11 +7,7 @@ pub fn suggest<'a>(
     let query_ascii = query.is_ascii();
     let query_bytes = query.as_bytes();
     let mut query_chars: Option<Vec<char>> = (!query_ascii).then(|| query.chars().collect());
-    let query_len = if query_ascii {
-        query_bytes.len()
-    } else {
-        query_chars.as_ref().unwrap().len()
-    };
+    let query_len = query_chars.as_ref().map_or(query_bytes.len(), Vec::len);
     let limit = 3.max(query_len / 3);
     let outside = limit + 1;
     let min_bytes = query_len.saturating_sub(limit);

@@ -570,7 +570,9 @@ fn ultimatum_target<'a>(pack: &'a DataPack, name: &str) -> Option<&'a str> {
 }
 
 fn ultimatum_items(pack: &DataPack, sacrifice: &str, reward: &str) -> Option<MenuEntry> {
-    static COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s+x\d+개?$").unwrap());
+    #[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
+    static COUNT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s+x\d+개?$").expect("고정 정규식 리터럴"));
     if reward.contains("소모되는 화폐") || contains_ci(reward, "sacrificed currency") {
         return None;
     }
@@ -789,12 +791,11 @@ fn build_links(
             .or_else(|| clip.lines().find_map(ordinary_legion))
     {
         let mut url = String::with_capacity(105);
-        write!(
+        let _ = write!(
             url,
             "https://vilsol.github.io/timeless-jewels/tree?jewel={}&conqueror={}&seed={}&mode=seed",
             l.jewel, l.conqueror, l.seed
-        )
-        .unwrap();
+        );
         menu.add("무궁한 주얼 계산기", url, None);
     }
     if identified && item.sockets != 0 {

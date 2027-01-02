@@ -171,9 +171,13 @@ impl Hotkey {
             }
         }
         match self.key {
-            KeyName::F(n) => write!(label, "F{n}").unwrap(),
+            KeyName::F(n) => {
+                let _ = write!(label, "F{n}");
+            }
             KeyName::Letter(c) => label.push(char::from(c)),
-            KeyName::Digit(n) => write!(label, "{n}").unwrap(),
+            KeyName::Digit(n) => {
+                let _ = write!(label, "{n}");
+            }
             key @ (KeyName::Symbol(_)
             | KeyName::Numpad(_)
             | KeyName::CapsLock
@@ -191,8 +195,9 @@ impl Hotkey {
             | KeyName::Down
             | KeyName::Left
             | KeyName::Right) => {
-                let &(_, name, _) = key.named().expect("기호와 숫자패드 글자는 이름 표에 있다");
-                label.push_str(name);
+                if let Some(&(_, name, _)) = key.named() {
+                    label.push_str(name);
+                }
             }
         }
         label

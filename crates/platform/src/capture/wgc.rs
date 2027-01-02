@@ -440,7 +440,23 @@ impl WgcCapturer {
         {
             self.bind(hwnd)?;
         }
-        let session = self.session.as_mut().unwrap();
+        let Some(mut session) = self.session.take() else {
+            return Err(CaptureError::Timeout);
+        };
+        let result =
+            self.capture_with_session(&mut session, hwnd, region, initial_client_size, timing);
+        self.session = Some(session);
+        result
+    }
+
+    fn capture_with_session(
+        &self,
+        session: &mut Session,
+        hwnd: Hwnd,
+        region: PhysicalRect,
+        initial_client_size: (u32, u32),
+        timing: Option<&mut WgcTiming>,
+    ) -> Result<Image, CaptureError> {
         let selecting = Instant::now();
         let deadline = selecting + Duration::from_millis(100);
         loop {
@@ -488,24 +504,26 @@ impl WgcCapturer {
                     ));
                 }
                 check_frame_texture(&desc, session.size)?;
-                if session.previous.is_none() {
-                    desc.Usage = D3D11_USAGE_DEFAULT;
-                    desc.BindFlags = 0;
-                    desc.CPUAccessFlags = 0;
-                    desc.MiscFlags = 0;
-                    let mut previous = None;
-                    // SAFETY: `desc`와 `previous`가 호출 동안 살아 있고 초기 데이터는 넘기지 않는다.
-                    unsafe {
-                        self.device
-                            .CreateTexture2D(&desc, None, Some(&mut previous))
+                let previous = match session.previous.as_mut() {
+                    Some(previous) => previous,
+                    None => {
+                        desc.Usage = D3D11_USAGE_DEFAULT;
+                        desc.BindFlags = 0;
+                        desc.CPUAccessFlags = 0;
+                        desc.MiscFlags = 0;
+                        let mut previous = None;
+                        // SAFETY: `desc`와 `previous`가 호출 동안 살아 있고 초기 데이터는 넘기지 않는다.
+                        unsafe {
+                            self.device
+                                .CreateTexture2D(&desc, None, Some(&mut previous))
+                        }
+                        .map_err(api_error)?;
+                        session.previous.insert(CachedFrame {
+                            texture: created(previous)?,
+                            client_size: captured_client_size,
+                        })
                     }
-                    .map_err(api_error)?;
-                    session.previous = Some(CachedFrame {
-                        texture: created(previous)?,
-                        client_size: captured_client_size,
-                    });
-                }
-                let previous = session.previous.as_mut().unwrap();
+                };
                 // SAFETY: 두 텍스처는 같은 장치의 것이다. 창 크기가 바뀌면 `previous`를 버리므로 크기와 형식도 같다.
                 unsafe {
                     self.context.CopyResource(&previous.texture, &texture);
@@ -522,7 +540,7 @@ impl WgcCapturer {
             }
         }
         let reading = timing.as_ref().map(|_| Instant::now());
-        let result = self.read_region(hwnd, region);
+        let result = self.read_region(session, hwnd, region);
         if let Some((timing, reading)) = timing.zip(reading) {
             timing.read_region = Some(reading.elapsed());
             timing.frame_select = Some(reading.duration_since(selecting));
@@ -530,8 +548,15 @@ impl WgcCapturer {
         result
     }
 
-    fn read_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
-        let session = self.session.as_mut().unwrap();
+    fn read_region(
+        &self,
+        session: &mut Session,
+        hwnd: Hwnd,
+        region: PhysicalRect,
+    ) -> Result<Image, CaptureError> {
+        let Session {
+            previous, staging, ..
+        } = session;
         let (x, y) = crop_origin(
             || {
                 let mut bounds = RECT::default();
@@ -559,7 +584,10 @@ impl WgcCapturer {
                 Ok(origin)
             },
         )?;
-        let source = &session.previous.as_ref().unwrap().texture;
+        let Some(previous) = previous.as_ref() else {
+            return Err(CaptureError::Timeout);
+        };
+        let source = &previous.texture;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `desc`는 호출 동안 쓸 수 있다.
         unsafe {
@@ -573,32 +601,33 @@ impl WgcCapturer {
             return Err(CaptureError::OutOfClient);
         }
         let (width, height) = (region.width, region.height);
-        if session
-            .staging
-            .as_ref()
-            .is_none_or(|(_, w, h)| *w != width || *h != height)
-        {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_STAGING,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                ..Default::default()
-            };
-            let mut staging = None;
-            // SAFETY: `desc`와 `staging`이 호출 동안 살아 있고 초기 데이터는 넘기지 않는다.
-            unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }
+        let staging = match staging.as_ref() {
+            Some((tex, w, h)) if *w == width && *h == height => tex,
+            _ => {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: width,
+                    Height: height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_STAGING,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    ..Default::default()
+                };
+                let mut created_staging = None;
+                // SAFETY: `desc`와 `created_staging`이 호출 동안 살아 있고 초기 데이터는 넘기지 않는다.
+                unsafe {
+                    self.device
+                        .CreateTexture2D(&desc, None, Some(&mut created_staging))
+                }
                 .map_err(api_error)?;
-            session.staging = Some((created(staging)?, width, height));
-        }
-        let staging = &session.staging.as_ref().unwrap().0;
+                &staging.insert((created(created_staging)?, width, height)).0
+            }
+        };
         let area = D3D11_BOX {
             left: x as u32,
             top: y as u32,

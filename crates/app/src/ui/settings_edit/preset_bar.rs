@@ -152,10 +152,18 @@ impl SettingsWindow {
                     .chain(suffix.chars())
                     .collect()
             }
-            None => std::iter::once(preset::NEW.to_owned())
-                .chain((2..).map(|number| format!("{} {number}", preset::NEW)))
-                .find(|name| !named(name))
-                .expect("프리셋 수보다 이름이 많다"),
+            None => {
+                let Some(name) = std::iter::once(preset::NEW.to_owned())
+                    .chain(
+                        (2..=chips.len().saturating_add(1))
+                            .map(|number| format!("{} {number}", preset::NEW)),
+                    )
+                    .find(|name| !named(name))
+                else {
+                    return;
+                };
+                name
+            }
         };
         let mut created = None;
         self.edit_preset(kind, cx, |model| {

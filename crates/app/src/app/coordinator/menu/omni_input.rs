@@ -30,7 +30,7 @@ impl Coordinator {
         input: OmniInput,
         mode_ticket: u64,
     ) -> Option<MenuEffect> {
-        let current = self.attached.as_ref().expect("연결");
+        let current = self.attached.as_ref()?;
         let hook = current.hook.as_deref();
         let debug = input.rune_debug(self.app_state.game, &self.settings.rune_ninja);
         self.overlays.track_omni(input, cx);
@@ -124,7 +124,9 @@ impl Coordinator {
     }
 
     pub(super) fn resolve_omni(&mut self, cx: &mut AsyncApp, generation: u64) -> MenuEffect {
-        let current = self.attached.as_ref().expect("연결");
+        let Some(current) = self.attached.as_ref() else {
+            return MenuEffect::None;
+        };
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
             let effect = self.menu_state.omni_effect(
@@ -170,24 +172,27 @@ impl Coordinator {
         let mut can_open = true;
         if let Some(purchase) = purchase {
             self.close_acquire(cx);
-            let current = self.attached.as_ref().expect("foreground attachment");
-            match AcquireWindow::open(
-                cx,
-                &self.model,
-                purchase,
-                &self.settings,
-                current.rect,
-                current.scale,
-                &self.acquire_input,
-            )
-            .await
-            .map_err(acquire_popup_open_failed)
-            {
-                Ok(window) => self.overlays.acquire = Some(window),
-                Err(notice) => {
-                    can_open = false;
-                    self.windows.notices.push(notice);
+            if let Some(current) = self.attached.as_ref() {
+                match AcquireWindow::open(
+                    cx,
+                    &self.model,
+                    purchase,
+                    &self.settings,
+                    current.rect,
+                    current.scale,
+                    &self.acquire_input,
+                )
+                .await
+                .map_err(acquire_popup_open_failed)
+                {
+                    Ok(window) => self.overlays.acquire = Some(window),
+                    Err(notice) => {
+                        can_open = false;
+                        self.windows.notices.push(notice);
+                    }
                 }
+            } else {
+                can_open = false;
             }
         }
         let ticket = self.paste_state.wheel_ticket(&outcome);

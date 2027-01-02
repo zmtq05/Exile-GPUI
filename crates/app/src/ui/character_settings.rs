@@ -419,9 +419,9 @@ impl CharacterSettings {
         let Some(state) = session.slot_state(slot) else {
             return;
         };
-        let epoch = session
-            .slot_epoch(slot)
-            .expect("occupied slot has an epoch");
+        let Some(epoch) = session.slot_epoch(slot) else {
+            return;
+        };
         let name = if state.guide_name.is_empty() {
             state.character_name.clone()
         } else {
@@ -528,7 +528,7 @@ impl CharacterSettings {
             | CharacterEvent::Delete(_)
             | CharacterEvent::ResetProgress(_)
             | CharacterEvent::CopyPob { .. } => {
-                unreachable!("슬롯 작업은 메뉴가 보냄")
+                return item.id("invalid-slot-action");
             }
             CharacterEvent::Import(_) => "import-pob".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),

@@ -324,7 +324,7 @@ fn decide_screen(game: Game, join: &OmniJoin, fallback: Fallback) -> Decision {
         Screen::Completed(_, CaptureResult::Detected { list_id }) if list_id == BETRAYAL_ID => {
             return Decision::Betrayal;
         }
-        Screen::Completed(_, CaptureResult::FullClient(_)) => unreachable!("보정용 전체 캡처"),
+        Screen::Completed(_, CaptureResult::FullClient(_)) => return Decision::None,
         Screen::HdrUnknown | Screen::NoTargets | Screen::Completed(_, _) => {}
     }
     if game == Game::Poe1 && join.profile == OmniProfile::ShortLong {
@@ -461,7 +461,7 @@ impl MenuState {
         search: &SearchStrings,
         templates: &TemplateCache,
     ) -> Option<Vec<DetectTarget>> {
-        let press = self.omni.as_mut().expect("omni 누름");
+        let press = self.omni.as_mut()?;
         let Ok(current) = current else {
             press.join.screen = Screen::HdrUnknown;
             return None;
@@ -644,14 +644,16 @@ impl MenuState {
             }
         }
 
-        let press = self.omni.take().expect("판정한 omni 요청");
+        let Some(press) = self.omni.take() else {
+            return MenuEffect::None;
+        };
         match decision {
             Decision::Item(effect) => effect,
             Decision::None => MenuEffect::None,
             Decision::RuneNinja => {
                 let Screen::Completed(_, CaptureResult::RuneNinja(capture)) = press.join.screen
                 else {
-                    unreachable!("missing runeshaping image")
+                    return MenuEffect::None;
                 };
                 MenuEffect::RuneNinja {
                     id: press.join.id,
@@ -683,7 +685,7 @@ impl MenuState {
                         | CaptureResult::FullClient(_),
                     )
                     | Screen::NoTargets => MenuEffect::None,
-                    Screen::Waiting(_) => unreachable!("감지 대기 중 검색"),
+                    Screen::Waiting(_) => MenuEffect::None,
                 }
             }
             Decision::Search => {
@@ -693,7 +695,7 @@ impl MenuState {
                     Screen::HdrUnknown => return hdr_unknown(context.entries, self, search),
                     Screen::NoTargets => CaptureResult::NoMatch,
                     Screen::Completed(_, result) => result,
-                    Screen::Waiting(_) => unreachable!("감지 대기 중 검색"),
+                    Screen::Waiting(_) => return MenuEffect::None,
                 };
                 invalid_notice(self, &press.invalid);
                 let effect = capture_result(context.entries, self, result, search);
@@ -702,7 +704,7 @@ impl MenuState {
                 }
                 effect
             }
-            Decision::Wait | Decision::WaitForHold => unreachable!(),
+            Decision::Wait | Decision::WaitForHold => MenuEffect::None,
         }
     }
 

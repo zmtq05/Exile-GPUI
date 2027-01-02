@@ -226,7 +226,7 @@ impl<'a> NumberTemplate<'a> {
         let mut text =
             String::with_capacity(self.before.len() + number_chars(value) + self.after.len());
         text.push_str(self.before);
-        write!(text, "{value}").expect("String 쓰기는 실패하지 않음");
+        let _ = write!(text, "{value}");
         text.push_str(self.after);
         text
     }
@@ -485,24 +485,22 @@ impl SearchStrings {
             text.push('\n');
         }
         for list in &self.lists {
-            writeln!(
+            let _ = writeln!(
                 text,
                 "[[list]]\nid = {}\nname = {}",
                 Value::from(list.id.as_str()),
                 Value::from(list.name.as_str())
-            )
-            .expect("String 쓰기는 실패하지 않음");
+            );
             if !list.enabled {
                 text.push_str("enabled = false\n");
             }
             for entry in &list.entries {
-                writeln!(
+                let _ = writeln!(
                     text,
                     "[[list.entry]]\nname = {}",
                     Value::from(entry.name.as_str())
-                )
-                .expect("String 쓰기는 실패하지 않음");
-                match &entry.body {
+                );
+                let _ = match &entry.body {
                     EntryBody::Strings(strings) => {
                         let values: Array = strings.iter().map(String::as_str).collect();
                         writeln!(text, "strings = {}", Value::Array(values))
@@ -515,8 +513,7 @@ impl SearchStrings {
                         n.min,
                         n.max
                     ),
-                }
-                .expect("String 쓰기는 실패하지 않음");
+                };
                 for condition in &entry.when {
                     text.push_str("[[list.entry.when]]\n");
                     for (key, names) in
@@ -524,8 +521,7 @@ impl SearchStrings {
                     {
                         if let Some(names) = names {
                             let values: Array = names.iter().map(String::as_str).collect();
-                            writeln!(text, "{key} = {}", Value::Array(values))
-                                .expect("String 쓰기는 실패하지 않음");
+                            let _ = writeln!(text, "{key} = {}", Value::Array(values));
                         }
                     }
                     if let Some(range) = condition.level {
@@ -535,7 +531,7 @@ impl SearchStrings {
                                 values.insert(key, Value::from(i64::from(bound)));
                             }
                         }
-                        writeln!(text, "level = {values}").expect("String 쓰기는 실패하지 않음");
+                        let _ = writeln!(text, "level = {values}");
                     }
                 }
             }
@@ -841,8 +837,7 @@ impl Entry {
                 }
             }
             EntryBody::Template { template, .. } => NumberTemplate::split(template)
-                .expect("검사된 template")
-                .render(c.n),
+                .map_or_else(|_| Ok(template.clone()), |split| split.render(c.n)),
         }
     }
 

@@ -55,24 +55,42 @@ impl SettingKey {
         [&Self::RUNE_NINJA_COLORS, &Self::STASH_NINJA_COLORS];
 
     pub fn text(self, settings: &Settings) -> &str {
-        let SettingValue::Text(text) = self.value(settings) else {
-            unreachable!("문자열 설정이 아닙니다")
-        };
-        text
+        match self.value(settings) {
+            SettingValue::Text(text) => text,
+            SettingValue::Strings(_)
+            | SettingValue::ChatGroups(_)
+            | SettingValue::Hotkey(_)
+            | SettingValue::OptionalHotkey(_)
+            | SettingValue::VendorAlert(_)
+            | SettingValue::Number(_)
+            | SettingValue::Flag(_) => "",
+        }
     }
 
     pub fn number(self, settings: &Settings) -> u32 {
-        let SettingValue::Number(value) = self.value(settings) else {
-            unreachable!("숫자 설정이 아닙니다")
-        };
-        *value
+        match self.value(settings) {
+            SettingValue::Number(value) => *value,
+            SettingValue::Text(_)
+            | SettingValue::Strings(_)
+            | SettingValue::ChatGroups(_)
+            | SettingValue::Hotkey(_)
+            | SettingValue::OptionalHotkey(_)
+            | SettingValue::VendorAlert(_)
+            | SettingValue::Flag(_) => 0,
+        }
     }
 
     pub fn flag(self, settings: &Settings) -> bool {
-        let SettingValue::Flag(value) = self.value(settings) else {
-            unreachable!("켜기 설정이 아닙니다")
-        };
-        *value
+        match self.value(settings) {
+            SettingValue::Flag(value) => *value,
+            SettingValue::Text(_)
+            | SettingValue::Strings(_)
+            | SettingValue::ChatGroups(_)
+            | SettingValue::Hotkey(_)
+            | SettingValue::OptionalHotkey(_)
+            | SettingValue::VendorAlert(_)
+            | SettingValue::Number(_) => false,
+        }
     }
 
     pub fn hotkey(self, settings: &Settings) -> Option<Hotkey> {
@@ -84,11 +102,12 @@ impl SettingKey {
             | SettingValue::ChatGroups(_)
             | SettingValue::VendorAlert(_)
             | SettingValue::Number(_)
-            | SettingValue::Flag(_) => unreachable!("단축키 설정이 아닙니다"),
+            | SettingValue::Flag(_) => None,
         }
     }
 
-    pub fn assign(self, settings: &mut Settings, value: PendingValue) {
+    #[must_use]
+    pub fn assign(self, settings: &mut Settings, value: PendingValue) -> bool {
         match (self.field_mut(settings), value) {
             (FieldMut::Text(field), PendingValue::Text(v)) => *field = v,
             (FieldMut::Hotkey(field), PendingValue::Hotkey(Some(v))) => *field = v,
@@ -110,8 +129,9 @@ impl SettingKey {
                 | PendingValue::Text(_)
                 | PendingValue::Bool(_)
                 | PendingValue::VendorMode(_),
-            ) => panic!("{}.{}에 맞지 않는 대기 값", self.section(), self.name()),
+            ) => return false,
         }
+        true
     }
 
     pub(super) const RESTART_KEYS: [Self; 2] = [Self::DatapackDir, Self::GuideDir];
@@ -146,11 +166,17 @@ impl SettingKey {
         }
     }
 
-    pub fn strings_mut(self, settings: &mut Settings) -> &mut Vec<String> {
-        let FieldMut::Strings(strings) = self.field_mut(settings) else {
-            unreachable!("문자열 목록이 아닙니다")
-        };
-        strings
+    pub fn strings_mut(self, settings: &mut Settings) -> Option<&mut Vec<String>> {
+        match self.field_mut(settings) {
+            FieldMut::Strings(strings) => Some(strings),
+            FieldMut::Text(_)
+            | FieldMut::ChatGroups
+            | FieldMut::Hotkey(_)
+            | FieldMut::OptionalHotkey(_)
+            | FieldMut::VendorAlert(_)
+            | FieldMut::Number(_)
+            | FieldMut::Flag(_) => None,
+        }
     }
 }
 
@@ -278,7 +304,7 @@ mod tests {
             (GuideNext, PendingValue::Hotkey(Some(binding))),
             (GuideHint, PendingValue::Hotkey(Some(hint))),
         ] {
-            key.assign(&mut draft, value);
+            assert!(key.assign(&mut draft, value));
         }
         draft.chat_macros.groups[0].commands.push("/test".into());
         assert_eq!(draft, expected);
@@ -298,14 +324,15 @@ mod tests {
                 ("chat_macros", "groups")
             ]
         );
-        GuideHint.assign(&mut draft, PendingValue::Hotkey(None));
+        assert!(GuideHint.assign(&mut draft, PendingValue::Hotkey(None)));
         assert_eq!(draft.hotkeys.guide_hint, None);
     }
 
     #[test]
-    #[should_panic(expected = "hotkeys.guide_next")]
     fn required_hotkey_rejects_clear() {
-        SettingKey::GuideNext.assign(&mut Settings::default(), PendingValue::Hotkey(None));
+        let mut settings = Settings::default();
+        assert!(!SettingKey::GuideNext.assign(&mut settings, PendingValue::Hotkey(None)));
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]
@@ -327,7 +354,7 @@ mod tests {
         let running = Settings::default();
         for key in [DatapackDir, GuideDir, GameDir, LogFile] {
             let mut saved = running.clone();
-            key.assign(&mut saved, PendingValue::Text("new".into()));
+            assert!(key.assign(&mut saved, PendingValue::Text("new".into())));
             assert_eq!(key.needs_restart(), matches!(key, DatapackDir | GuideDir));
             assert_eq!(running.needs_restart(&saved), key.needs_restart());
             let live = running.applying_without_restart(&saved);

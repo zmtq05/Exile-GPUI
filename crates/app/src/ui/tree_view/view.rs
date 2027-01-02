@@ -71,18 +71,18 @@ impl TreeView {
         opacity: u8,
         tree_scale: u8,
         client_height: u32,
-    ) -> Self {
+    ) -> Option<Self> {
         let changed = changed_nodes(tref, session.pack());
-        Self {
-            stage: Self::stage(session, pair, tref, &data, changed),
+        Some(Self {
+            stage: Self::stage(session, pair, tref, &data, changed)?,
             cur: pair.cur,
-            ascendancy: Self::ascendancy(session, pair.cur, &data, changed),
+            ascendancy: Self::ascendancy(session, pair.cur, &data, changed)?,
             data,
             held: Vec::new(),
             opacity: opacity.clamp(TREE_OPACITY_MIN, TREE_OPACITY_MAX),
             tree_scale: tree_scale.clamp(TREE_SCALE_MIN, TREE_SCALE_MAX),
             client_height,
-        }
+        })
     }
 
     pub(super) fn set_stage(
@@ -91,21 +91,26 @@ impl TreeView {
         pair: StagePair,
         tref: &TreeRef,
         data: Arc<TreeData>,
-    ) {
+    ) -> Option<()> {
         let changed = changed_nodes(tref, session.pack());
-        self.stage = Self::stage(session, pair, tref, &data, changed);
-        let specs = &session.active_pob().expect("검사한 PoB").specs;
-        let old = std::mem::replace(&mut self.cur, pair.cur);
+        let stage = Self::stage(session, pair, tref, &data, changed)?;
+        let specs = &session.active_pob()?.specs;
+        let version = &specs.get(pair.cur)?.tree_version;
         if !Arc::ptr_eq(&self.data, &data)
-            || specs[old].tree_version != specs[pair.cur].tree_version
+            || specs
+                .get(self.cur)
+                .is_none_or(|old| &old.tree_version != version)
         {
-            self.ascendancy = Self::ascendancy(session, pair.cur, &data, changed);
+            self.ascendancy = Self::ascendancy(session, pair.cur, &data, changed)?;
             self.held.retain(|screen| match *screen {
                 TreeScreen::Ascendancy(n) => ascendancy_diagram(&self.ascendancy, n).is_some(),
                 TreeScreen::Main | TreeScreen::Overview => true,
             });
             self.data = data;
         }
+        self.cur = pair.cur;
+        self.stage = stage;
+        Some(())
     }
 
     fn stage(
@@ -114,15 +119,18 @@ impl TreeView {
         tref: &TreeRef,
         data: &TreeData,
         changed: Option<&BTreeSet<u32>>,
-    ) -> StageDiagram {
-        let specs = &session.active_pob().expect("검사한 PoB").specs;
-        let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
-        let prev = pair.prev.map(|index| &specs[index]);
-        let cur = &specs[pair.cur];
+    ) -> Option<StageDiagram> {
+        let specs = &session.active_pob()?.specs;
+        let orbits = session.pack().orbits.as_ref()?;
+        let prev = match pair.prev {
+            Some(index) => Some(specs.get(index)?),
+            None => None,
+        };
+        let cur = specs.get(pair.cur)?;
         let sets = diff(prev, cur, data);
         let main = Diagram::new(&sets, data, orbits, changed);
         let warnings = header_warnings(sets.missing, main.changed_count, tref.legacy.is_some());
-        StageDiagram {
+        Some(StageDiagram {
             main: Rc::new(main),
             title: if cur.title.contains(['\r', '\n']) {
                 single_line(&cur.title).into()
@@ -141,7 +149,7 @@ impl TreeView {
                 .into()
             }),
             warnings,
-        }
+        })
     }
 
     fn ascendancy(
@@ -149,12 +157,14 @@ impl TreeView {
         cur: usize,
         data: &TreeData,
         changed: Option<&BTreeSet<u32>>,
-    ) -> AscendancyDiagrams {
-        let specs = &session.active_pob().expect("검사한 PoB").specs;
-        let version = &specs[cur].tree_version;
-        let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
-        ascendancy_views(specs.iter().filter(|s| &s.tree_version == version), data)
-            .map(|view| view.map(|sets| Rc::new(Diagram::new(&sets, data, orbits, changed))))
+    ) -> Option<AscendancyDiagrams> {
+        let specs = &session.active_pob()?.specs;
+        let version = &specs.get(cur)?.tree_version;
+        let orbits = session.pack().orbits.as_ref()?;
+        Some(
+            ascendancy_views(specs.iter().filter(|s| &s.tree_version == version), data)
+                .map(|view| view.map(|sets| Rc::new(Diagram::new(&sets, data, orbits, changed)))),
+        )
     }
 
     pub(super) fn hold(&mut self, screen: TreeScreen, phase: ActionPhase) -> bool {
@@ -190,7 +200,7 @@ impl Render for TreeView {
         let diagram = Rc::clone(match screen {
             TreeScreen::Main | TreeScreen::Overview => &self.stage.main,
             TreeScreen::Ascendancy(n) => {
-                ascendancy_diagram(&self.ascendancy, n).expect("선택한 전직 화면")
+                ascendancy_diagram(&self.ascendancy, n).unwrap_or(&self.stage.main)
             }
         });
         let overview = screen == TreeScreen::Overview;

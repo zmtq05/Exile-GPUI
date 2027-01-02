@@ -301,7 +301,7 @@ fn insert_into_section(
                     patch.push(',');
                 }
                 patch.push_str(&text[end..at]);
-                let line = text[..end].rsplit('\n').next().unwrap();
+                let line = text[..end].rsplit('\n').next().unwrap_or("");
                 let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
                 let next_separator = if newline == "\r\n" { ",\r\n" } else { ",\n" };
                 (end..at, newline, next_separator, indent)
@@ -324,23 +324,22 @@ fn insert_into_section(
         patch.push_str(separator);
         patch.push_str(indent);
         if dotted {
-            write!(patch, "{section}.").unwrap();
+            let _ = write!(patch, "{section}.");
         }
         if edit.section != section
             && let Some((_, key)) = edit.section.rsplit_once('.')
         {
-            write!(patch, "{key}.").unwrap();
+            let _ = write!(patch, "{key}.");
         }
         if item.is_inline_table() {
-            write!(patch, "{} = {}", edit.key, inline_value(&edit.value)).unwrap();
+            let _ = write!(patch, "{} = {}", edit.key, inline_value(&edit.value));
         } else {
-            write!(
+            let _ = write!(
                 patch,
                 "{} = {}",
                 edit.key,
                 rendered(&edit.value, next_separator)
-            )
-            .unwrap();
+            );
         }
         separator = next_separator;
     }
@@ -370,9 +369,13 @@ fn inline_value(value: &Value) -> Value {
     Value::Array(flat)
 }
 
-fn raw<'a>(raw: &'a RawString, text: &'a str) -> &'a str {
-    raw.as_str()
-        .unwrap_or_else(|| &text[raw.span().expect("원문 장식 범위")])
+fn raw<'a>(raw: &'a RawString, text: &'a str) -> Result<&'a str, SettingsSaveError> {
+    if let Some(value) = raw.as_str() {
+        return Ok(value);
+    }
+    raw.span()
+        .and_then(|span| text.get(span))
+        .ok_or(SettingsSaveError::MissingSpan)
 }
 
 fn split_inline_comment(decor: &str) -> (&str, &str) {
@@ -493,25 +496,25 @@ fn edit_array<'a>(
     rune_rules: bool,
     groups: Option<ChatGroupEdits<'_>>,
     out: &mut String,
-) {
+) -> Result<(), SettingsSaveError> {
     fn key(value: &Value) -> Cow<'_, str> {
         value
             .as_str()
             .map_or_else(|| Cow::Owned(value.to_string()), Cow::Borrowed)
     }
 
-    let prefix = |value: &'a Value| value.decor().prefix().map_or("", |p| raw(p, text));
-    let suffix = |value: &'a Value| value.decor().suffix().map_or("", |s| raw(s, text));
+    let prefix = |value: &'a Value| value.decor().prefix().map_or(Ok(""), |p| raw(p, text));
+    let suffix = |value: &'a Value| value.decor().suffix().map_or(Ok(""), |s| raw(s, text));
     let last = old.iter().last();
     let trailing = if !old.trailing_comma()
         && let Some(last) = last
     {
-        suffix(last)
+        suffix(last)?
     } else {
-        raw(old.trailing(), text)
+        raw(old.trailing(), text)?
     };
     let (opening_comment, first_prefix, last_comment, trailing) = if let Some(first) = old.get(0) {
-        let (opening_comment, first_prefix) = split_inline_comment(prefix(first));
+        let (opening_comment, first_prefix) = split_inline_comment(prefix(first)?);
         let (last_comment, trailing) = split_inline_comment(trailing);
         (opening_comment, first_prefix, last_comment, trailing)
     } else {
@@ -525,9 +528,10 @@ fn edit_array<'a>(
     for (index, (value, old_key)) in old.iter().zip(old_keys.iter()).enumerate() {
         let next = old.get(index + 1);
         // 쉼표 뒤 같은 줄 주석은 파서가 다음 값의 prefix에 넣는다.
-        let (inline_comment, next_prefix) = next.map_or((last_comment, ""), |value| {
-            split_inline_comment(prefix(value))
-        });
+        let (inline_comment, next_prefix) = match next {
+            Some(value) => split_inline_comment(prefix(value)?),
+            None => (last_comment, ""),
+        };
         if let Some(lf) = entry_prefix.rfind('\n') {
             let start = entry_prefix[..lf].trim_end_matches('\r').len();
             multiline_prefix = Some(&entry_prefix[start..]);
@@ -541,7 +545,7 @@ fn edit_array<'a>(
             value,
             prefix: entry_prefix,
             suffix: if next.is_some() || old.trailing_comma() {
-                suffix(value)
+                suffix(value)?
             } else {
                 ""
             },
@@ -558,7 +562,8 @@ fn edit_array<'a>(
         }
         entry_prefix = next_prefix;
     }
-    let (_, newline) = adjacent_line_end(text, old.span().expect("원문 배열 범위").start);
+    let old_span = old.span().ok_or(SettingsSaveError::MissingSpan)?;
+    let (_, newline) = adjacent_line_end(text, old_span.start);
     let line_prefix = multiline_prefix.unwrap_or(if newline == "\r\n" { "\r\n  " } else { "\n  " });
     let (opening_prefix, separator) = if multiline_prefix.is_some() || trailing.contains('\n') {
         let opening = if old.is_empty() || first_prefix.contains('\n') {
@@ -568,7 +573,13 @@ fn edit_array<'a>(
         };
         (opening, line_prefix)
     } else {
-        (first_prefix, old.get(1).map_or(" ", prefix))
+        (
+            first_prefix,
+            match old.get(1) {
+                Some(value) => prefix(value)?,
+                None => " ",
+            },
+        )
     };
 
     out.push('[');
@@ -592,19 +603,22 @@ fn edit_array<'a>(
             prefix
         });
         if let Some(entry) = &existing {
-            out.push_str(
-                entry
-                    .edited
-                    .as_deref()
-                    .unwrap_or_else(|| &text[entry.value.span().expect("원문 값 범위")]),
-            );
+            let value_text = match entry.edited.as_deref() {
+                Some(edited) => edited,
+                None => entry
+                    .value
+                    .span()
+                    .and_then(|span| text.get(span))
+                    .ok_or(SettingsSaveError::MissingSpan)?,
+            };
+            out.push_str(value_text);
             out.push_str(entry.suffix);
         } else if let Value::String(string) = value {
             out.push_str(&string.display_repr());
         } else {
             let mut value = value.clone();
             value.decor_mut().clear();
-            write!(out, "{value}").unwrap();
+            let _ = write!(out, "{value}");
         }
         if index + 1 < new.len() || old.trailing_comma() {
             out.push(',');
@@ -630,6 +644,7 @@ fn edit_array<'a>(
     }
     out.push_str(trailing);
     out.push(']');
+    Ok(())
 }
 
 fn edit_settings_text(
@@ -782,9 +797,9 @@ fn edit_settings_text(
             {
                 if edit.section == "rune_ninja" && edit.key == "autocorrect" {
                     let keys = old.iter().map(rune_rule_key).collect();
-                    edit_array(text, old, &keys, new, true, None, &mut replacement);
+                    edit_array(text, old, &keys, new, true, None, &mut replacement)?;
                 } else {
-                    edit_array(text, old, old, new, false, None, &mut replacement);
+                    edit_array(text, old, old, new, false, None, &mut replacement)?;
                 }
             } else if edit.section == "chat_macros"
                 && edit.key == "groups"
@@ -797,9 +812,9 @@ fn edit_settings_text(
                 }
                 // 편집기가 아는 필드만 같은 형식으로 견주고, 남은 묶음은 모르는 필드까지 원문을 쓴다.
                 let keys = chat_groups_to_toml(&settings.chat_macros.groups);
-                edit_array(text, old, &keys, new, false, groups, &mut replacement);
+                edit_array(text, old, &keys, new, false, groups, &mut replacement)?;
             } else if item.is_some_and(Item::is_inline_table) {
-                write!(replacement, "{}", inline_value(&edit.value)).unwrap();
+                let _ = write!(replacement, "{}", inline_value(&edit.value));
             } else {
                 replacement.push_str(&rendered(&edit.value, newline));
             }
@@ -841,12 +856,12 @@ fn edit_settings_text(
             let at = if let Some(end) = last_value {
                 let (at, newline) = adjacent_line_end(text, end);
                 for edit in section_edits {
-                    write!(replacement, "{newline}{} = {}", edit.key, edit.value).unwrap();
+                    let _ = write!(replacement, "{newline}{} = {}", edit.key, edit.value);
                 }
                 at
             } else {
                 for edit in section_edits {
-                    write!(replacement, "{} = {}{newline}", edit.key, edit.value).unwrap();
+                    let _ = write!(replacement, "{} = {}{newline}", edit.key, edit.value);
                 }
                 text.strip_prefix('\u{feff}')
                     .map_or(0, |_| '\u{feff}'.len_utf8())
@@ -870,10 +885,10 @@ fn edit_settings_text(
             if !new_sections.is_empty() || (!text.is_empty() && !has_final_newline) {
                 new_sections.push_str(newline);
             }
-            write!(new_sections, "[{section}]").unwrap();
+            let _ = write!(new_sections, "[{section}]");
             for edit in section_edits {
                 let value = rendered(&edit.value, newline);
-                write!(new_sections, "{newline}{} = {value}", edit.key).unwrap();
+                let _ = write!(new_sections, "{newline}{} = {value}", edit.key);
             }
         }
     }

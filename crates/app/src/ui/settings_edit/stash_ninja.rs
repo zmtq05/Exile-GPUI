@@ -75,9 +75,9 @@ impl SettingsWindow {
                         cx,
                         |this, cx| {
                             this.edits.set(StashNinjaFontSize, PendingValue::Number(0));
-                            this.edits
-                                .field_mut(StashNinjaFontSize)
-                                .reset("0".into(), cx);
+                            if let Some(field) = this.edits.field_mut(StashNinjaFontSize) {
+                                field.reset("0".into(), cx);
+                            }
                             cx.notify();
                         },
                     )),

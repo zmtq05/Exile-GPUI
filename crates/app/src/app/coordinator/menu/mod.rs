@@ -362,11 +362,9 @@ impl Coordinator {
                         .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
                     match self.update_restart.on_ready(update, auto_restart) {
                         UpdateRestartAction::None => {}
-                        UpdateRestartAction::ShowReadyNotice(update) => {
+                        UpdateRestartAction::ShowReadyNotice(update)
+                        | UpdateRestartAction::RestartNow(update) => {
                             self.windows.notices.push(update.notice());
-                        }
-                        UpdateRestartAction::RestartNow(_) => {
-                            unreachable!("only polling can restart")
                         }
                     }
                 }
@@ -523,7 +521,9 @@ impl Coordinator {
                     WheelExit => {}
                 }
             }
-            HookEvent::Foreground(_) => unreachable!("전경 변경은 시간 표본으로 전달한다"),
+            HookEvent::Foreground(_) => {
+                log::error!("전경 변경 이벤트가 시간 표본 없이 도착했습니다")
+            }
             HookEvent::Digit { row, target } => {
                 if self.current_input(cx, generation) {
                     self.handle_digit(cx, row, target).await;

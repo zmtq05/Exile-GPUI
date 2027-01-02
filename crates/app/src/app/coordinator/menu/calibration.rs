@@ -152,7 +152,10 @@ impl Coordinator {
                 )
             })?;
         self.menu_state.invalidate(&mut self.paste_state);
-        let current = self.attached.as_ref().expect("검사한 게임 연결");
+        let current = self
+            .attached
+            .as_ref()
+            .ok_or_else(|| calibration_notice(NO_GAME, NoticeLevel::Error))?;
         reset_wheel(current.hook.as_deref());
         let client_size = context.client_size;
         let id = self.menu_state.reserve_capture_id();
@@ -489,12 +492,12 @@ impl Coordinator {
             if !state.can_save() {
                 return Err("목록과 가로, 세로 8픽셀 이상의 영역을 고르세요".into());
             }
-            let target = state.target.as_ref().expect("저장 가능한 대상");
+            let target = state.target.as_ref().ok_or("목록을 고르세요")?;
             let name = view.target_name().to_owned();
             Ok((
                 exile_core::detect::CalibrationEntry {
                     id: target.clone(),
-                    rect: state.rect.expect("저장 가능한 영역").into(),
+                    rect: state.rect.ok_or("영역을 고르세요")?.into(),
                     context,
                     saved_at: saved_at(SystemTime::now()),
                 },
@@ -583,7 +586,8 @@ impl Coordinator {
                 return;
             }
         };
-        current.rect = rect.expect("검사한 클라이언트 사각형");
+        let Ok(rect) = rect else { return };
+        current.rect = rect;
         current.scale = captured.scale;
         *guide_client_changed = true;
         cx.update(|cx| {
@@ -598,9 +602,14 @@ impl Coordinator {
                     .place(cx, &self.app_state.saved.value, current.rect, &[panel]);
             }
         });
-        self.calibration
+        if !self
+            .calibration
             .view
-            .update(cx, |view, cx| view.set_image(image, &request.target, cx));
+            .update(cx, |view, cx| view.set_image(image, &request.target, cx))
+        {
+            self.abort_calibration(cx, "보정 이미지를 열 수 없습니다");
+            return;
+        }
         self.model.update(cx, |model, cx| {
             if model.debug.record_context(context.ok()) {
                 cx.notify();

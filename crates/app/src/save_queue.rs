@@ -131,6 +131,15 @@ impl CsvBatch {
         self.skipped_edits += newer.skipped_edits;
     }
 
+    fn materialize_map_rows(&mut self) {
+        if !self.maps.finished.is_empty() {
+            self.header = MAP_RUNS_CSV_HEADER.to_owned();
+            for run in self.maps.finished.drain(..) {
+                self.rows.push_str(&map_run_row(&run));
+            }
+        }
+    }
+
     fn discard_written_rows(&mut self, len: usize) {
         // 이미 쓴 판의 수정은 같은 키를 가진 다음 판으로 옮기지 않는다.
         if !self.pending_edits.is_empty() {
@@ -154,7 +163,11 @@ impl CsvBatch {
         if let Some(partial) = &self.partial {
             if partial.matches_prefix(file, &position)? {
                 if position.len == partial.start.len + partial.written as u64 {
-                    return Ok(*self.partial.take().unwrap());
+                    return self
+                        .partial
+                        .take()
+                        .map(|partial| *partial)
+                        .ok_or_else(|| io::Error::other("CSV 부분 쓰기 정보가 없습니다"));
                 }
                 // 다른 행이 뒤에 붙었으면 반 줄부터 이어 쓸 수 없다.
                 self.discard_written_rows(partial.complete_rows_len());
@@ -224,12 +237,7 @@ pub(crate) const CSV_EDIT_SKIPPED: &str = "고칠 행을 하나로 찾지 못함
 
 /// Returns how many edits were skipped because their target row was missing or ambiguous.
 fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
-    if !batch.maps.finished.is_empty() {
-        batch.header = MAP_RUNS_CSV_HEADER.to_owned();
-        for run in batch.maps.finished.drain(..) {
-            batch.rows.push_str(&map_run_row(&run));
-        }
-    }
+    batch.materialize_map_rows();
     recover_backup_if_missing(path)?;
     if batch.partial.is_some() || !batch.rows.is_empty() {
         let mut file = fs::OpenOptions::new()
@@ -254,10 +262,13 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
 }
 
 fn save_recovery(path: &Path, name: &str, extension: &str, bytes: &[u8]) -> bool {
-    let recovery = (1..)
+    let Some(recovery) = (1..=u64::MAX)
         .map(|n| path.with_file_name(format!("{name}-recovery-{n}.{extension}")))
         .find(|recovery| !recovery.exists())
-        .expect("unbounded names");
+    else {
+        log::error!("{name} 복구 파일 이름을 정할 수 없습니다");
+        return false;
+    };
     if save_atomic_bytes(&recovery, bytes).is_err() {
         log::error!("{name} 복구 파일을 저장하지 못했습니다");
         return false;
@@ -265,7 +276,8 @@ fn save_recovery(path: &Path, name: &str, extension: &str, bytes: &[u8]) -> bool
     true
 }
 
-fn save_csv_recovery(path: &Path, mut batch: CsvBatch) {
+fn save_csv_recovery(path: &Path, mut batch: CsvBatch) -> serde_json::Result<()> {
+    batch.materialize_map_rows();
     if let Some(partial) = &batch.partial
         && let Ok(mut file) = fs::File::open(path)
         && let Ok(position) = CsvPosition::read(&file)
@@ -280,7 +292,7 @@ fn save_csv_recovery(path: &Path, mut batch: CsvBatch) {
         csv.extend_from_slice(batch.rows.as_bytes());
         if batch.header != MAP_RUNS_CSV_HEADER {
             save_recovery(path, "campaign-runs", "csv", &csv);
-            return;
+            return Ok(());
         }
         let mut pending: HashMap<_, _> = batch
             .maps
@@ -309,9 +321,10 @@ fn save_csv_recovery(path: &Path, mut batch: CsvBatch) {
             path,
             "map-notes",
             "json",
-            &serde_json::to_vec_pretty(&notes).unwrap(),
+            &serde_json::to_vec_pretty(&notes)?,
         );
     }
+    Ok(())
 }
 
 fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &[u8]) -> io::Result<usize> {
@@ -388,6 +401,7 @@ impl SaveTracker {
 pub struct SaveQueue {
     pending: Arc<Mutex<HashMap<PathBuf, Pending>>>,
     ready: async_channel::Sender<PathBuf>,
+    done: async_channel::Sender<SaveDone>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -404,34 +418,43 @@ impl SaveQueue {
         let pending = Arc::new(Mutex::new(HashMap::<PathBuf, Pending>::new()));
         let files = Arc::clone(&pending);
         let (ready, paths) = async_channel::unbounded::<PathBuf>();
+        let completion = done.clone();
         let worker = thread::spawn(move || {
-            let mut save = |path: &Path, generation, target, operation: Operation| {
-                let mut retry = None;
-                let mut write_snapshot = |bytes: Vec<u8>| {
-                    write(path, &bytes).map_err(|_| {
-                        retry = Some(Operation::Write(bytes));
-                        "파일 저장 실패".into()
-                    })
-                };
-                let result = match operation {
-                    Operation::Write(bytes) => write_snapshot(bytes),
-                    Operation::Notepad(notes) => write_snapshot(notes.into_file_bytes()),
-                    Operation::AppendCsv(mut batch) => match append_csv(path, &mut batch) {
-                        Ok(0) => Ok(()),
-                        Ok(_) => Err(CSV_EDIT_SKIPPED.into()),
-                        Err(_) => {
-                            retry = Some(Operation::AppendCsv(batch));
-                            Err("CSV 기록 실패".into())
-                        }
-                    },
-                    Operation::Remove => match fs::remove_file(path) {
-                        Ok(()) => Ok(()),
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                        Err(_) => {
-                            retry = Some(Operation::Remove);
-                            Err("파일 삭제 실패".into())
-                        }
-                    },
+            let mut save = |path: &Path, generation, target, mut operation: Operation| {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if let Operation::Notepad(notes) = &operation {
+                        operation = Operation::Write(notes.to_file_bytes());
+                    }
+                    match &mut operation {
+                        Operation::Write(bytes) => match write(path, bytes) {
+                            Ok(()) => (Ok(()), false),
+                            Err(_) => (Err("파일 저장 실패".into()), true),
+                        },
+                        Operation::Notepad(_) => (Ok(()), false),
+                        Operation::AppendCsv(batch) => match append_csv(path, batch) {
+                            Ok(0) => (Ok(()), false),
+                            Ok(_) => (Err(CSV_EDIT_SKIPPED.into()), false),
+                            Err(_) => (Err("CSV 기록 실패".into()), true),
+                        },
+                        Operation::Remove => match fs::remove_file(path) {
+                            Ok(()) => (Ok(()), false),
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                                (Ok(()), false)
+                            }
+                            Err(_) => (Err("파일 삭제 실패".into()), true),
+                        },
+                    }
+                }));
+                let (result, retry) = match outcome {
+                    Ok((result, true)) => (result, Some(operation)),
+                    Ok((result, false)) => (result, None),
+                    Err(_) => {
+                        log::error!("저장 작업 중 패닉이 발생했습니다");
+                        (
+                            Err("저장 작업 중 오류가 발생했습니다".into()),
+                            Some(operation),
+                        )
+                    }
                 };
                 let _ = done.send_blocking(SaveDone {
                     target,
@@ -446,11 +469,20 @@ impl SaveQueue {
             let mut failed = HashMap::<PathBuf, (u64, SaveTarget, Operation)>::new();
             while let Ok(path) = paths.recv_blocking() {
                 let (generation, (target, mut operation), discard_retry) = {
-                    let mut files = files.lock().expect("save queue mutex poisoned");
-                    let entry = files.get_mut(&path).expect("queued path");
+                    let mut files = files
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let Some(entry) = files.get_mut(&path) else {
+                        log::error!("저장 대기 경로가 없습니다");
+                        continue;
+                    };
+                    let Some(operation) = entry.operation.take() else {
+                        log::error!("저장할 작업이 없습니다");
+                        continue;
+                    };
                     (
                         entry.generation,
-                        entry.operation.take().expect("queued save"),
+                        operation,
                         std::mem::take(&mut entry.discard_retry),
                     )
                 };
@@ -466,14 +498,16 @@ impl SaveQueue {
             for (path, (generation, target, operation)) in failed {
                 if let Some(Operation::AppendCsv(batch)) =
                     save(&path, generation, target, operation)
+                    && let Err(error) = save_csv_recovery(&path, batch)
                 {
-                    save_csv_recovery(&path, batch);
+                    log::error!("지도 메모 복구 파일 직렬화 실패: {error}");
                 }
             }
         });
         SaveQueue {
             pending,
             ready,
+            done: completion,
             worker: Some(worker),
         }
     }
@@ -514,18 +548,28 @@ impl SaveQueue {
     }
 
     fn enqueue(&self, target: SaveTarget, path: PathBuf, operation: Operation) -> u64 {
-        let mut files = self.pending.lock().expect("save queue mutex poisoned");
+        let mut files = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = files.entry(path.clone()).or_default();
-        entry.generation = entry
-            .generation
-            .checked_add(1)
-            .expect("save generation overflow");
+        entry.generation = entry.generation.wrapping_add(1);
         entry.discard_retry |= !matches!(operation, Operation::AppendCsv(_));
-        if let Some((_, previous)) = entry.operation.take() {
-            entry.operation = Some((target, previous.followed_by(operation)));
-        } else {
-            entry.operation = Some((target, operation));
-            self.ready.try_send(path).expect("save worker stopped");
+        let previous = entry.operation.take();
+        let queued = previous.is_some();
+        let operation = match previous {
+            Some((_, previous)) => previous.followed_by(operation),
+            None => operation,
+        };
+        entry.operation = Some((target, operation));
+        if self.ready.is_closed() || (!queued && self.ready.try_send(path.clone()).is_err()) {
+            log::error!("저장 작업자가 중단됐습니다");
+            let _ = self.done.try_send(SaveDone {
+                path,
+                generation: entry.generation,
+                target,
+                result: Err("저장 작업자가 중단됐습니다".into()),
+            });
         }
         entry.generation
     }
@@ -541,6 +585,41 @@ impl Drop for SaveQueue {
             && worker.join().is_err()
         {
             log::error!("save queue worker panicked");
+        }
+        let mut files = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (path, entry) in files.iter_mut() {
+            if let Some((_, operation)) = entry.operation.take() {
+                log::error!("저장하지 못한 작업을 종료 시 직접 처리합니다");
+                match operation {
+                    Operation::Write(bytes) => {
+                        if save_atomic_bytes(path, &bytes).is_err() {
+                            log::error!("종료 시 남은 파일 저장에 실패했습니다");
+                        }
+                    }
+                    Operation::Notepad(notes) => {
+                        if save_atomic_bytes(path, &notes.into_file_bytes()).is_err() {
+                            log::error!("종료 시 남은 메모 저장에 실패했습니다");
+                        }
+                    }
+                    Operation::Remove => {
+                        if let Err(error) = fs::remove_file(path)
+                            && error.kind() != io::ErrorKind::NotFound
+                        {
+                            log::error!("종료 시 남은 파일 삭제에 실패했습니다");
+                        }
+                    }
+                    Operation::AppendCsv(mut batch) => {
+                        if append_csv(path, &mut batch).is_err()
+                            && let Err(error) = save_csv_recovery(path, batch)
+                        {
+                            log::error!("지도 메모 복구 파일 직렬화 실패: {error}");
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -632,6 +711,90 @@ mod tests {
     }
 
     #[test]
+    fn stopped_worker_reports_each_generation_and_flushes_or_recovers_pending_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked_campaign = dir.path().join("campaign-dir");
+        fs::create_dir(&blocked_campaign).unwrap();
+        let blocked_maps = dir.path().join("maps-dir");
+        fs::create_dir(&blocked_maps).unwrap();
+        let slot_path = dir.path().join("slot.json");
+        let remove_path = dir.path().join("old.json");
+        fs::write(&remove_path, b"old").unwrap();
+
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.ready.close();
+        for n in 1..=2 {
+            queue.append_csv(
+                blocked_campaign.clone(),
+                campaign_csv(&format!("day,{n}\n")),
+            );
+            let done = rx.try_recv().unwrap();
+            assert_eq!(done.generation, n);
+            assert!(done.result.is_err());
+        }
+        let record = map_record("2026-01-01T00:00:00Z");
+        queue.save_map_runs(
+            &blocked_maps,
+            MapRunChanges {
+                finished: vec![record.clone()],
+                notes: HashMap::new(),
+            },
+        );
+        assert!(rx.try_recv().unwrap().result.is_err());
+        queue.write(SaveTarget::AppState, slot_path.clone(), b"{}\n".to_vec());
+        assert!(rx.try_recv().unwrap().result.is_err());
+        queue.remove(SaveTarget::Slot { id: 1, epoch: 1 }, remove_path.clone());
+        assert!(rx.try_recv().unwrap().result.is_err());
+        queue.shutdown();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("campaign-runs-recovery-1.csv")).unwrap(),
+            "\u{FEFF}date,total\nday,1\nday,2\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
+            format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{}", map_run_row(&record))
+        );
+        assert_eq!(fs::read(&slot_path).unwrap(), b"{}\n");
+        assert!(!remove_path.exists());
+    }
+
+    #[test]
+    fn worker_survives_a_panicking_write_and_retries_on_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("panic.json");
+        let good = dir.path().join("ok.json");
+        let (tx, rx) = async_channel::unbounded();
+        let bad_path = bad.clone();
+        let mut panicked_once = false;
+        let queue = SaveQueue::start_with_writer(tx, move |path, bytes| {
+            if path == bad_path && !panicked_once {
+                panicked_once = true;
+                panic!("simulated write panic");
+            }
+            save_atomic_bytes(path, bytes)
+        });
+        let first_gen = queue.write(SaveTarget::AppState, bad.clone(), b"retried\n".to_vec());
+        let first = rx.recv_blocking().unwrap();
+        assert_eq!(first.generation, first_gen);
+        assert!(first.result.is_err());
+
+        let second_gen = queue.write(SaveTarget::AppState, good.clone(), b"ok\n".to_vec());
+        let second = rx.recv_blocking().unwrap();
+        assert_eq!(second.generation, second_gen);
+        assert!(second.result.is_ok());
+
+        queue.shutdown();
+        let retry = rx.recv_blocking().unwrap();
+        assert_eq!(retry.path, bad);
+        assert_eq!(retry.generation, first_gen);
+        assert!(retry.result.is_ok());
+        assert_eq!(fs::read(&bad).unwrap(), b"retried\n");
+        assert_eq!(fs::read(&good).unwrap(), b"ok\n");
+    }
+
+    #[test]
     fn campaign_csv_keeps_both_pending_rows_under_one_header() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("campaign-runs.csv");
@@ -692,7 +855,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("campaign-runs.csv");
         let batch = || CsvBatch::from_csv(campaign_csv("첫날,1:00\n"));
-        save_csv_recovery(&path, batch());
+        save_csv_recovery(&path, batch()).unwrap();
         append_csv(&path, &mut batch()).unwrap();
         assert_eq!(
             fs::read(&path).unwrap(),
@@ -1235,7 +1398,7 @@ mod tests {
         let mut writer = ShortWriter { file, remaining };
         assert!(write_csv_batch(&mut writer, pending, &mut batch).is_err());
         drop(writer);
-        save_csv_recovery(&path, batch);
+        save_csv_recovery(&path, batch).unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
             format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")
@@ -1276,7 +1439,7 @@ mod tests {
                 .unwrap();
             drop(writer);
             if recover {
-                save_csv_recovery(&path, batch);
+                save_csv_recovery(&path, batch).unwrap();
                 assert_eq!(
                     fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
                     format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")

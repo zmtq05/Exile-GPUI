@@ -98,11 +98,10 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, ExportError> {
         if !acts.insert(act) {
             return Err(ExportError::DuplicateAct(act));
         }
-        fmt::Write::write_fmt(
+        let _ = fmt::Write::write_fmt(
             &mut text,
             format_args!("{SEPARATOR}act-{act}.toml lines={count} ====\n{body}"),
-        )
-        .expect("writing to String");
+        );
     }
     Ok(text)
 }
