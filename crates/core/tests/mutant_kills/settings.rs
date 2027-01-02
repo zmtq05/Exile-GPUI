@@ -8,7 +8,7 @@ use exile_core::settings::{
 fn reloading_keeps_the_original_list_for_conflicts_and_refreshes_other_defaults() {
     let base = Settings::default();
     let mut mine = base.clone();
-    *SettingKey::GameExeNames.strings_mut(&mut mine) = vec!["Mine.exe".into()];
+    *SettingKey::GameExeNames.strings_mut(&mut mine).unwrap() = vec!["Mine.exe".into()];
     mine.timing.copy_wait_ms = 170;
     let mut draft = Draft::clean(base.clone().into());
     draft.edit(&base, &mine);
@@ -67,13 +67,13 @@ fn any_one_selected_window_can_activate_hold_view() {
     ];
     let mut settings = Settings::default();
     for key in windows {
-        key.assign(&mut settings, PendingValue::Bool(false));
+        assert!(key.assign(&mut settings, PendingValue::Bool(false)));
     }
     assert!(!settings.hold_views().any());
     for key in windows {
-        key.assign(&mut settings, PendingValue::Bool(true));
+        assert!(key.assign(&mut settings, PendingValue::Bool(true)));
         assert!(settings.hold_views().any(), "{key:?}");
-        key.assign(&mut settings, PendingValue::Bool(false));
+        assert!(key.assign(&mut settings, PendingValue::Bool(false)));
     }
 }
 

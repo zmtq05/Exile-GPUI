@@ -441,9 +441,10 @@ fn parse_mod_header(line: &str) -> Option<ItemMod> {
 }
 
 /// 복사본에 적힌 숫자만 사용한다. 퍼센트는 성능 등급이 아니라 작은 값에서 큰 값까지의 위치다.
+#[cfg_attr(not(test), expect(clippy::expect_used, reason = "고정 정규식 리터럴"))]
 static COPIED_ROLL: LazyLock<Regex> = LazyLock::new(|| {
     const NUMBER: &str = r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?";
-    Regex::new(&format!(r"^({NUMBER})\(({NUMBER})[-~–]({NUMBER})\)$")).unwrap()
+    Regex::new(&format!(r"^({NUMBER})\(({NUMBER})[-~–]({NUMBER})\)$")).expect("고정 정규식 리터럴")
 });
 
 fn append_mod_line(lines: &mut Vec<String>, line: &str, show_roll_positions: bool) {

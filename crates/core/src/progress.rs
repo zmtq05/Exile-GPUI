@@ -66,8 +66,7 @@ impl StepPos {
     }
 
     pub(crate) fn index(&self, view: &[VisibleStep<'_>]) -> usize {
-        self.find_index(view)
-            .expect("이동 전에 relocate로 단계 Id를 현재 목록에 맞춰야 합니다")
+        self.find_index(view).unwrap_or(0)
     }
 
     pub fn page(&self, view: &[VisibleStep<'_>]) -> Range<usize> {
@@ -77,11 +76,11 @@ impl StepPos {
         page(view, self.index(view))
     }
 
-    fn target<'a, 'g>(&self, view: &'a [VisibleStep<'g>]) -> &'a VisibleStep<'g> {
+    fn target<'a, 'g>(&self, view: &'a [VisibleStep<'g>]) -> Option<&'a VisibleStep<'g>> {
         self.find_index(view)
-            .map(|i| &view[i])
+            .and_then(|i| view.get(i))
             .or_else(|| view.iter().find(|v| v.act == self.act))
-            .unwrap_or(&view[0])
+            .or_else(|| view.first())
     }
 
     fn relocate_after_filter(&mut self, guide: &Guide, view: &[VisibleStep<'_>]) {
@@ -95,13 +94,14 @@ impl StepPos {
                 if step.id == self.step {
                     let next = following.peek().copied();
                     let same_page = |v: &&VisibleStep<'_>| std::ptr::eq(v.page, page);
-                    let anchor = next
+                    if let Some(anchor) = next
                         .filter(same_page)
                         .or(preceding.filter(same_page))
                         .or(next)
                         .or(preceding)
-                        .expect("보이는 단계가 있어야 합니다");
-                    self.set(anchor);
+                    {
+                        self.set(anchor);
+                    }
                     return;
                 }
                 if following.peek().is_some_and(|v| std::ptr::eq(v.step, step)) {
@@ -109,7 +109,9 @@ impl StepPos {
                 }
             }
         }
-        self.set(self.target(view));
+        if let Some(target) = self.target(view) {
+            self.set(target);
+        }
     }
 }
 
@@ -143,10 +145,12 @@ impl Progress {
 
     /// 같은 Id의 막 번호를 갱신하고, 사라진 Id만 해당 막의 첫 단계로 옮긴다.
     pub fn relocate(&mut self, view: &[VisibleStep<'_>]) -> ProgressChange {
-        let display = self.display.target(view);
+        let Some(display) = self.display.target(view) else {
+            return ProgressChange::default();
+        };
         let moved = self.has_position() && self.display.step != display.step.id;
         ProgressChange {
-            max_changed: self.max.set(self.max.target(view)),
+            max_changed: self.max.target(view).is_some_and(|step| self.max.set(step)),
             display_changed: self.display.set(display),
             notice: moved.then_some(ProgressNotice::Relocated),
         }

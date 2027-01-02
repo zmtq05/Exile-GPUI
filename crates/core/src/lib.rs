@@ -1,3 +1,14 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::exit,
+    )
+)]
+
 pub mod acquire;
 pub mod anoints;
 pub mod app_release;
@@ -60,7 +71,7 @@ pub fn sha256_hex(digest: impl Into<[u8; 32]>) -> String {
 
     let mut hash = String::with_capacity(64);
     for byte in digest.into() {
-        write!(hash, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
+        let _ = write!(hash, "{byte:02x}");
     }
     hash
 }

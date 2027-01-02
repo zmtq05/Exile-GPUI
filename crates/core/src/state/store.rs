@@ -126,6 +126,10 @@ fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
 
 /// 예쁜 JSON과 마지막 줄바꿈. 직렬화할 수 없는 값이면 panic한다.
 /// 오류를 반환해야 하는 저장 경로에서는 `save_atomic`을 사용한다.
+#[cfg_attr(
+    not(test),
+    expect(clippy::expect_used, reason = "내부 직렬화 가능 상태 구조체 전용")
+)]
 pub fn to_json_bytes<T: Serialize>(value: &T) -> Vec<u8> {
     json_bytes(value).expect("상태 값은 JSON으로 직렬화할 수 있어야 합니다")
 }
