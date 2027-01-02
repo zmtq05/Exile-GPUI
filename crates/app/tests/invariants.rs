@@ -1282,61 +1282,67 @@ fn settings_rows_explain_themselves_in_tooltips() {
     );
 }
 
-fn mouse_only_buttons(code: &str) -> usize {
-    [".pressable(", ".pressable_fill(", "::bind_press("]
-        .iter()
-        .map(|call| code.matches(call).count())
-        .sum()
+fn presses_and_tab_stops(code: &str) -> [usize; 2] {
+    [
+        &[".pressable(", ".pressable_fill(", "::bind_press("][..],
+        &[
+            "::tab_stop(",
+            "::framed_tab_stop(",
+            "::switch_stop(",
+            ".option_switch(",
+        ][..],
+    ]
+    .map(|calls| calls.iter().map(|call| code.matches(call).count()).sum())
 }
 
 #[test]
 fn settings_buttons_that_skip_tab_are_allowlisted() {
     assert_eq!(
-        mouse_only_buttons(
-            "a.pressable(id); Self::bind_press(b); b.tab_pressable(id); Self::bind_button(c)"
+        presses_and_tab_stops(
+            "a.pressable(id); widgets::switch_stop(Self::bind_press(b)); b.tab_pressable(id); Self::bind_button(c)"
         ),
-        2
+        [2, 1]
     );
     let mut found: Vec<_> = settings_sources()
         .into_iter()
         .map(|(file, source)| {
             let code = strip_comments_strings_and_tests(&source);
-            (file, mouse_only_buttons(&code))
+            (file, presses_and_tab_stops(&code))
         })
-        .filter(|&(_, count)| count > 0)
+        .filter(|&(_, counts)| counts != [0, 0])
         .collect();
     found.sort();
     let found: Vec<_> = found
         .iter()
-        .map(|(file, count)| (file.as_str(), *count))
+        .map(|(file, counts)| (file.as_str(), *counts))
         .collect();
     assert_eq!(
         found,
         [
-            ("character_settings.rs", 5),
-            ("character_settings/gems.rs", 1),
-            ("settings_edit/apply.rs", 4),
-            ("settings_edit/datapack_row.rs", 1),
-            ("settings_edit/map_info_rows.rs", 1),
-            ("settings_edit/omni_guide.rs", 2),
-            ("settings_edit/preset_bar.rs", 2),
-            ("settings_edit/prices.rs", 1),
-            ("settings_edit/rows.rs", 4),
-            ("settings_edit/search/render.rs", 2),
-            ("settings_edit/stash_tabs.rs", 2),
-            ("settings_window/character_modal.rs", 3),
-            ("settings_window/color_palette.rs", 1),
-            ("settings_window/context_menu.rs", 1),
-            ("settings_window/finder.rs", 4),
-            ("settings_window/font_list.rs", 2),
-            ("settings_window/frame.rs", 3),
-            ("settings_window/home.rs", 1),
-            ("settings_window/live_number.rs", 1),
-            ("settings_window/messages.rs", 3),
-            ("settings_window/mod.rs", 2),
-            ("settings_window/note_editor.rs", 2),
-            ("settings_window/sections.rs", 5),
-            ("settings_window/window_overrides.rs", 1),
+            ("character_settings.rs", [5, 6]),
+            ("character_settings/gems.rs", [1, 0]),
+            ("settings_edit/apply.rs", [4, 0]),
+            ("settings_edit/datapack_row.rs", [1, 1]),
+            ("settings_edit/map_info_rows.rs", [1, 0]),
+            ("settings_edit/omni_guide.rs", [2, 0]),
+            ("settings_edit/preset_bar.rs", [2, 0]),
+            ("settings_edit/prices.rs", [1, 0]),
+            ("settings_edit/rows.rs", [4, 1]),
+            ("settings_edit/search/render.rs", [2, 0]),
+            ("settings_edit/stash_tabs.rs", [2, 3]),
+            ("settings_window/character_modal.rs", [3, 0]),
+            ("settings_window/color_palette.rs", [1, 1]),
+            ("settings_window/context_menu.rs", [1, 0]),
+            ("settings_window/finder.rs", [4, 0]),
+            ("settings_window/font_list.rs", [2, 0]),
+            ("settings_window/frame.rs", [3, 1]),
+            ("settings_window/home.rs", [1, 1]),
+            ("settings_window/live_number.rs", [1, 0]),
+            ("settings_window/messages.rs", [3, 0]),
+            ("settings_window/mod.rs", [2, 1]),
+            ("settings_window/note_editor.rs", [2, 0]),
+            ("settings_window/sections.rs", [5, 1]),
+            ("settings_window/window_overrides.rs", [1, 0]),
         ],
         "설정 단추는 tab_pressable이나 bind_button으로 만드세요. 탭, 제목줄, 메뉴처럼 Tab으로 닿지 않아야 하는 것만 수를 고치세요"
     );
@@ -1400,7 +1406,6 @@ fn browser_icons_come_from_external_link() {
             ("item_menu.rs".to_owned(), 1),
             ("lab.rs".to_owned(), 1),
             ("widgets/controls.rs".to_owned(), 1),
-            ("widgets/icons.rs".to_owned(), 1),
         ],
         "브라우저를 여는 단추는 widgets::external_link로 아이콘을 넣으세요. 아이템 링크의 줄과 글자 없는 미궁 단추만 예외입니다"
     );

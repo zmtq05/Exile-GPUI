@@ -2206,6 +2206,7 @@ fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
     opened.open_section("alarm");
     assert!(!opened.shows("settings-deleted:1분"));
 
+    opened.assert_below("qol-reset-timers", "qol-add-timer");
     opened.click("qol-reset-timers");
     assert!(!opened.shows("qol-delete-timer-secs-60"));
     hold_open_menu(&mut opened, "qol-reset-timers", 500);
@@ -2389,6 +2390,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     assert!(o.shows(added));
     o.click("rune-delete-0");
     activate(&mut o);
+    o.assert_below("rune-defaults", "rune-add");
     o.click("rune-defaults");
     assert!(
         o.shows("rune-defaults"),
