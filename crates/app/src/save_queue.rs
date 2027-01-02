@@ -420,57 +420,49 @@ impl SaveQueue {
         let (ready, paths) = async_channel::unbounded::<PathBuf>();
         let completion = done.clone();
         let worker = thread::spawn(move || {
-            let mut save = |path: &Path, generation, target, operation: Operation| {
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut retry = None;
-                    let mut write_snapshot = |bytes: Vec<u8>| {
-                        write(path, &bytes).map_err(|_| {
-                            retry = Some(Operation::Write(bytes));
-                            "파일 저장 실패".into()
-                        })
-                    };
-                    let result = match operation {
-                        Operation::Write(bytes) => write_snapshot(bytes),
-                        Operation::Notepad(notes) => write_snapshot(notes.into_file_bytes()),
-                        Operation::AppendCsv(mut batch) => match append_csv(path, &mut batch) {
-                            Ok(0) => Ok(()),
-                            Ok(_) => Err(CSV_EDIT_SKIPPED.into()),
-                            Err(_) => {
-                                retry = Some(Operation::AppendCsv(batch));
-                                Err("CSV 기록 실패".into())
-                            }
+            let mut save = |path: &Path, generation, target, mut operation: Operation| {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if let Operation::Notepad(notes) = &operation {
+                        operation = Operation::Write(notes.to_file_bytes());
+                    }
+                    match &mut operation {
+                        Operation::Write(bytes) => match write(path, bytes) {
+                            Ok(()) => (Ok(()), false),
+                            Err(_) => (Err("파일 저장 실패".into()), true),
+                        },
+                        Operation::Notepad(_) => (Ok(()), false),
+                        Operation::AppendCsv(batch) => match append_csv(path, batch) {
+                            Ok(0) => (Ok(()), false),
+                            Ok(_) => (Err(CSV_EDIT_SKIPPED.into()), false),
+                            Err(_) => (Err("CSV 기록 실패".into()), true),
                         },
                         Operation::Remove => match fs::remove_file(path) {
-                            Ok(()) => Ok(()),
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                            Err(_) => {
-                                retry = Some(Operation::Remove);
-                                Err("파일 삭제 실패".into())
+                            Ok(()) => (Ok(()), false),
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                                (Ok(()), false)
                             }
+                            Err(_) => (Err("파일 삭제 실패".into()), true),
                         },
-                    };
-                    (result, retry)
-                })) {
-                    Ok((result, retry)) => {
-                        let _ = done.send_blocking(SaveDone {
-                            target,
-                            path: path.to_owned(),
-                            generation,
-                            result,
-                        });
-                        retry
                     }
+                }));
+                let (result, retry) = match outcome {
+                    Ok((result, true)) => (result, Some(operation)),
+                    Ok((result, false)) => (result, None),
                     Err(_) => {
                         log::error!("저장 작업 중 패닉이 발생했습니다");
-                        let _ = done.send_blocking(SaveDone {
-                            target,
-                            path: path.to_owned(),
-                            generation,
-                            result: Err("저장 작업 중 오류가 발생했습니다".into()),
-                        });
-                        None
+                        (
+                            Err("저장 작업 중 오류가 발생했습니다".into()),
+                            Some(operation),
+                        )
                     }
-                }
+                };
+                let _ = done.send_blocking(SaveDone {
+                    target,
+                    path: path.to_owned(),
+                    generation,
+                    result,
+                });
+                retry
             };
 
             // 실패한 작업은 이 스레드만 소유한다. 같은 경로에 새 요청이 오거나 종료할 때 다시 시도한다.
@@ -769,19 +761,21 @@ mod tests {
     }
 
     #[test]
-    fn worker_survives_a_panicking_write_and_continues_saving() {
+    fn worker_survives_a_panicking_write_and_retries_on_shutdown() {
         let dir = tempfile::tempdir().unwrap();
         let bad = dir.path().join("panic.json");
         let good = dir.path().join("ok.json");
         let (tx, rx) = async_channel::unbounded();
         let bad_path = bad.clone();
+        let mut panicked_once = false;
         let queue = SaveQueue::start_with_writer(tx, move |path, bytes| {
-            if path == bad_path {
+            if path == bad_path && !panicked_once {
+                panicked_once = true;
                 panic!("simulated write panic");
             }
             save_atomic_bytes(path, bytes)
         });
-        let first_gen = queue.write(SaveTarget::AppState, bad, b"bad".to_vec());
+        let first_gen = queue.write(SaveTarget::AppState, bad.clone(), b"retried\n".to_vec());
         let first = rx.recv_blocking().unwrap();
         assert_eq!(first.generation, first_gen);
         assert!(first.result.is_err());
@@ -790,7 +784,13 @@ mod tests {
         let second = rx.recv_blocking().unwrap();
         assert_eq!(second.generation, second_gen);
         assert!(second.result.is_ok());
+
         queue.shutdown();
+        let retry = rx.recv_blocking().unwrap();
+        assert_eq!(retry.path, bad);
+        assert_eq!(retry.generation, first_gen);
+        assert!(retry.result.is_ok());
+        assert_eq!(fs::read(&bad).unwrap(), b"retried\n");
         assert_eq!(fs::read(&good).unwrap(), b"ok\n");
     }
 
