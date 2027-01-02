@@ -613,7 +613,7 @@ impl PasteWorker {
         if state.closing || !self.is_running() {
             drop(state);
             log::error!("붙여넣기 작업자가 중단됐습니다");
-            let error = String::from("클립보드 작업자가 중단되었습니다. 앱을 다시 시작하세요");
+            let error = String::from("클립보드 작업자가 중단되었습니다. 앱을 재시작하세요");
             let outcome = match request {
                 Request::Paste {
                     kind: PasteKind::Search(id) | PasteKind::Purchase(id),
