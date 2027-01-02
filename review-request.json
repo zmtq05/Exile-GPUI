@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5b66c1ed94703320e9feb314184f4b59",
+  "request_id": "85155c6a9a15f15f72f591411ed4a7c6",
   "pr_number": 490,
-  "head_sha": "19f545c450c2207032945bc093cb92e6fb7ef763",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `19f545c`\n\n수정이 필요한 P2 지적이 1건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/save_queue.rs",
-      "line": 471,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub> 저장 작업에서 패닉이 발생하면 재시도할 데이터가 사라집니다**\n\n저장 작업을 `catch_unwind` 내부로 이동한 뒤 패닉이 발생하면 오류 알림만 보내고 `None`을 반환합니다. 원래 작업은 이미 큐에서 꺼냈는데도 실패 작업 목록에 남지 않으므로, 재시도나 앱 종료 시 저장할 데이터가 없어 아직 저장되지 않은 기록을 잃을 수 있습니다."
-    }
-  ]
+  "head_sha": "98a0b917371efd9359353ec146c31c97e77a20a4",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `98a0b91`\n\n이전 지적은 해결됐습니다. 새 지적은 없습니다.",
+  "comments": []
 }
