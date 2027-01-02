@@ -267,16 +267,15 @@ impl SettingsWindow {
             ("poe2.re", "https://poe2.re", "poe2.re 열기")
         };
         Self::bind_press(
-            widgets::settings_control(site, ButtonKind::Quiet, theme, scale)
-                .h(theme.px(22., scale))
-                .px(theme.px(4., scale))
-                .gap(theme.px(5., scale))
-                .text_size(theme.px(theme::TEXT_SUB, scale))
-                .child(
-                    widgets::icon(widgets::Icon::Browser, theme.px(14., scale))
-                        .text_color(theme.colors.muted_text),
-                )
-                .debug_selector(|| "settings-open-poe-re".into()),
+            widgets::external_link(
+                widgets::settings_control(site, ButtonKind::Quiet, theme, scale),
+                theme,
+                scale,
+            )
+            .h(theme.px(22., scale))
+            .px(theme.px(4., scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
+            .debug_selector(|| "settings-open-poe-re".into()),
             "settings-open-poe-re",
             true,
             ButtonPress::Action,

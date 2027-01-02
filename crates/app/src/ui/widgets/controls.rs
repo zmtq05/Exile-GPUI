@@ -752,9 +752,10 @@ const EXTERNAL_LINK_ICON: f32 = 14.;
 pub(crate) const EXTERNAL_LINK_WIDTH: f32 = EXTERNAL_LINK_GAP + EXTERNAL_LINK_ICON;
 
 pub(crate) fn external_link(button: Div, theme: &Theme, scale: f32) -> Div {
-    button
-        .gap(theme.px(EXTERNAL_LINK_GAP, scale))
-        .child(icon(Icon::Browser, theme.px(EXTERNAL_LINK_ICON, scale)))
+    button.gap(theme.px(EXTERNAL_LINK_GAP, scale)).child(
+        icon(Icon::Browser, theme.px(EXTERNAL_LINK_ICON, scale))
+            .debug_selector(|| "external-link-icon".into()),
+    )
 }
 
 fn tile_look(kind: ButtonKind, theme: &Theme) -> Look {

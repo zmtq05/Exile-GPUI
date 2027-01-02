@@ -411,6 +411,12 @@ impl Opened {
         self.cx.debug_bounds(selector).is_some()
     }
 
+    fn assert_below(&mut self, button: &'static str, list: &'static str) {
+        let top = self.cx.debug_bounds(button).unwrap().top();
+        let bottom = self.cx.debug_bounds(list).unwrap().bottom();
+        assert!(top >= bottom, "{button}: {top:?} < {bottom:?}");
+    }
+
     fn drag(&mut self, from: &'static str, to: &'static str) {
         let center = |opened: &mut Self, selector: &'static str| {
             opened

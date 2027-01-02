@@ -1272,6 +1272,7 @@ fn the_button_below_the_mods_restores_the_active_preset() {
     opened.cx.run_until_parked_with_frame();
     activate_window(&mut opened.cx);
     assert!(opened.shows(MAP_MOD_COUNT_3));
+    opened.assert_below("settings-map-mods-defaults", "settings-preset-map-card");
     opened.click("settings-map-mods-defaults");
     assert!(opened.shows(MAP_MOD_COUNT_3));
     hold_open_menu(&mut opened, "settings-map-mods-defaults", 500);
