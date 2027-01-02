@@ -218,10 +218,20 @@ pub struct CalibrateView {
 }
 impl EventEmitter<CalibrateEvent> for CalibrateView {}
 impl CalibrateView {
-    pub fn set_image(&mut self, image: Image, target: &CalibrationTarget, cx: &mut Context<Self>) {
+    pub fn set_image(
+        &mut self,
+        image: Image,
+        target: &CalibrationTarget,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // RenderImage도 BGRA다. Frame의 RgbaImage라는 타입 이름과 달리 채널 교환을 하지 않는다.
-        let buffer = image::RgbaImage::from_raw(image.width, image.height, image.bgra.clone())
-            .expect("캡처 이미지의 유효한 BGRA 크기");
+        let Some(buffer) =
+            image::RgbaImage::from_raw(image.width, image.height, image.bgra.clone())
+        else {
+            log::error!("보정 이미지 크기가 잘못됐습니다");
+            self.clear(cx);
+            return false;
+        };
         self.replace_render_image(
             Some(Arc::new(RenderImage::new([image::Frame::new(buffer)]))),
             cx,
@@ -235,6 +245,7 @@ impl CalibrateView {
         self.target_name = target.name.clone();
         self.reference = reference_picture(&target.id);
         cx.notify();
+        true
     }
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.state = None;
@@ -455,7 +466,7 @@ impl Render for CalibrateView {
                         .total_cmp(&overlap(b, gpui::px(0.)))
                         .then_with(|| overlap(a, gap).total_cmp(&overlap(b, gap)))
                 })
-                .unwrap()
+                .unwrap_or((true, false, inset, inset))
         } else {
             (
                 self.panel_left,

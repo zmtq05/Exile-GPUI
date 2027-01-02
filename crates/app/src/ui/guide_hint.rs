@@ -68,21 +68,23 @@ pub(super) fn load_picture(
 ) -> anyhow::Result<DecodedPicture> {
     let stamp = picture_stamp(path);
     {
-        let mut cache = PICTURES.lock().unwrap();
-        if let Some(index) = cache.iter().position(|entry| entry.path == path) {
-            let entry = cache.remove(index).unwrap();
-            if stamp == Some(entry.stamp) {
-                let picture = entry.picture.clone();
-                cache.push_back(entry);
-                if let Some(limits) = &limits {
-                    anyhow::ensure!(
-                        picture.width <= limits.max_image_width.unwrap_or(u32::MAX)
-                            && picture.height <= limits.max_image_height.unwrap_or(u32::MAX),
-                        "{kind} 해석 실패"
-                    );
-                }
-                return Ok(picture);
+        let mut cache = PICTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(index) = cache.iter().position(|entry| entry.path == path)
+            && let Some(entry) = cache.remove(index)
+            && stamp == Some(entry.stamp)
+        {
+            let picture = entry.picture.clone();
+            cache.push_back(entry);
+            if let Some(limits) = &limits {
+                anyhow::ensure!(
+                    picture.width <= limits.max_image_width.unwrap_or(u32::MAX)
+                        && picture.height <= limits.max_image_height.unwrap_or(u32::MAX),
+                    "{kind} 해석 실패"
+                );
             }
+            return Ok(picture);
         }
     }
 
@@ -122,14 +124,19 @@ pub(super) fn load_picture(
         && picture_bytes <= PICTURE_BYTES_LIMIT
         && picture_stamp(path) == Some(stamp)
     {
-        let mut cache = PICTURES.lock().unwrap();
+        let mut cache = PICTURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         cache.retain(|entry| entry.path != path);
         let mut bytes = cache
             .iter()
             .map(|entry| entry.picture.bytes())
             .sum::<usize>();
         while cache.len() >= PICTURE_LIMIT || bytes + picture_bytes > PICTURE_BYTES_LIMIT {
-            bytes -= cache.pop_front().unwrap().picture.bytes();
+            let Some(entry) = cache.pop_front() else {
+                break;
+            };
+            bytes -= entry.picture.bytes();
         }
         cache.push_back(CachedPicture {
             path: path.to_owned(),

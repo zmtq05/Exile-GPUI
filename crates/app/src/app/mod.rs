@@ -467,8 +467,10 @@ impl OmniInput {
         }
         let context = context();
         let size = context.as_ref().ok().map(|c| c.client_size);
-        if let Some(targets) = menu.prepare_detection(context, search, templates) {
-            detect(id, targets, size.expect("감지 맥락"));
+        if let Some(targets) = menu.prepare_detection(context, search, templates)
+            && let Some(size) = size
+        {
+            detect(id, targets, size);
         }
         if debug {
             menu.omni_copy(id, self.generation, None);
@@ -1102,7 +1104,9 @@ fn startup_pack_summary(pack: &DataPack, source: &str) -> String {
     format!(
         "데이터 팩: {source} (패치 {patch}, 형식 {}, meta {})",
         pack.meta.format_version,
-        meta_hash.as_deref().map_or("읽기 실패", |hash| &hash[..8])
+        meta_hash
+            .as_deref()
+            .map_or("읽기 실패", |hash| hash.get(..8).unwrap_or(hash))
     )
 }
 

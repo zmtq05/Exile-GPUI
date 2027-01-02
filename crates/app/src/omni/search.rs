@@ -166,7 +166,10 @@ impl TemplateStore {
     }
 
     pub(crate) fn reload_templates(&self) -> TemplateUpdate {
-        let mut revision = self.revision.lock().expect("보정 저장소 잠금");
+        let mut revision = self
+            .revision
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.read_locked(&mut revision)
     }
 
@@ -175,7 +178,10 @@ impl TemplateStore {
         entry: CalibrationEntry,
         image: &Image,
     ) -> Result<TemplateUpdate, String> {
-        let mut revision = self.revision.lock().expect("보정 저장소 잠금");
+        let mut revision = self
+            .revision
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         save_template(&self.state_dir, entry, image)?;
         Ok(self.read_locked(&mut revision))
     }
@@ -379,7 +385,10 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
     match parsed {
         Ok(search) => (search, None),
         Err(message) => (
-            SearchStrings::parse(path, defaults).expect("내장 정규식"),
+            SearchStrings::parse(path, defaults).unwrap_or_else(|_| {
+                log::error!("내장 검색식을 읽지 못했습니다");
+                SearchStrings { lists: Vec::new() }
+            }),
             Some(UiNotice::new(
                 "search_strings",
                 format!("{message}\n내장 기본값을 씁니다"),

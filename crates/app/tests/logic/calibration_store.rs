@@ -74,7 +74,7 @@ fn save_then_load_round_trip() {
     assert_eq!(*template.image, image());
     let png = fs::read(dir.pngs().pop().unwrap()).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
-    let rgba = image::load_from_memory(&png_bytes(&image()))
+    let rgba = image::load_from_memory(&png_bytes(&image()).unwrap())
         .unwrap()
         .into_rgba8();
     assert_eq!(rgba.into_raw(), [253, 2, 1, 4, 7, 6, 250, 128]);
@@ -280,7 +280,7 @@ fn write_v1_template(dir: &TempDir) -> (&'static [u8], PathBuf) {
     fs::write(dir.path().join("calibration.json"), bytes).unwrap();
     let png = dir.path().join("calibration/vendor-20261117010203.png");
     fs::create_dir_all(png.parent().unwrap()).unwrap();
-    fs::write(&png, png_bytes(&image())).unwrap();
+    fs::write(&png, png_bytes(&image()).unwrap()).unwrap();
     (bytes, png)
 }
 
@@ -385,7 +385,7 @@ fn replacing_one_entry_preserves_non_ascii_png_alias() {
     let newer = Image::new(2, 1, vec![10; 8]).unwrap();
     save_template(dir.path(), entry("vendor"), &newer).unwrap();
     assert_eq!(png.exists(), same_file);
-    assert_eq!(fs::read(alias).unwrap(), png_bytes(&image()));
+    assert_eq!(fs::read(alias).unwrap(), png_bytes(&image()).unwrap());
     let (templates, _) = load_templates(dir.path());
     let cache = TemplateCache(templates);
     let mut hdr = entry("vendor").context;
@@ -447,7 +447,7 @@ fn write_duplicate_contexts(dir: &TempDir) {
         ("hdr.png", 4),
     ] {
         let image = Image::new(2, 1, vec![pixel; 8]).unwrap();
-        fs::write(directory.join(name), png_bytes(&image)).unwrap();
+        fs::write(directory.join(name), png_bytes(&image).unwrap()).unwrap();
     }
 }
 
@@ -512,7 +512,7 @@ fn escaped_png_is_neither_loaded_nor_deleted() {
     assert!(templates["vendor"][0].is_err());
     let newer = Image::new(2, 1, vec![10; 8]).unwrap();
     save_template(dir.path(), entry("vendor"), &newer).unwrap();
-    assert_eq!(fs::read(outside).unwrap(), png_bytes(&image()));
+    assert_eq!(fs::read(outside).unwrap(), png_bytes(&image()).unwrap());
 }
 
 #[test]

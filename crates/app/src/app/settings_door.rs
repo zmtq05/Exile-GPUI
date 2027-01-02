@@ -77,7 +77,10 @@ impl<W> SettingsDoor<W> {
         section: SettingsSection,
     ) -> Result<()> {
         if self.is_open(host) {
-            let (_, window) = self.open.as_ref().expect("열린 설정 창");
+            let (_, window) = self
+                .open
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("설정 창이 없습니다"))?;
             if let Err(error) = host.select(window, section) {
                 log::warn!("설정 섹션으로 옮기지 못했습니다: {error:#}");
             }
@@ -87,7 +90,10 @@ impl<W> SettingsDoor<W> {
             self.last_section = section;
             self.open = Some((self.last_id, window));
         }
-        let (_, window) = self.open.as_ref().expect("방금 연 설정 창");
+        let (_, window) = self
+            .open
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("설정 창이 없습니다"))?;
         if let Err(error) = host.show(window) {
             log::warn!("설정 창을 활성화하지 못했습니다: {error:#}");
         }

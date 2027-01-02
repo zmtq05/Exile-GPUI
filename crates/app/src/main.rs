@@ -1,4 +1,14 @@
 #![windows_subsystem = "windows"]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::exit,
+    )
+)]
 
 use std::process::ExitCode;
 

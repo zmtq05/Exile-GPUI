@@ -412,7 +412,7 @@ fn notepad_rect(
     ]
     .into_iter()
     .max_by_key(|rect| u64::from(rect.width) * u64::from(rect.height))
-    .expect("four notepad candidates")
+    .unwrap_or(left)
 }
 
 /// 고정 메모 패널 안에서 메모마다 차지한 영역 중 페이지가 여럿인 메모의 것. `notes`는 메모마다
@@ -692,9 +692,13 @@ impl Attached {
 
     pub(super) async fn stop(self, cx: &mut AsyncApp) {
         self.request_stop();
-        let hook = self
-            .hook
-            .map(|hook| std::rc::Rc::into_inner(hook).expect("게임 훅 단독 소유"));
+        let hook = self.hook.and_then(|hook| {
+            let owned = std::rc::Rc::into_inner(hook);
+            if owned.is_none() {
+                log::error!("게임 훅 참조가 남아 종료를 기다릴 수 없습니다");
+            }
+            owned
+        });
         drop(self.captures);
         cx.background_executor()
             .spawn(async move {

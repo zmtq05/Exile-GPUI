@@ -363,7 +363,7 @@ fn risk_headline(report: &MapReport, theme: &Theme, scale: f32) -> Div {
         let (icon, color) = match danger {
             ModDanger::Critical => (widgets::Icon::Skull, theme.colors.danger_text),
             ModDanger::Warn => (widgets::Icon::Alert, theme.colors.warning_text),
-            ModDanger::Info | ModDanger::Safe => unreachable!("lead only returns dangerous mods"),
+            ModDanger::Info | ModDanger::Safe => return row.child(label),
         };
         row.text_color(color)
             .child(widgets::icon(icon, theme.px(theme::TEXT_HEAD, scale)))

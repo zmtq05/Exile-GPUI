@@ -187,7 +187,9 @@ impl Coordinator {
             MenuEffect::Open(request) => {
                 self.overlays.close_map_info(cx);
                 self.menu_state.exit.reset();
-                let current = self.attached.as_ref().expect("연결");
+                let Some(current) = self.attached.as_ref() else {
+                    return;
+                };
                 let context = if matches!(request, omni::MenuRequest::CalibrationTargets(_)) {
                     *refresh_targets = false;
                     attached_context(current).ok()
@@ -346,7 +348,9 @@ impl Coordinator {
                 });
                 match view {
                     Ok((slot, fingerprint, view)) => {
-                        let current = self.attached.as_ref().expect("연결");
+                        let Some(current) = self.attached.as_ref() else {
+                            return;
+                        };
                         let close_tx = self.menu_tx.clone();
                         let opened = self.overlays.gem_links_seen.record_open(
                             slot,
@@ -546,7 +550,9 @@ impl Coordinator {
             }
             MenuEffect::ItemMenu(menu) => {
                 self.overlays.close_map_info(cx);
-                let current = self.attached.as_ref().expect("연결");
+                let Some(current) = self.attached.as_ref() else {
+                    return;
+                };
                 match OpenItemMenu::open_links(
                     cx,
                     menu,

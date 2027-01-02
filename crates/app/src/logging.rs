@@ -80,7 +80,11 @@ impl Write for RotatingWriter {
             self.len = len;
             self.file = Some(file);
         }
-        let written = self.file.as_mut().expect("log file opened").write(bytes)?;
+        let written = self
+            .file
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("로그 파일이 열리지 않았습니다"))?
+            .write(bytes)?;
         self.len += written as u64;
         Ok(written)
     }

@@ -438,7 +438,7 @@ impl Coordinator {
         self.close_stash(cx);
         self.edit_quick_note(cx, crate::ui::notepad::QolModel::stop_quick_draft);
         self.close_movable_overlays(cx);
-        let current = self.attached.take().expect("attached");
+        let current = self.attached.take();
         self.reset_map_events();
         self.health.reset_detached(&mut self.windows.notices);
         let cutoff = LogCutoff::now();
@@ -468,7 +468,7 @@ impl Coordinator {
         cutoff
             .stop(
                 cx,
-                Some(current),
+                current,
                 None,
                 &self.model,
                 &mut self.inbox,

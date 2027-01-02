@@ -354,7 +354,13 @@ impl ReadyUpdate {
             (Some(app), Some(patch)) => format!("앱 버전 {app}, 데이터 팩 패치 {patch}"),
             (Some(app), None) => format!("앱 버전 {app}"),
             (None, Some(patch)) => format!("데이터 팩 패치 {patch}"),
-            (None, None) => unreachable!("준비된 것이 있을 때만 알린다"),
+            (None, None) => {
+                return UiNotice::new(
+                    UPDATE_NOTICE,
+                    "적용할 업데이트가 없습니다",
+                    NoticeLevel::Info,
+                );
+            }
         };
         let mut notice = UiNotice::new(
             UPDATE_NOTICE,

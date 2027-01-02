@@ -359,11 +359,10 @@ impl SettingsWindow {
     fn game_exe_names_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let names = &self.edits.pending.pending().paths.game_exe_names;
-        let input = self
-            .edit_input(GameExeNames)
-            .expect("실행 파일 이름 입력 칸")
-            .read(cx);
-        let can_add = !self.is_applying(cx) && !input.text().trim().is_empty();
+        let can_add = !self.is_applying(cx)
+            && self
+                .edit_input(GameExeNames)
+                .is_some_and(|input| !input.read(cx).text().trim().is_empty());
         let ready = !self.is_applying(cx);
         let list = TextList::GameExeNames;
         let group = "settings-game_exe_names";
@@ -1047,7 +1046,9 @@ impl SettingsWindow {
     ) -> Div {
         let key = field.key;
         let theme = cx.global::<Theme>();
-        let range = key.stepper_range().expect("숫자 설정 범위");
+        let Some(range) = key.stepper_range() else {
+            return div();
+        };
         let value = key.number(self.edits.pending.pending());
         let ready = enabled && !self.is_applying(cx);
         let button = |suffix, enabled, delta| {
@@ -1068,7 +1069,9 @@ impl SettingsWindow {
                         .saturating_add_signed(delta)
                         .clamp(*range.start(), *range.end());
                     this.edits.set(key, PendingValue::Number(value));
-                    this.edits.field_mut(key).reset(value.to_string(), cx);
+                    if let Some(field) = this.edits.field_mut(key) {
+                        field.reset(value.to_string(), cx);
+                    }
                     cx.notify();
                 },
             )
@@ -1114,7 +1117,9 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let input = self.edit_input(key).expect("편집 입력 칸");
+        let Some(input) = self.edit_input(key) else {
+            return div();
+        };
         let text = input.read(cx).text();
         let theme = cx.global::<Theme>();
         let selector = key.name();
@@ -1492,19 +1497,19 @@ pub(super) const fn value_help(key: SettingKey, game: Game) -> Option<widgets::H
 }
 
 pub(super) fn field_issue(error: &FieldError, theme: &Theme, scale: f32) -> gpui::Stateful<Div> {
-    let key = error.key.expect("칸 오류에 키가 없습니다");
+    let name = error.key.map_or("general", |key| key.name());
     let level = if error.warning {
         crate::session::NoticeLevel::Warning
     } else {
         crate::session::NoticeLevel::Error
     };
     let selector = if error.warning {
-        format!("settings-{}-warning", key.name())
+        format!("settings-{}-warning", name)
     } else {
-        format!("settings-{}-error:{}", key.name(), error.message)
+        format!("settings-{}-error:{}", name, error.message)
     };
     widgets::settings_field_message(
-        SharedString::from(format!("settings-field-issue-{}", key.name())),
+        SharedString::from(format!("settings-field-issue-{}", name)),
         level,
         error.message.clone(),
         theme,

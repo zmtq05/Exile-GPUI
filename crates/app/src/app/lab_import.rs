@@ -97,7 +97,10 @@ impl LabFiles {
     }
 
     fn read_snapshot(&self) -> io::Result<LabSnapshot> {
-        let _disk = self.disk.lock().unwrap();
+        let _disk = self
+            .disk
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let recovery = self
             .recover()
             .map_err(|error| io::Error::other(format!("백업 복구 실패: {error}")));
@@ -165,7 +168,10 @@ impl LabFiles {
     }
 
     fn lock_for_import(&self, token: u64) -> Option<MutexGuard<'_, ()>> {
-        let disk = self.disk.lock().unwrap();
+        let disk = self
+            .disk
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         (self.import_token.load(Ordering::Acquire) == token).then_some(disk)
     }
 }
@@ -198,7 +204,9 @@ fn copy_or_clear(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 fn stage(path: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
-    let dir = path.parent().expect("미궁 자료 폴더");
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("미궁 자료 폴더가 없습니다"))?;
     fs::create_dir_all(dir)?;
     exile_core::state::store::stage_bytes_in(dir, bytes)
 }

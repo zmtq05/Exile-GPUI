@@ -676,10 +676,9 @@ impl Coordinator {
         (self.shown, raise_notices) = desired.sync_fixed_windows(
             previous,
             |panel, was_shown| {
-                let current = self
-                    .attached
-                    .as_ref()
-                    .expect("visible panels require attachment");
+                let Some(current) = self.attached.as_ref() else {
+                    return false;
+                };
                 let rect = self.windows.rect(
                     &self.app_state.saved.value,
                     current.rect,
@@ -852,7 +851,9 @@ impl Coordinator {
         let Some(popup) = &mut self.overlays.acquire else {
             return false;
         };
-        let current = self.attached.as_ref().expect("visible purchase");
+        let Some(current) = self.attached.as_ref() else {
+            return false;
+        };
         let placed = popup.place(
             cx,
             current.rect,
@@ -1000,12 +1001,9 @@ impl Coordinator {
                 .attached
                 .as_ref()
                 .is_some_and(|a| show_gems && a.in_foreground())
+                && let Some(window) = self.overlays.gem_links.take()
             {
-                self.overlays
-                    .gem_links
-                    .take()
-                    .expect("열린 젬 링크 창")
-                    .close(cx);
+                window.close(cx);
             }
         }
         if let Some(popup) = &mut self.overlays.gem_cut {

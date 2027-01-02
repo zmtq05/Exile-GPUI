@@ -177,11 +177,10 @@ impl SettingsWindow {
         }
     }
 
-    fn number_input(&mut self, number: LiveNumber) -> &mut NumberInput {
+    fn number_input(&mut self, number: LiveNumber) -> Option<&mut NumberInput> {
         self.number_inputs
             .iter_mut()
             .find(|input| input.number == number)
-            .expect("숫자 입력 칸")
     }
 
     fn current_number(&self, number: LiveNumber, cx: &Context<Self>) -> CurrentNumber {
@@ -232,7 +231,9 @@ impl SettingsWindow {
 
     fn show_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
         let text = self.current_number(number, cx).value.to_string();
-        let input = self.number_input(number);
+        let Some(input) = self.number_input(number) else {
+            return;
+        };
         input.stored_text.clone_from(&text);
         let entity = input.entity.clone();
         if entity.read(cx).text() != text {
@@ -242,7 +243,9 @@ impl SettingsWindow {
 
     fn begin_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
         self.show_number(number, cx);
-        let input = self.number_input(number);
+        let Some(input) = self.number_input(number) else {
+            return;
+        };
         input.editing = true;
         let entity = input.entity.clone();
         entity.update(cx, |input, cx| input.select_all(cx));
@@ -250,7 +253,9 @@ impl SettingsWindow {
     }
 
     fn commit_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
-        let input = self.number_input(number);
+        let Some(input) = self.number_input(number) else {
+            return;
+        };
         if !input.editing {
             return;
         }
@@ -269,12 +274,14 @@ impl SettingsWindow {
 
     fn finish_number(&mut self, number: LiveNumber, cx: &mut Context<Self>) {
         self.commit_number(number, cx);
-        self.number_input(number).editing = false;
+        if let Some(input) = self.number_input(number) {
+            input.editing = false;
+        }
         cx.notify();
     }
 
     fn step_number(&mut self, number: LiveNumber, delta: i32, cx: &mut Context<Self>) {
-        let typed = self.number_input(number).draft(cx);
+        let typed = self.number_input(number).and_then(|input| input.draft(cx));
         let (min, max) = number.limits();
         let value = typed
             .unwrap_or_else(|| self.current_number(number, cx).value)
@@ -297,11 +304,13 @@ impl SettingsWindow {
             own,
         } = self.current_number(number, cx);
         let (min, max) = number.limits();
-        let input = self
+        let Some(input) = self
             .number_inputs
             .iter()
             .find(|input| input.number == number)
-            .expect("숫자 입력 칸");
+        else {
+            return div();
+        };
         let stepped_from = input.draft(cx).unwrap_or(current);
         let button = |part: &str, delta: i32, limit: u32| {
             let id = number.selector(part);

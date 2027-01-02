@@ -476,7 +476,8 @@ fn looks_like_kakao_item(text: &str) -> bool {
 pub struct PasteWorker {
     shared: Arc<Mutex<State>>,
     ready: Arc<Condvar>,
-    worker: Option<JoinHandle<()>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    done: async_channel::Sender<PasteOutcome>,
 }
 
 impl PasteWorker {
@@ -492,6 +493,7 @@ impl PasteWorker {
         let ready = Arc::new(Condvar::new());
         let wake = ready.clone();
         let (done, outcomes) = async_channel::unbounded();
+        let completion = done.clone();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
             let mut state = lock(&worker_shared);
@@ -503,7 +505,9 @@ impl PasteWorker {
                     state = wake.wait(state).unwrap_or_else(PoisonError::into_inner);
                 }
                 let delay = state.paste_delay_ms;
-                let job = state.jobs.front().unwrap().clone();
+                let Some(job) = state.jobs.front().cloned() else {
+                    continue;
+                };
                 drop(state);
                 let mut counts = SafetyCounts::default();
                 process(
@@ -523,7 +527,8 @@ impl PasteWorker {
             Self {
                 shared,
                 ready,
-                worker: Some(worker),
+                worker: Mutex::new(Some(worker)),
+                done: completion,
             },
             outcomes,
         )
@@ -604,8 +609,29 @@ impl PasteWorker {
     }
 
     fn enqueue(&self, request: Request, wheel_mode: Option<u32>) {
-        assert!(self.is_running(), "paste worker stopped");
         let mut state = lock(&self.shared);
+        if state.closing || !self.is_running() {
+            drop(state);
+            log::error!("붙여넣기 작업자가 중단됐습니다");
+            let error = String::from("클립보드 작업자가 중단되었습니다. 앱을 다시 시작하세요");
+            let outcome = match request {
+                Request::Paste {
+                    kind: PasteKind::Search(id) | PasteKind::Purchase(id),
+                    ..
+                } => PasteOutcome::Failed { id, error },
+                Request::Paste {
+                    kind: PasteKind::Chat,
+                    ..
+                } => PasteOutcome::ChatFailed {
+                    error,
+                    elevation: None,
+                },
+                Request::Copy { id, .. } => PasteOutcome::CopyFailed { id, error },
+                Request::Write { .. } => PasteOutcome::WriteFailed { error },
+            };
+            let _ = self.done.try_send(outcome);
+            return;
+        }
         if wheel_mode.is_some() {
             state.set_wheel_mode(wheel_mode);
         }
@@ -632,6 +658,8 @@ impl PasteWorker {
 
     fn is_running(&self) -> bool {
         self.worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .is_some_and(|worker| !worker.is_finished())
     }
@@ -691,6 +719,15 @@ impl PasteWorker {
         state.target = pid;
     }
 
+    pub(crate) fn request_stop(&self) -> Option<JoinHandle<()>> {
+        self.set_foreground(false);
+        lock(&self.shared).closing = true;
+        self.ready.notify_one();
+        self.worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
     /// 게임 복사·붙여넣기를 취소하고, 조건부 복원과 대기 중인 문자열 쓰기가 끝날 때까지 기다린다.
     pub fn stop(self) -> SafetyCounts {
         let shared = Arc::clone(&self.shared);
@@ -706,10 +743,7 @@ impl PasteWorker {
 
 impl Drop for PasteWorker {
     fn drop(&mut self) {
-        self.set_foreground(false);
-        lock(&self.shared).closing = true;
-        self.ready.notify_one();
-        if let Some(worker) = self.worker.take()
+        if let Some(worker) = self.request_stop()
             && worker.join().is_err()
         {
             log::error!("paste worker panicked");
@@ -820,9 +854,13 @@ fn process(
                     PasteFailure::ModifiersHeld => PasteOutcome::ModifiersHeld { id: *id },
                     PasteFailure::Failed(error) => PasteOutcome::Failed { id: *id, error },
                     PasteFailure::InputBlocked => PasteOutcome::input_blocked(Some(*id)),
-                    PasteFailure::Stranded { .. } => {
-                        unreachable!("검색 붙여넣기는 채팅 입력란을 열지 않는다")
+                    PasteFailure::Stranded { blocked: true } => {
+                        PasteOutcome::input_blocked(Some(*id))
                     }
+                    PasteFailure::Stranded { blocked: false } => PasteOutcome::Failed {
+                        id: *id,
+                        error: "붙여넣기가 중단됐습니다".into(),
+                    },
                 },
                 PasteKind::Chat => match failure {
                     PasteFailure::Cancelled => {
@@ -868,7 +906,7 @@ fn process(
             };
             (crate::copy::action::COPY, outcome)
         }
-        Request::Write { .. } => unreachable!(),
+        Request::Write { .. } => return,
     };
     let kind = outcome_kind(&outcome);
     log::info!("{operation} outcome={kind}");
@@ -1608,7 +1646,7 @@ strings = ['only']
             ]
             .into(),
         };
-        let (worker, _outcomes) = PasteWorker::start(backend, 0);
+        let (worker, outcomes) = PasteWorker::start(backend, 0);
         let (release1_tx, release2_tx) = (release1_tx, release2_tx);
         worker.set_target(Some(1));
         assert!(!worker.has_pending());
@@ -1629,6 +1667,11 @@ strings = ['only']
             thread::yield_now();
         }
         assert!(!worker.has_pending());
+        worker.submit_chat("/exit".into());
+        assert!(matches!(
+            outcomes.try_recv(),
+            Ok(PasteOutcome::ChatFailed { .. })
+        ));
         worker.stop();
     }
 }

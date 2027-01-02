@@ -111,12 +111,16 @@ impl EditInput {
         let observer = cx.observe(&entity, move |view, entity, cx| {
             let text = entity.read(cx);
             let composing = text.is_composing();
-            let field = view.edits.field_mut(key);
+            let Some(field) = view.edits.field_mut(key) else {
+                return;
+            };
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
             if field.committed != text.text() && !view.is_applying(cx) {
                 let text = text.text();
-                let field = view.edits.field_mut(key);
+                let Some(field) = view.edits.field_mut(key) else {
+                    return;
+                };
                 field.committed.clear();
                 field.committed.push_str(text);
                 if numeric {
@@ -308,7 +312,10 @@ impl SettingsEdits {
     }
 
     fn probe_path(&mut self, key: SettingKey, debounce: bool, cx: &mut Context<SettingsWindow>) {
-        let probe = &mut self.field_mut(key).path_probe;
+        let Some(field) = self.field_mut(key) else {
+            return;
+        };
+        let probe = &mut field.path_probe;
         probe.timer = None;
         probe.ready = false;
         if self.pending.path(key).is_none_or(str::is_empty) {
@@ -316,10 +323,16 @@ impl SettingsEdits {
         }
         if debounce {
             let timer = cx.background_executor().timer(Duration::from_millis(300));
-            self.field_mut(key).path_probe.timer = Some(cx.spawn(async move |view, cx| {
+            let Some(field) = self.field_mut(key) else {
+                return;
+            };
+            field.path_probe.timer = Some(cx.spawn(async move |view, cx| {
                 timer.await;
                 let _ = view.update(cx, |view, cx| {
-                    view.edits.field_mut(key).path_probe.timer = None;
+                    let Some(field) = view.edits.field_mut(key) else {
+                        return;
+                    };
+                    field.path_probe.timer = None;
                     view.edits.start_path_probe(key, cx);
                 });
             }));
@@ -329,7 +342,10 @@ impl SettingsEdits {
     }
 
     fn start_path_probe(&mut self, key: SettingKey, cx: &mut Context<SettingsWindow>) {
-        let state = &mut self.field_mut(key).path_probe;
+        let Some(field) = self.field_mut(key) else {
+            return;
+        };
+        let state = &mut field.path_probe;
         if state.running.is_some() {
             state.ready = true;
             return;
@@ -347,10 +363,16 @@ impl SettingsEdits {
             };
             (path, exists)
         });
-        self.field_mut(key).path_probe.running = Some(cx.spawn(async move |view, cx| {
+        let Some(field) = self.field_mut(key) else {
+            return;
+        };
+        field.path_probe.running = Some(cx.spawn(async move |view, cx| {
             let (path, exists) = probe.await;
             let _ = view.update(cx, |view, cx| {
-                let state = &mut view.edits.field_mut(key).path_probe;
+                let Some(field) = view.edits.field_mut(key) else {
+                    return;
+                };
+                let state = &mut field.path_probe;
                 state.running = None;
                 if state.ready {
                     view.edits.start_path_probe(key, cx);
@@ -362,11 +384,8 @@ impl SettingsEdits {
         }));
     }
 
-    pub(super) fn field_mut(&mut self, key: SettingKey) -> &mut EditInput {
-        self.inputs
-            .iter_mut()
-            .find(|field| field.key == key)
-            .expect("설정 입력 칸이 없습니다")
+    pub(super) fn field_mut(&mut self, key: SettingKey) -> Option<&mut EditInput> {
+        self.inputs.iter_mut().find(|field| field.key == key)
     }
 
     pub(in crate::ui::settings_window) fn set(&mut self, key: SettingKey, value: PendingValue) {
@@ -434,12 +453,16 @@ impl SettingsEdits {
     }
 
     pub(super) fn add_game_exe_name(&mut self, cx: &mut Context<SettingsWindow>) -> bool {
-        let field = self.field_mut(GameExeNames);
+        let Some(field) = self.field_mut(GameExeNames) else {
+            return false;
+        };
         let text = field.entity.read(cx).text().to_owned();
         if !self.pending.add_game_exe_name(&text) {
             return false;
         }
-        self.field_mut(GameExeNames).reset(String::new(), cx);
+        if let Some(field) = self.field_mut(GameExeNames) {
+            field.reset(String::new(), cx);
+        }
         self.typing = false;
         true
     }
@@ -474,7 +497,9 @@ impl SettingsEdits {
             {
                 let value = key.number(self.pending.pending());
                 self.set(key, PendingValue::Number(value));
-                self.field_mut(key).reset(value.to_string(), cx);
+                if let Some(field) = self.field_mut(key) {
+                    field.reset(value.to_string(), cx);
+                }
             }
         }
     }
@@ -485,9 +510,10 @@ impl SettingsEdits {
         cx: &mut Context<SettingsWindow>,
     ) {
         self.reset_invalid_numbers(switch, cx);
-        if switch == RuneNinjaEnabled {
-            self.field_mut(RuneNinjaAutocorrect)
-                .reset(String::new(), cx);
+        if switch == RuneNinjaEnabled
+            && let Some(field) = self.field_mut(RuneNinjaAutocorrect)
+        {
+            field.reset(String::new(), cx);
         }
     }
 
@@ -498,7 +524,9 @@ impl SettingsEdits {
         for (key, numeric) in input_keys() {
             let text = input_text(key, numeric, self.pending.base());
             let path = self.pending.path(key).is_some();
-            let field = self.field_mut(key);
+            let Some(field) = self.field_mut(key) else {
+                continue;
+            };
             let needs_probe = path
                 && (field.committed != text
                     || field.path_probe.timer.is_some()
@@ -530,7 +558,9 @@ impl SettingsEdits {
         for (key, numeric) in input_keys() {
             let text = input_text(key, numeric, &after);
             if text != input_text(key, numeric, &before) {
-                self.field_mut(key).reset(text, cx);
+                if let Some(field) = self.field_mut(key) {
+                    field.reset(text, cx);
+                }
                 if self.pending.path(key).is_some() {
                     self.probe_path(key, false, cx);
                 }

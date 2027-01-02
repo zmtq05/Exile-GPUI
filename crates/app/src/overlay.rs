@@ -910,7 +910,10 @@ async fn open_hidden<V: 'static + Render, T: 'static>(
             cx.new(|cx| OverlayRoot::new(theme, view, cx))
         })
         .await?;
-    let (hwnd, extra) = result.take().expect("GPUI 창 루트 생성");
+    let Some((hwnd, extra)) = result.take() else {
+        close_window(cx, &handle, None);
+        return Err(anyhow::anyhow!("GPUI 창 루트를 만들지 못했습니다"));
+    };
     let hwnd = hwnd.inspect_err(|_| close_window(cx, &handle, None))?;
 
     // GPUI applies the initial rect only on its activation path when show is

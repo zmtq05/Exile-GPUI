@@ -131,7 +131,8 @@ impl super::TreeOverlay {
         let data = super::TreeData::from_json(
             br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#,
         ).unwrap();
-        let view = TreeView::new(&session, pair, &tref, data.into(), 100, 100, rect.height);
+        let view =
+            TreeView::new(&session, pair, &tref, data.into(), 100, 100, rect.height).unwrap();
         let window = OverlayWindow::test_window(app, WindowTheme::Global, view);
         let tree = window.handle().update(app, |_, _, cx| cx.entity()).unwrap();
         let header = OverlayWindow::test_window(app, WindowTheme::Global, TreeHeaderView { tree });

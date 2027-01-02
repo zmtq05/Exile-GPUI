@@ -120,7 +120,10 @@ pub(super) fn enqueue_slots(
     final_save: bool,
 ) {
     for removal in session.take_slot_removals() {
-        let path = slot_path(home, removal.slot).expect("valid slot");
+        let Ok(path) = slot_path(home, removal.slot) else {
+            log::error!("잘못된 슬롯 번호: {}", removal.slot);
+            continue;
+        };
         let target = SaveTarget::Slot {
             id: removal.slot,
             epoch: removal.epoch,
@@ -134,7 +137,10 @@ pub(super) fn enqueue_slots(
         session.take_slot_saves()
     };
     for snapshot in snapshots {
-        let path = slot_path(home, snapshot.slot).expect("valid slot");
+        let Ok(path) = slot_path(home, snapshot.slot) else {
+            log::error!("잘못된 슬롯 번호: {}", snapshot.slot);
+            continue;
+        };
         let target = SaveTarget::Slot {
             id: snapshot.slot,
             epoch: snapshot.epoch,

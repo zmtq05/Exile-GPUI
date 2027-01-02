@@ -202,13 +202,14 @@ impl Default for SlotCell {
 impl SlotCell {
     fn retire(&mut self) {
         self.resident = None;
-        self.epoch = self.epoch.checked_add(1).expect("slot epoch overflow");
+        self.epoch += 1;
         self.pending = None;
     }
 }
 
 pub struct SlotBank {
     pub(crate) active: u8,
+    current: RuntimeSlot,
     cells: Box<[SlotCell; SLOT_COUNT as usize]>,
     pub(crate) notices: Vec<UiNotice>,
     removals: Vec<SlotRemoval>,
@@ -231,25 +232,26 @@ impl SlotBank {
         guide: &Guide,
         guide_enabled: bool,
     ) -> Result<SlotBank, String> {
-        let mut bank = Self {
-            active,
-            cells: Box::default(),
-            notices: Vec::new(),
-            removals: Vec::new(),
-        };
+        let mut current = None;
+        let active = loaded
+            .keys()
+            .copied()
+            .min_by_key(|&n| n != active)
+            .unwrap_or(1);
+        let mut cells: Box<[SlotCell; SLOT_COUNT as usize]> = Box::default();
+        let mut notices = Vec::new();
         for (slot, loaded) in loaded {
             if !SLOT_NUMBERS.contains(&slot) {
                 return Err(format!("슬롯 번호는 1~{SLOT_COUNT}여야 합니다"));
             }
-            bank.notices
-                .extend(loaded.notices.into_iter().map(|notice| {
-                    UiNotice::new(
-                        notice.file.to_string_lossy(),
-                        notice.message,
-                        NoticeLevel::Error,
-                    )
-                }));
-            let pob = saved_pob(&loaded.value, pack, &mut bank.notices);
+            notices.extend(loaded.notices.into_iter().map(|notice| {
+                UiNotice::new(
+                    notice.file.to_string_lossy(),
+                    notice.message,
+                    NoticeLevel::Error,
+                )
+            }));
+            let pob = saved_pob(&loaded.value, pack, &mut notices);
             let runtime = RuntimeSlot::restore(
                 loaded.value,
                 loaded.writable,
@@ -257,32 +259,37 @@ impl SlotBank {
                 pack,
                 guide,
                 guide_enabled,
-                &mut bank.notices,
+                &mut notices,
             )?;
-            bank.install(slot, runtime);
+            if slot == active {
+                current = Some(runtime);
+            } else {
+                cells[usize::from(slot - 1)].resident = Some(runtime);
+            }
         }
-        if bank.residents().next().is_none() {
-            let runtime = RuntimeSlot::restore(
+        let current = match current {
+            Some(runtime) => runtime,
+            None => RuntimeSlot::restore(
                 SlotState::default(),
                 true,
                 (None, None),
                 pack,
                 guide,
                 guide_enabled,
-                &mut bank.notices,
-            )?;
-            bank.install(1, runtime);
-        }
-        if bank.get(active).is_none() {
-            bank.active = bank.first_slot();
-        }
-        Ok(bank)
+                &mut notices,
+            )?,
+        };
+        Ok(Self {
+            active,
+            current,
+            cells,
+            notices,
+            removals: Vec::new(),
+        })
     }
 
     pub(crate) fn residents(&self) -> impl Iterator<Item = (u8, &RuntimeSlot)> {
-        SLOT_NUMBERS
-            .zip(self.cells.iter())
-            .filter_map(|(n, cell)| Some((n, cell.resident.as_ref()?)))
+        SLOT_NUMBERS.filter_map(|n| Some((n, self.get(n)?)))
     }
 
     /// `name`을 추적하는 슬롯. 이름이 비면 없다.
@@ -292,11 +299,27 @@ impl SlotBank {
             .map(|(number, _)| number)
     }
 
-    fn first_slot(&self) -> u8 {
-        self.residents().next().expect("nonempty bank").0
+    pub(crate) fn activate(&mut self, slot: u8) {
+        if self.active == slot {
+            return;
+        }
+        let Some(next) = slot
+            .checked_sub(1)
+            .and_then(|i| self.cells.get_mut(usize::from(i)))
+            .and_then(|cell| cell.resident.take())
+        else {
+            log::error!("선택할 슬롯이 없습니다: {slot}");
+            return;
+        };
+        self.cells[usize::from(self.active - 1)].resident =
+            Some(std::mem::replace(&mut self.current, next));
+        self.active = slot;
     }
 
     pub(crate) fn get(&self, slot: u8) -> Option<&RuntimeSlot> {
+        if slot == self.active {
+            return Some(&self.current);
+        }
         self.cells
             .get(usize::from(slot.checked_sub(1)?))?
             .resident
@@ -308,7 +331,14 @@ impl SlotBank {
     }
 
     pub(crate) fn install(&mut self, slot: u8, runtime: RuntimeSlot) {
-        self.cells[usize::from(slot - 1)].resident = Some(runtime);
+        if slot == self.active {
+            self.current = runtime;
+        } else if let Some(cell) = slot
+            .checked_sub(1)
+            .and_then(|i| self.cells.get_mut(usize::from(i)))
+        {
+            cell.resident = Some(runtime);
+        }
     }
 
     /// 저장 파일 없이 시작한 기본 슬롯은 아직 파일이 없다. 새 슬롯만 파일로 남으면 비정상 종료 뒤
@@ -321,14 +351,17 @@ impl SlotBank {
     }
 
     pub(crate) fn current(&self) -> &RuntimeSlot {
-        self.get(self.active).expect("active slot exists")
+        &self.current
     }
 
     pub(crate) fn current_mut(&mut self) -> &mut RuntimeSlot {
-        self.slot_mut(self.active).expect("active slot exists")
+        &mut self.current
     }
 
     pub(crate) fn slot_mut(&mut self, slot: u8) -> Result<&mut RuntimeSlot, UiNotice> {
+        if slot == self.active {
+            return Ok(&mut self.current);
+        }
         slot.checked_sub(1)
             .and_then(|i| self.cells.get_mut(usize::from(i)))
             .and_then(|cell| cell.resident.as_mut())
@@ -354,7 +387,9 @@ impl SlotBank {
     fn free_slot(&self) -> Result<u8, UiNotice> {
         SLOT_NUMBERS
             .zip(self.cells.iter())
-            .find_map(|(n, cell)| (cell.resident.is_none() && cell.pending.is_none()).then_some(n))
+            .find_map(|(n, cell)| {
+                (n != self.active && cell.resident.is_none() && cell.pending.is_none()).then_some(n)
+            })
             .ok_or_else(|| {
                 UiNotice::new(
                     "slots-full",
@@ -428,10 +463,13 @@ impl SlotBank {
             self.active
         };
         let life = &mut self.cells[usize::from(slot - 1)];
-        life.next_request = life
-            .next_request
-            .checked_add(1)
-            .expect("import request overflow");
+        life.next_request = life.next_request.checked_add(1).ok_or_else(|| {
+            UiNotice::new(
+                "import-limit",
+                "가져오기 요청 한도에 도달했습니다",
+                NoticeLevel::Error,
+            )
+        })?;
         let token = ImportToken {
             slot,
             request: life.next_request,
@@ -491,7 +529,17 @@ impl SlotBank {
         guide_enabled: bool,
     ) -> Result<(), UiNotice> {
         self.require_slot(slot)?.ensure_writable()?;
-        let replacement = if self.residents().count() == 1 {
+        let last = self.residents().count() == 1;
+        if self.epoch(slot) == Some(u64::MAX)
+            || (last && slot != 1 && self.epoch(1) == Some(u64::MAX))
+        {
+            return Err(UiNotice::new(
+                "slot-limit",
+                "슬롯 삭제 한도에 도달했습니다",
+                NoticeLevel::Error,
+            ));
+        }
+        let replacement = if last {
             Some(
                 RuntimeSlot::restore(
                     SlotState::default(),
@@ -507,6 +555,14 @@ impl SlotBank {
         } else {
             None
         };
+        if self.active == slot && replacement.is_none() {
+            let next = self
+                .residents()
+                .map(|(n, _)| n)
+                .find(|&n| n != slot)
+                .ok_or_else(missing_slot)?;
+            self.activate(next);
+        }
         let life = &mut self.cells[usize::from(slot - 1)];
         life.retire();
         self.removals.push(SlotRemoval {
@@ -518,10 +574,8 @@ impl SlotBank {
                 self.cells[0].retire();
             }
             replacement.dirty = true;
-            self.install(1, replacement);
+            self.current = replacement;
             self.active = 1;
-        } else if self.active == slot {
-            self.active = self.first_slot();
         }
         Ok(())
     }
@@ -533,7 +587,11 @@ impl SlotBank {
     pub(crate) fn snapshots(&mut self, final_save: bool, now: Instant) -> Vec<SlotSnapshot> {
         let mut saves = Vec::new();
         for (slot, cell) in SLOT_NUMBERS.zip(self.cells.iter_mut()) {
-            let Some(runtime) = &mut cell.resident else {
+            let runtime = if slot == self.active {
+                &mut self.current
+            } else if let Some(runtime) = &mut cell.resident {
+                runtime
+            } else {
                 continue;
             };
             let due = if final_save {

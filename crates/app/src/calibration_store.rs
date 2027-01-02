@@ -81,10 +81,11 @@ fn load_latest_per_context(
 ) -> Vec<Result<Template, TemplateError>> {
     let mut contexts: Vec<Vec<StoredCalibration>> = Vec::new();
     for stored in entries {
-        if let Some(group) = contexts
-            .iter_mut()
-            .find(|group| group[0].entry.is_valid(&stored.entry.context))
-        {
+        if let Some(group) = contexts.iter_mut().find(|group| {
+            group
+                .first()
+                .is_some_and(|first| first.entry.is_valid(&stored.entry.context))
+        }) {
             group.push(stored);
         } else {
             contexts.push(vec![stored]);
@@ -92,18 +93,16 @@ fn load_latest_per_context(
     }
     contexts
         .into_iter()
-        .map(|mut group| {
+        .filter_map(|mut group| {
             // A stable sort keeps the first record preferred when timestamps tie.
             group.sort_by(|a, b| b.entry.saved_at.cmp(&a.entry.saved_at));
             let mut candidates = group.into_iter();
-            let newest = candidates
-                .next()
-                .expect("보정 컨텍스트에 항목이 있어야 합니다");
-            load_template(state_dir, newest).or_else(|error| {
+            let newest = candidates.next()?;
+            Some(load_template(state_dir, newest).or_else(|error| {
                 candidates
                     .find_map(|stored| load_template(state_dir, stored).ok())
                     .ok_or(error)
-            })
+            }))
         })
         .collect()
 }
@@ -196,13 +195,13 @@ fn rgba_image(image: &Image) -> Result<RgbaImage, String> {
 }
 
 /// 유효하고 비어 있지 않은 BGRA8 이미지의 PNG 바이트를 돌려준다.
-pub fn png_bytes(image: &Image) -> Vec<u8> {
+pub fn png_bytes(image: &Image) -> std::io::Result<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     rgba_image(image)
-        .expect("PNG로 저장할 이미지는 유효해야 합니다")
+        .map_err(std::io::Error::other)?
         .write_to(&mut bytes, ImageFormat::Png)
-        .expect("메모리에 PNG를 기록할 수 있어야 합니다");
-    bytes.into_inner()
+        .map_err(std::io::Error::other)?;
+    Ok(bytes.into_inner())
 }
 
 pub fn save_template(

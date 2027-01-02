@@ -1,4 +1,14 @@
 #![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::exit,
+    )
+)]
+#![cfg_attr(
     not(windows),
     allow(
         dead_code,

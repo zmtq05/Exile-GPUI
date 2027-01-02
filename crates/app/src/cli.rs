@@ -259,7 +259,10 @@ fn dispatch(
         }
     };
     match command {
-        Command::Diag { .. } => unreachable!("diagnostics run before loading the pack"),
+        Command::Diag { .. } => {
+            writeln!(out, "진단 명령을 처리하지 못했습니다")?;
+            Ok(1)
+        }
         Command::Id { name } => find_id(&name, &pack.names, out),
         Command::Guide { command } => {
             if crate::dirs::guide_in_managed_pack(&env.home, &env.user_guide, &Game::ALL) {

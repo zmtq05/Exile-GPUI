@@ -194,7 +194,10 @@ impl Diagram {
                 palette.danger,
                 palette.warning,
             ];
-            for (path, index) in &geometry.as_ref().unwrap().paths {
+            let Some(geometry) = geometry.as_ref() else {
+                return;
+            };
+            for (path, index) in &geometry.paths {
                 window.paint_path(path.clone(), colors[*index]);
             }
         }
@@ -241,7 +244,10 @@ impl Diagram {
                 lines,
             });
         }
-        for (center, offset, line) in &labels.as_ref().unwrap().lines {
+        let Some(labels) = labels.as_ref() else {
+            return;
+        };
+        for (center, offset, line) in &labels.lines {
             if let Err(error) = line.paint(
                 to_canvas(*center) + *offset,
                 line.ascent + line.descent,
