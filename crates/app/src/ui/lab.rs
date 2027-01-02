@@ -244,27 +244,25 @@ impl Render for LabView {
                         )),
                 )
                 .child(
-                    widgets::button("Poelab 열기", widgets::ButtonKind::Primary, theme, dpi)
-                        .w_full()
-                        .flex_row_reverse()
-                        .gap(theme.px(5., dpi))
-                        .child(
-                            widgets::icon(widgets::Icon::Browser, theme.px(14., dpi))
-                                .debug_selector(|| "lab-poelab-icon".into()),
-                        )
-                        .debug_selector(|| "lab-poelab".into())
-                        .pressable(
-                            "lab-poelab",
-                            true,
-                            cx.listener(|view, _, window, _| {
-                                (view.on_action)(
-                                    window.window_handle().window_id(),
-                                    Action::OpenPoelab,
-                                );
-                            }),
-                        )
-                        .role(gpui::Role::Button)
-                        .aria_label(self.snapshot.poelab_label()),
+                    widgets::external_link(
+                        widgets::button("Poelab 열기", widgets::ButtonKind::Primary, theme, dpi),
+                        theme,
+                        dpi,
+                    )
+                    .w_full()
+                    .debug_selector(|| "lab-poelab".into())
+                    .pressable(
+                        "lab-poelab",
+                        true,
+                        cx.listener(|view, _, window, _| {
+                            (view.on_action)(
+                                window.window_handle().window_id(),
+                                Action::OpenPoelab,
+                            );
+                        }),
+                    )
+                    .role(gpui::Role::Button)
+                    .aria_label(self.snapshot.poelab_label()),
                 );
         }
         if let Some(token) = self.snapshot.pending_token {
@@ -1282,7 +1280,7 @@ mod tests {
             let status = cx.debug_bounds("lab-status-missing").expect("status");
             let guide = cx.debug_bounds("lab-empty-guide").expect("guide");
             let button = cx.debug_bounds("lab-poelab").expect("button");
-            let icon = cx.debug_bounds("lab-poelab-icon").expect("icon");
+            let icon = cx.debug_bounds("external-link-icon").expect("icon");
             for (name, bounds) in [
                 ("status", status),
                 ("guide", guide),

@@ -1282,6 +1282,130 @@ fn settings_rows_explain_themselves_in_tooltips() {
     );
 }
 
+fn mouse_only_buttons(code: &str) -> usize {
+    [".pressable(", ".pressable_fill(", "::bind_press("]
+        .iter()
+        .map(|call| code.matches(call).count())
+        .sum()
+}
+
+#[test]
+fn settings_buttons_that_skip_tab_are_allowlisted() {
+    assert_eq!(
+        mouse_only_buttons(
+            "a.pressable(id); Self::bind_press(b); b.tab_pressable(id); Self::bind_button(c)"
+        ),
+        2
+    );
+    let mut found: Vec<_> = settings_sources()
+        .into_iter()
+        .map(|(file, source)| {
+            let code = strip_comments_strings_and_tests(&source);
+            (file, mouse_only_buttons(&code))
+        })
+        .filter(|&(_, count)| count > 0)
+        .collect();
+    found.sort();
+    let found: Vec<_> = found
+        .iter()
+        .map(|(file, count)| (file.as_str(), *count))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("character_settings.rs", 5),
+            ("character_settings/gems.rs", 1),
+            ("settings_edit/apply.rs", 4),
+            ("settings_edit/datapack_row.rs", 1),
+            ("settings_edit/map_info_rows.rs", 1),
+            ("settings_edit/omni_guide.rs", 2),
+            ("settings_edit/preset_bar.rs", 2),
+            ("settings_edit/prices.rs", 1),
+            ("settings_edit/rows.rs", 4),
+            ("settings_edit/search/render.rs", 2),
+            ("settings_edit/stash_tabs.rs", 2),
+            ("settings_window/character_modal.rs", 3),
+            ("settings_window/color_palette.rs", 1),
+            ("settings_window/context_menu.rs", 1),
+            ("settings_window/finder.rs", 4),
+            ("settings_window/font_list.rs", 2),
+            ("settings_window/frame.rs", 3),
+            ("settings_window/home.rs", 1),
+            ("settings_window/live_number.rs", 1),
+            ("settings_window/messages.rs", 3),
+            ("settings_window/mod.rs", 2),
+            ("settings_window/note_editor.rs", 2),
+            ("settings_window/sections.rs", 5),
+            ("settings_window/window_overrides.rs", 1),
+        ],
+        "설정 단추는 tab_pressable이나 bind_button으로 만드세요. 탭, 제목줄, 메뉴처럼 Tab으로 닿지 않아야 하는 것만 수를 고치세요"
+    );
+}
+
+fn restore_buttons_outside_the_list_foot(code: &str) -> usize {
+    const FOOT: &str = "below_list(";
+    let mut outside = String::new();
+    let mut rest = code;
+    while let Some(at) = rest.find(FOOT) {
+        outside.push_str(&rest[..at]);
+        let open = at + FOOT.len() - 1;
+        let close = find_matching_delim(rest.as_bytes(), open, b'(', b')').unwrap();
+        rest = &rest[close + 1..];
+    }
+    outside.push_str(rest);
+    outside.matches("hold_button(").count() + outside.matches("RESTORE_DEFAULTS").count()
+}
+
+#[test]
+fn settings_restore_buttons_sit_below_the_list() {
+    assert_eq!(
+        restore_buttons_outside_the_list_foot(
+            "below_list(self.page_hold_button(A, action::RESTORE_DEFAULTS)); row(action::RESTORE_DEFAULTS)"
+        ),
+        1
+    );
+    let found: Vec<_> = settings_sources()
+        .into_iter()
+        .filter(|(file, _)| file != "settings_window/page_hold.rs")
+        .map(|(file, source)| {
+            let code = strip_comments_strings_and_tests(&source);
+            (file, restore_buttons_outside_the_list_foot(&code))
+        })
+        .filter(|&(_, count)| count > 0)
+        .collect();
+    assert_eq!(
+        found,
+        [("settings_edit/search/render.rs".to_owned(), 1)],
+        "기본값으로 복원은 page_hold::below_list에 넣으세요. 정규식 화면의 바닥줄에 있는 단추만 예외입니다"
+    );
+}
+
+#[test]
+fn browser_icons_come_from_external_link() {
+    let ui = repo_root().join("crates/app/src/ui");
+    let mut files = Vec::new();
+    collect_rs_files(&ui, &mut files);
+    let mut found: Vec<_> = files
+        .into_iter()
+        .map(|file| {
+            let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+            (rel_path(&ui, &file), code.matches("Icon::Browser").count())
+        })
+        .filter(|&(_, count)| count > 0)
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("item_menu.rs".to_owned(), 1),
+            ("lab.rs".to_owned(), 1),
+            ("widgets/controls.rs".to_owned(), 1),
+            ("widgets/icons.rs".to_owned(), 1),
+        ],
+        "브라우저를 여는 단추는 widgets::external_link로 아이콘을 넣으세요. 아이템 링크의 줄과 글자 없는 미궁 단추만 예외입니다"
+    );
+}
+
 static ERROR_OUTLINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r"\.border_color\(\s*(?:\w+\s*\.\s*)+danger\w*\b|\.\s*danger_border\b")
         .unwrap()
