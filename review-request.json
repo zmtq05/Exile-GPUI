@@ -1,22 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "99ae236de9244916dd9420eb4f75c31c",
+  "request_id": "6b64435e38a77325ac7bdaa026e2af39",
   "pr_number": 491,
-  "head_sha": "edbeeadc8de77e186f6548030c1cfc4ce671bdde",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `edbeead`\n\n새 UI 불변식 검사에 P3 지적이 2건 있습니다.",
-  "comments": [
-    {
-      "path": "crates/app/tests/invariants.rs",
-      "line": 1286,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> Tab 포커스를 제거해도 새 불변식 검사가 통과합니다**\n\n캐릭터 설정의 슬롯 단추는 `Self::action`에서 `.pressable`을 만들고 호출부의 `framed_tab_stop`으로 Tab 포커스를 부여합니다. 호출부에서 이 포커스 처리가 빠져 실제로 Tab이 건너뛰는 단추가 늘어나도 `.pressable` 호출 수는 변하지 않으므로 검사가 이를 잡지 못합니다."
-    },
-    {
-      "path": "crates/app/tests/invariants.rs",
-      "line": 1349,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub> 복원 단추가 목록 위로 이동해도 배치 검사가 통과합니다**\n\n검사는 모든 `below_list` 호출을 위치와 관계없이 제외합니다. 예를 들어 지도 정보 설정의 기본값 복원 요소를 목록보다 앞에 배치해도 호출 이름은 그대로여서 검사가 통과하므로, 복원 단추가 실제로 목록 아래에 있는지는 보장하지 않습니다."
-    }
-  ]
+  "head_sha": "0b94479dbe1a8adbaedb3ef7ffca743216b797b0",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0b94479`\n\n이전 지적은 모두 해결됐습니다. 새 지적은 없습니다.",
+  "comments": []
 }
