@@ -133,22 +133,24 @@ unsafe extern "system" fn overlay_subclass_proc(
     id: usize,
     _data: usize,
 ) -> LRESULT {
-    if message == WM_MOUSEACTIVATE && id == OVERLAY_SUBCLASS_ID {
-        return LRESULT(MA_NOACTIVATE as isize);
-    }
-    if message == WM_NCDESTROY {
-        forget(Hwnd::from_native(hwnd));
-    }
-    // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
-    let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-    if message == WM_NCDESTROY {
-        // 아래 프로시저가 파괴 메시지를 처리하면서 다시 예약한 배치도 지운다.
-        forget(Hwnd::from_native(hwnd));
-        let _ =
-            // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
-            unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), id) };
-    }
-    result
+    crate::ffi_callback(|| {
+        if message == WM_MOUSEACTIVATE && id == OVERLAY_SUBCLASS_ID {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        if message == WM_NCDESTROY {
+            forget(Hwnd::from_native(hwnd));
+        }
+        // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
+        let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+        if message == WM_NCDESTROY {
+            // 아래 프로시저가 파괴 메시지를 처리하면서 다시 예약한 배치도 지운다.
+            forget(Hwnd::from_native(hwnd));
+            let _ =
+                // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
+                unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), id) };
+        }
+        result
+    })
 }
 
 fn wrap(hwnd: HWND, id: usize) -> windows::core::Result<()> {
@@ -204,13 +206,21 @@ impl VisibilityChange {
     }
 
     fn check(&self) -> windows::core::Result<()> {
-        let state = CHANGING.with_borrow(|changes| changes[self.depth].1);
+        let state = CHANGING.with_borrow(|changes| {
+            changes
+                .get(self.depth)
+                .map_or(Visibility::Cancelled, |&(_, state)| state)
+        });
         match state {
             Visibility::Showing | Visibility::Hiding => Ok(()),
             Visibility::Cancelled => Err(E_FAIL.into()),
             Visibility::HideAgain => {
                 // WM_WINDOWPOSCHANGING에서 숨겨도 바깥 ShowWindow가 창을 다시 보일 수 있다.
-                CHANGING.with_borrow_mut(|changes| changes[self.depth].1 = Visibility::Hiding);
+                CHANGING.with_borrow_mut(|changes| {
+                    if let Some((_, state)) = changes.get_mut(self.depth) {
+                        *state = Visibility::Hiding;
+                    }
+                });
                 // SAFETY: 같은 스레드의 창이다. 파괴되거나 새로 표시한 경우에는 Cancelled로 바뀐다.
                 let _ = unsafe { ShowWindow(to_hwnd(self.hwnd), SW_HIDE) };
                 Err(E_FAIL.into())
@@ -244,21 +254,29 @@ unsafe extern "system" fn settings_subclass_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    match message {
-        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_NCLBUTTONDOWN
-        | WM_NCRBUTTONDOWN | WM_NCMBUTTONDOWN | WM_NCXBUTTONDOWN => finish_composition(hwnd),
-        WM_ACTIVATE if wparam.0 as u32 & 0xffff == WA_INACTIVE => finish_composition(hwnd),
-        WM_NCDESTROY => {
-            let _ =
-                // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
-                unsafe {
-                    RemoveWindowSubclass(hwnd, Some(settings_subclass_proc), SETTINGS_SUBCLASS_ID)
-                };
+    crate::ffi_callback(|| {
+        match message {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+            | WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN | WM_NCMBUTTONDOWN | WM_NCXBUTTONDOWN => {
+                finish_composition(hwnd)
+            }
+            WM_ACTIVATE if wparam.0 as u32 & 0xffff == WA_INACTIVE => finish_composition(hwnd),
+            WM_NCDESTROY => {
+                let _ =
+                    // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
+                    unsafe {
+                        RemoveWindowSubclass(
+                            hwnd,
+                            Some(settings_subclass_proc),
+                            SETTINGS_SUBCLASS_ID,
+                        )
+                    };
+            }
+            _ => {}
         }
-        _ => {}
-    }
-    // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
-    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+        // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    })
 }
 
 fn finish_composition(hwnd: HWND) {

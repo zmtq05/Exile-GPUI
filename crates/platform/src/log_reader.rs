@@ -107,7 +107,10 @@ impl LogReaderHandle {
             return;
         }
         let point = (!on).then(|| ResumePoint::capture(&self.path));
-        let mut resume = self.resume.lock().unwrap();
+        let mut resume = self
+            .resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.tx.is_closed() && is_paused(self.pause_generation.load(Ordering::Relaxed)) != on {
             *resume = point;
             self.pause_generation.fetch_add(1, Ordering::Relaxed);
@@ -133,7 +136,7 @@ impl LogReaderHandle {
     }
 
     pub fn join(mut self) -> thread::Result<()> {
-        self.join.take().expect("reader owns its worker").join()
+        self.join.take().map_or(Ok(()), thread::JoinHandle::join)
     }
 }
 
@@ -524,7 +527,9 @@ fn run(
         }
         // 한 폴링에서 세대를 바꾸지 않는다. 재개 전에 연 파일도 같은 경계에서부터 비운다.
         let (generation, point) = {
-            let mut resume = resume.lock().unwrap();
+            let mut resume = resume
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (pause_generation.load(Ordering::Relaxed), resume.take())
         };
         if let Some(point) = point.or_else(|| retry_resume.then(|| ResumePoint::capture(path))) {

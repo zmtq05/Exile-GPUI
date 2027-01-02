@@ -59,10 +59,24 @@ impl Controls {
 
     pub(super) fn set_scene(&self, scene: Arc<Scene>) -> bool {
         let active = scene.needs_mouse();
-        let mut retired = self.retired_scenes.lock().expect("retired scenes");
+        let mut retired = self
+            .retired_scenes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         retired.retain(|scene| Arc::strong_count(scene) > 1);
-        if *self.scene.read().expect("scene") != scene {
-            let old = std::mem::replace(&mut *self.scene.write().expect("scene"), scene);
+        if *self
+            .scene
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            != scene
+        {
+            let old = std::mem::replace(
+                &mut *self
+                    .scene
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                scene,
+            );
             if !retired.iter().any(|entry| Arc::ptr_eq(entry, &old)) {
                 retired.push(old);
             }
@@ -144,7 +158,10 @@ impl Controls {
     }
 
     pub(super) fn watch_stash_keys(&self, keys: Option<StashKeys>) {
-        *self.stash_keys.write().expect("stash keys") = keys;
+        *self
+            .stash_keys
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = keys;
     }
 
     pub(super) fn calibration_id(&self) -> u64 {
@@ -215,7 +232,10 @@ impl MenuWatch {
     pub(super) fn activate(&self, id: u64, rect: impl Into<Option<PhysicalRect>>) {
         debug_assert_ne!(id, 0);
         debug_assert_eq!(self.id(), 0);
-        let mut current = self.rect.write().expect("menu rect poisoned");
+        let mut current = self
+            .rect
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let bounds = rect.into();
         *current = MenuRect {
             bounds,
@@ -226,7 +246,10 @@ impl MenuWatch {
 
     pub(super) fn update_rect(&self, id: u64, rect: PhysicalRect) {
         debug_assert_ne!(id, 0);
-        let mut current = self.rect.write().expect("menu rect poisoned");
+        let mut current = self
+            .rect
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.id() == id {
             current.bounds = Some(rect);
         }

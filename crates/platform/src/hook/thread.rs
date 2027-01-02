@@ -225,7 +225,11 @@ impl HookHandle {
 
     /// 저장한 단축키 표와 시간으로 바꾼다. 훅 스레드가 다음 메시지에서 적용한다.
     pub fn set_bindings(&self, tables: [Bindings; 3], timing: &Timing) {
-        *self.controls.bindings.lock().expect("hook bindings") = Some(Box::new(NewBindings {
+        *self
+            .controls
+            .bindings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(NewBindings {
             tables,
             long_press_ms: timing.long_press_ms,
             omni_long_press_ms: timing.omni_long_press_ms,
@@ -469,7 +473,12 @@ impl Drop for HookHandle {
 
 /// 표나 판정 시간이 바뀌면 기존 동작을 끝내고 새 단축키 표로 바꾼다.
 pub(super) fn take_bindings(s: &mut State, now: u32) {
-    let next = s.controls.bindings.lock().expect("hook bindings").take();
+    let next = s
+        .controls
+        .bindings
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     let Some(next) = next else {
         return;
     };
@@ -513,7 +522,12 @@ fn initialize(
 
     stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
     // 게시된 화면을 함께 쥐고 시작해야 첫 콜백이 빈 화면을 해제하지 않는다.
-    let scene = Arc::clone(&controls.scene.read().expect("scene"));
+    let scene = Arc::clone(
+        &controls
+            .scene
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
     let state = State {
         dispatcher,
         tx,

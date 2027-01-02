@@ -37,11 +37,11 @@ pub(super) fn next_token(token: u64, mode: Mode) -> u64 {
 }
 
 pub(super) fn store_mode(mode: &AtomicU64, value: Mode) -> u64 {
-    let old = mode
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |token| {
-            Some(next_token(token, value))
-        })
-        .expect("모드 갱신은 항상 허용한다");
+    let old = match mode.try_update(Ordering::AcqRel, Ordering::Acquire, |token| {
+        Some(next_token(token, value))
+    }) {
+        Ok(old) | Err(old) => old,
+    };
     next_token(old, value)
 }
 

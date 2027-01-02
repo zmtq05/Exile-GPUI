@@ -1,6 +1,17 @@
 //! Win32 호출을 모은 계층. Windows 밖에서는 `unsupported`의 같은 이름 모듈이 대신 들어가
 //! 앱 라이브러리가 빌드되게 한다(UI 스크린샷 같은 게임 없는 렌더링 전용).
 
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::exit,
+    )
+)]
+
 #[cfg(windows)]
 pub mod capture;
 #[cfg(windows)]
